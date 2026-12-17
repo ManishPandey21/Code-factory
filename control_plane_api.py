@@ -808,7 +808,7 @@ def run_log(home, directory, prefix, kind):
 
 def _invocations(home, limit=60):
     """Factory commands from the local usage trace: start/finish pairs, newest first."""
-    import os
+    from runtime import alive
     from datetime import datetime
     path = Path(home) / 'usage.sqlite3'
     if not path.is_file():
@@ -835,10 +835,8 @@ def _invocations(home, limit=60):
     items = sorted(by_id.values(), key=lambda i: i.get('started') or 0, reverse=True)[:limit]
     for item in items:
         if 'outcome' not in item:
-            try:
-                os.kill(int(item['pid']), 0)
-                alive = True
-            except (OSError, TypeError, ValueError):
-                alive = False
-            item['outcome'] = 'running' if alive else 'no_finish'
+            # runtime.alive, never os.kill(pid, 0): on Windows that terminates the probed process.
+            pid = item.get('pid')
+            running = type(pid) is int and pid > 0 and alive(pid)
+            item['outcome'] = 'running' if running else 'no_finish'
     return items
