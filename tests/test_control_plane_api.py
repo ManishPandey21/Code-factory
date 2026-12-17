@@ -89,6 +89,32 @@ class ControlPlaneApi(unittest.TestCase):
         self.assertIn('reviewer_security', nodes['A']['agents'])
         self.assertEqual(nodes['B']['verdicts']['spec'], 'PASS')
 
+    def test_floor_counts_state_changes_inside_the_window_only(self):
+        self.build()
+        self.cli('hold', '--ticket', 'D', '--hold-version', '0', '--reason', 'compliance')
+        f = api.floor(self.home_dir, self.repo, window=3600)
+        t = f['throughput']
+        self.assertEqual((t['ready'], t['merged'], t['first_pass']), (1, 0, 1))  # B, policy-approved, never blocked
+        self.assertEqual(t['failed'], 1)  # C
+        self.assertEqual(t['human_wait_samples'], 1)  # B left AWAITING_HUMAN; A is still waiting
+        self.assertIsNone(t['median_merge_wait_seconds'])  # nothing merged: no number, not zero
+        self.assertGreaterEqual(t['median_lead_seconds'], 0)
+        self.assertEqual(len(f['series']), 12)
+        self.assertEqual(sum(b['passed'] for b in f['series']), 1)
+        self.assertEqual(sum(b['to_human'] for b in f['series']), 2)  # A and B
+        self.assertEqual(f['wip'], {'AWAITING_HUMAN': 1, 'READY': 1, 'BLOCKED': 1, 'HELD': 1})
+        self.assertEqual(f['waiting_on_human']['count'], 4)
+        self.assertGreaterEqual(f['waiting_on_human']['oldest_seconds'], 0)
+        self.assertNotIn(('D', 'PENDING'), [(e['ticket'], e['state']) for e in f['recent'] if e['previous'] == 'PENDING'])
+        self.assertEqual(f['heartbeat']['autopilot_last']['event'], 'stop')
+
+        later = api.floor(self.home_dir, self.repo, now=f['now'] + 7200, window=3600)
+        self.assertEqual(later['throughput']['ready'], 0)
+        self.assertEqual(sum(b['passed'] + b['failed'] + b['to_human'] for b in later['series']), 0)
+        self.assertGreater(later['waiting_on_human']['oldest_seconds'], 7000)  # A has waited over two hours
+        with self.assertRaises(ValueError):
+            api.floor(self.home_dir, self.repo, window=60)
+
     def test_http_routes_are_loopback_only_and_read_only(self):
         self.build()
         before = self.states()
@@ -106,6 +132,8 @@ class ControlPlaneApi(unittest.TestCase):
             self.assertEqual((status, data['items'][0]['ticket']), (200, 'C'))
             self.assertEqual(get('/api/ticket?id=A')[1]['id'], 'A')
             self.assertEqual(len(get('/api/graph')[1]['nodes']), 4)
+            self.assertEqual(len(get('/api/floor?window=604800')[1]['series']), 28)
+            self.assertEqual(get('/api/floor?window=5')[0], 400)
             self.assertEqual(get('/api/ticket?id=NOPE')[0], 404)
             self.assertEqual(get('/api/queue', host='evil.example:80')[0], 403)
         finally:

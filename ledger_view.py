@@ -104,7 +104,7 @@ def server(home, port=8765, *, repo=None):
                     self.send(200, json.dumps(data).encode(encoding='utf-8'))
                 except (ValueError, KeyError, TypeError, sqlite3.Error, OSError):
                     self.send(400, b'{"error":"Invalid cursor/limit or ledger unavailable"}')
-            elif url.path in ('/api/agents', '/api/queue', '/api/ticket', '/api/graph'):
+            elif url.path in ('/api/agents', '/api/queue', '/api/ticket', '/api/graph', '/api/floor'):
                 import control_plane_api as api
                 try:
                     if url.path == '/api/agents':
@@ -113,6 +113,8 @@ def server(home, port=8765, *, repo=None):
                         data = api.queue(home, repo)
                     elif url.path == '/api/graph':
                         data = api.graph(home, repo)
+                    elif url.path == '/api/floor':
+                        data = api.floor(home, repo, window=int(parse_qs(url.query).get('window', ['86400'])[0]))
                     else:
                         data = api.ticket_detail(home, repo, parse_qs(url.query).get('id', [''])[0])
                     self.send(200, json.dumps(data).encode(encoding='utf-8'))

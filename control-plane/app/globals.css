@@ -18,6 +18,18 @@
   --color-ok: #10b981;          /* passed / approved */
   --color-fail: #f43f5e;        /* failed / rejected */
   --color-live: #38bdf8;        /* in progress */
+
+  /* Chart marks on the panel surface (#111114). Validated with the dataviz
+     palette checker: lightness band, chroma, normal-vision and contrast pass;
+     amber/rose CVD separation is 7.7 (floor band), so charts pair it with
+     2px gaps, a legend, labels and a table view. Text never uses these. */
+  --color-chart-progress: #1fa3dc;
+  --color-chart-pass: #10b981;
+  --color-chart-human: #d98508;
+  --color-chart-fail: #f43f5e;
+  --color-chart-context: #52525b;
+  --color-chart-grid: #27272a;
+  --color-chart-axis: #3f3f46;
 }
 
 html { color-scheme: dark; }

@@ -66,9 +66,9 @@ A **left sidebar** lists the five views. A thin top status bar shows the heartbe
 
 | View | Route | Status |
 |---|---|---|
-| Factory Floor | `/floor` | Planned |
+| **Factory Floor** | `/floor` (home) | **Built** |
 | **Assembly Line (DAG)** | `/line` | **Built** |
-| **Human Gate** | `/gate` (home) | **Built** |
+| **Human Gate** | `/gate` | **Built** |
 | Agents & Sandboxes | `/agents` | Planned |
 | Ledger & Audit | `/ledger` | Planned |
 
@@ -107,6 +107,27 @@ Primitives in `components/ui/` follow shadcn conventions (Radix Dialog and Tabs,
 | sky | `live` | in progress |
 
 The surfaces use zinc tones.
+
+### Factory Floor
+
+`/api/floor?window=3600|86400|604800` derives every figure from ledger **state changes**: an event whose state differs from that ticket's previous event. Holds and repair receipts are not state changes, so they never count. The page shows:
+
+- **Waiting on you** (the hero figure): the Human Gate count, plus how long the oldest risk decision has waited. It links to the gate.
+- **Heartbeat:** the controller and autopilot locks, autopilot's last stop reason, and when the ledger last changed.
+- **Tiles:**
+  - tickets that reached READY, and how many of them did so on the first pass (never BLOCKED before);
+  - median intent → READY (from `add` to the first READY);
+  - distinct tickets blocked or rejected;
+  - median human decision time (AWAITING_HUMAN to the next state);
+  - merges, and median READY → merge.
+
+  A median with no samples shows a dash, never zero.
+- **Pipeline outcomes:** stacked columns per bucket (5 min, 1 h or 6 h) of changes into READY/MERGED, into AWAITING_HUMAN, and into BLOCKED/REJECTED. Each column has a hover tooltip, and a **Table** toggle shows the same numbers as rows.
+- **Open work now:** a segmented bar of open tickets: in progress, ready, waiting on you (including held tickets), blocked, pending.
+- **Recent state changes:** the last 14 transitions.
+- **Not instrumented:** token cost and sandbox CPU/RAM appear as dashed tiles that say they are not recorded.
+
+The chart colours are separate tokens (`--color-chart-*` in `globals.css`). They were checked with a palette validator against the panel surface, and every check passes except one. The amber and rose stay slightly too close for colour-blind readers (ΔE 7.7, inside the allowed band), so the charts also separate them with a legend, 2px gaps, labels and the table view.
 
 ### Assembly Line
 

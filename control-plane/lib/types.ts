@@ -156,3 +156,31 @@ export interface GraphNode {
 export interface GraphEdge { from: string; to: string; met: boolean; known: boolean }
 
 export interface GraphResponse { nodes: GraphNode[]; edges: GraphEdge[]; configuration_loaded: boolean; not_instrumented: string[] }
+
+export type FloorWindow = 3600 | 86400 | 604800;
+
+export interface FloorBucket { start: number; passed: number; to_human: number; failed: number }
+
+export interface FloorResponse {
+  now: number;
+  window_seconds: FloorWindow;
+  bucket_seconds: number;
+  heartbeat: {
+    last_event_at: number | null;
+    controller_active: boolean;
+    autopilot_active: boolean;
+    autopilot_last: { at: number; event: string; reason?: string | null; rounds?: number | null; action?: string | null; ticket?: string | null } | null;
+  };
+  throughput: {
+    ready: number; merged: number; failed: number; first_pass: number;
+    median_lead_seconds: number | null; lead_samples: number;
+    median_merge_wait_seconds: number | null; merge_samples: number;
+    median_human_wait_seconds: number | null; human_wait_samples: number;
+  };
+  waiting_on_human: { count: number; oldest_seconds: number | null };
+  wip: Partial<Record<TicketState | 'HELD', number>>;
+  total_tickets: number;
+  series: FloorBucket[];
+  recent: { sequence: number; ticket: string; title: string | null; state: TicketState; previous: TicketState | null; at: number }[];
+  not_instrumented: string[];
+}

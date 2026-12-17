@@ -7,7 +7,7 @@ import { useGateQueue } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 export const VIEWS = [
-  { href: '/floor', label: 'Factory Floor', icon: Factory, built: false },
+  { href: '/floor', label: 'Factory Floor', icon: Factory, built: true },
   { href: '/line', label: 'Assembly Line', icon: GitBranch, built: true },
   { href: '/gate', label: 'Human Gate', icon: ShieldCheck, built: true },
   { href: '/agents', label: 'Agents & Sandboxes', icon: Bot, built: false },
