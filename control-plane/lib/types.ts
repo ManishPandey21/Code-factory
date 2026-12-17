@@ -1,0 +1,123 @@
+// Shapes returned by the factory's read-only loopback API (ledger_view.py /
+// control_plane_api.py). Field names mirror the Python payloads exactly.
+
+export type TicketState =
+  | 'PENDING' | 'RUNNING' | 'REVIEWING' | 'READY' | 'AWAITING_HUMAN'
+  | 'BLOCKED' | 'MERGED' | 'REJECTED';
+
+export type Priority = 'critical' | 'high' | 'medium' | 'normal';
+
+export interface GateItem {
+  ticket: string;
+  state: TicketState;
+  need: string;
+  detail: string;
+  command: string | null;
+  category: string;
+  priority: Priority;
+  title: string;
+  role: 'backend' | 'frontend' | 'critical';
+  risk: string | null;
+  head: string | null;
+  attempts: number;
+  updated: number;
+}
+
+export interface QueueResponse { items: GateItem[] }
+
+export interface CheckCounts {
+  status: string;
+  total: number;
+  passed: number;
+  failed: number;
+  skipped: number;
+  tests?: { id: string; status: string }[];
+}
+
+export interface LensCheck {
+  id: string;
+  counts: CheckCounts | null;
+  negative_control: CheckCounts | null;
+}
+
+export interface Lens {
+  verdict: 'PASS' | 'CHANGES_REQUIRED' | 'INCONCLUSIVE' | null;
+  findings: unknown[];
+  reviewed_head: string | null;
+  checks: LensCheck[];
+  acceptance_tests: { acceptance: number; tests: { check: string; test: string }[] }[] | null;
+}
+
+export interface Approval {
+  head: string;
+  risk_digest: string;
+  reviewer: string;
+  note: string;
+  at: number;
+  decided_by?: 'policy';
+}
+
+export interface LedgerEvent {
+  sequence: number;
+  state: TicketState;
+  at: number;
+  details: Record<string, unknown>;
+}
+
+export interface JournalEvent {
+  at: number;
+  event: 'plan' | 'step' | 'stop';
+  action?: string;
+  ticket?: string;
+  returncode?: number;
+  detail?: string | null;
+  reason?: string;
+  round?: number;
+}
+
+export interface TicketSpec {
+  id: string;
+  title: string;
+  description: string;
+  acceptance: string[];
+  paths: string[];
+  depends_on: string[];
+  role: string;
+  spec?: Record<string, { impact?: string; acceptance?: string[]; not_applicable?: string }>;
+}
+
+export interface TicketDetail {
+  id: string;
+  state: TicketState;
+  ticket: TicketSpec;
+  attempts: number;
+  head: string | null;
+  base: string | null;
+  branch: string | null;
+  worktree: string | null;
+  error: string | null;
+  pr_url: string | null;
+  hold_reason: string | null;
+  hold_version: number;
+  review: { verdict: string | null; lenses: Record<string, Lens> };
+  risk: {
+    level: string | null;
+    requires_human: boolean | null;
+    assessor_requested_human: boolean | null;
+    rationale: string | null;
+    digest: string | null;
+  } | null;
+  approval: Approval | null;
+  diff: { files: string[]; stat: string; patch: string; truncated: boolean };
+  logs: { directory: string | null; files: { name: string; bytes: number }[]; tails: Record<string, string | null> };
+  events: LedgerEvent[];
+  autopilot: JournalEvent[];
+  commands: Partial<Record<'approve' | 'reject' | 'hold' | 'release' | 'retry' | 'publish', string[]>>;
+  not_instrumented: string[];
+}
+
+export interface Snapshot {
+  coordinator_locked: boolean;
+  recorded_at: number;
+  tickets: { id: string; state: TicketState; title: string }[];
+}

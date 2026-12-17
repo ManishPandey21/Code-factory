@@ -1,0 +1,150 @@
+# Control Plane: flow, agents and dashboard design
+
+This document covers four things:
+
+1. How Code Factory works today, end to end.
+2. How the common six-agent "AI code factory" model maps onto it, and where it differs.
+3. The design of the Control Plane web dashboard in `control-plane/`.
+4. How to run that dashboard.
+
+The Control Plane is **read-only**. It reads the ledger through the factory's loopback API. Every decision, such as approving, rejecting or holding a ticket, is an exact `factory.py` command. The operator copies that command and runs it, and the factory re-checks the head, risk digest and hold version when it runs. Nothing in the browser can change the ledger.
+
+## 1. The flow as built
+
+```mermaid
+flowchart TD
+  H([Human: intent]) --> C[Coordinator session<br/>grill → spec → tickets]
+  C -->|factory.py add| L[(Ledger<br/>SQLite, append-only events)]
+  L --> AP{{Autopilot<br/>bounded rounds / steps / minutes}}
+  AP -->|factory.py run| B[Builder agent<br/>own git worktree]
+  B --> V[Controller: cold-checkout checks<br/>+ negative controls]
+  V --> R[Review lenses<br/>standards · spec · specialists]
+  R -->|CHANGES_REQUIRED| RP[Repair<br/>max 3 attempts, loop detector]
+  RP --> B
+  R -->|PASS| RA[Risk assessor]
+  RA -->|low / below threshold| READY[READY]
+  RA -->|needs human| AH[AWAITING_HUMAN]
+  AH -->|standing approval_policy allows| READY
+  AH -->|policy declines| G[[Human Gate]]
+  G -->|approve| READY
+  G -->|reject| X[REJECTED → coordinator re-plans]
+  G -->|escalate = hold| HOLD[Held until released]
+  READY -->|factory.py publish| PR[Draft PR]
+  PR --> M([Human merges and deploys])
+  V -. failure, same fingerprint twice .-> INBOX[[Inbox: diagnose]]
+  RP -. repair loop or attempts exhausted .-> INBOX
+```
+
+Every arrow into or out of the ledger is a recorded event with a sequence number. Autopilot keeps a separate journal (`<git-common-dir>/infra-factory/autopilot/journal.jsonl`) recording each plan, step and stop decision.
+
+## 2. Agents: the six-role model against Code Factory
+
+| Role in the common model | In Code Factory | Agent or code? |
+|---|---|---|
+| **Orchestrator (Foreman)** | The coordinator session runs the human conversation. `autopilot` runs the loop. The controller (`factory.py`) owns state transitions, locks and the ledger. | Session (LLM) + deterministic Python |
+| **Planner / Architect** | The coordinator session uses the grill, spec and tickets skills (see `docs/EGM_WORKFLOW.md`). Its output is tickets with acceptance criteria, paths and `depends_on`, which together form the task graph. | LLM session |
+| **Developer (Builder)** | The configured `builder` command, run in a dedicated git worktree per ticket. At most two tickets run concurrently. | LLM CLI agent |
+| **QA / Reviewer** | Independent review lenses (`standards`, `spec`, plus diff-selected specialists such as `security`) and a separate risk assessor. A `CHANGES_REQUIRED` verdict returns findings to the builder as data, never as instructions. | LLM CLI agents, each with a different prompt |
+| **Tester** | The controller itself. It runs the declared checks in a cold checkout, then runs them again with the change reverted (a negative control) to prove the tests can detect the change. | Deterministic, not an LLM |
+| **DevOps / Deploy** | `publish` opens a **draft** PR only. A human merges and deploys. | Deterministic, human-gated |
+
+**Subagents.** The subagent budget is 0. Builders and reviewers do not spawn their own agents. Agents share work only through the ledger and git, never through each other's context.
+
+### Deliberate differences from the six-agent model
+
+The differences that matter:
+
+- **The Tester is not an LLM, and it does not loop until 100% pass.** Repairs are bounded at three attempts. A repeated failure fingerprint or repeated review findings stop the loop and go to the inbox. An unbounded fix-until-green loop is how agents learn to delete tests.
+- **There is no auto-merge, deploy, self-heal or rollback.** Merge and deploy are human acts. Adding them would need the blockers in `docs/AUDIT.md` closed first.
+- **Approval can be automatic only under a standing policy a human wrote** (`approval_policy`; see `docs/AUTOPILOT.md`). The policy is limited to low or medium risk. It never covers critical-role tickets, repaired candidates or protected paths, and every use is recorded as `decided_by: policy`.
+
+## 3. Dashboard design
+
+### Information architecture
+
+A **left sidebar** lists the five views. A thin top status bar shows the heartbeat. The sidebar was chosen over top navigation because an operator console is open all day: persistent labels plus a live badge on the Human Gate count beat saving 220 px. Top navigation would also hide that badge behind a menu on narrow screens.
+
+| View | Route | Status |
+|---|---|---|
+| Factory Floor | `/floor` | Planned |
+| Assembly Line (DAG) | `/line` | Planned |
+| **Human Gate** | `/gate` (home) | **Built** |
+| Agents & Sandboxes | `/agents` | Planned |
+| Ledger & Audit | `/ledger` | Planned |
+
+Planned views say so on screen and name their data sources. They do not show fake data.
+
+### Component tree
+
+```
+app/layout.tsx
+├─ Providers (TanStack QueryClient)
+├─ Sidebar (views, Human Gate count badge)
+└─ app/gate/page.tsx
+   ├─ StatusBar (controller + autopilot heartbeat, API-unreachable state)
+   └─ HumanGate (selection, J/K/A/R/E keys, dialog state)
+      ├─ GateQueue → GateQueueItem (priority bar P0–P3, category icon, risk/role/attempt badges)
+      └─ GateDetail (per ticket, useTicket)
+         ├─ header (id, title, state, head, draft PR link)
+         ├─ JustificationPane (left: why it waits, intent + AC, review lenses + findings,
+         │                     autopilot decisions, ledger trail)
+         ├─ EvidencePane (right, tabs)
+         │  ├─ DiffViewer (sticky file headers, +/- tinting, truncation notice)
+         │  ├─ ChecksTable (per check: candidate result + negative control)
+         │  ├─ RiskReport (level, rationale, digest, head)
+         │  └─ Logs (builder / risk / review log tails)
+         ├─ action bar: Approve & resume · Reject & reroute to planner · Escalate to senior engineer
+         └─ ActionDialog (reviewer, note, explicit confirmation → copyable command)
+```
+
+Primitives in `components/ui/` follow shadcn conventions (Radix Dialog and Tabs, `cva` variants). The colours are semantic tokens defined in `app/globals.css`:
+
+| Colour | Hex | Meaning |
+|---|---|---|
+| amber | `gate` | blocked or waiting on a human |
+| emerald | `ok` | success |
+| rose | `fail` | failure |
+| sky | `live` | in progress |
+
+The surfaces use zinc tones.
+
+### What each button does
+
+| Button | Command shown | Effect |
+|---|---|---|
+| Approve & resume | `factory.py approve --ticket --head --risk-digest --reviewer --note` | AWAITING_HUMAN → READY. The approval is refused if the head or the assessment has changed since it was shown. |
+| Reject & reroute to planner | `factory.py reject --ticket` | The ticket becomes REJECTED. The coordinator then writes a superseding ticket using your reason. |
+| Escalate to senior engineer | `factory.py hold --ticket --hold-version --reason "Escalated to senior engineer: …"` | Autopilot skips the ticket until the hold is released. |
+
+A button is disabled when the API offers no matching command for the ticket's current state.
+
+### State management
+
+- **Polling with TanStack Query, not WebSockets.** The factory API is a stdlib Python server bound to loopback, and the ledger changes only when a command runs, a few times a minute at most. Polling every 3 s (queue and snapshot) and every 6 s (ticket detail) is cheap, survives server restarts, and keeps the Python side dependency-free. Server-sent events from the ledger cursor would be the next step if latency ever matters.
+- **A BFF proxy** (`app/api/factory/[...path]/route.ts`) is GET-only and allowlists `snapshot`, `agents`, `queue` and `ticket`. The browser never reaches the factory port directly, and the factory's Host and Origin checks stay intact.
+- **When the API is unreachable,** the last good data stays on screen and the status bar turns rose with "showing last data".
+- **Local state** covers only the selection, the open dialog, and the reviewer name (saved in `localStorage`).
+
+### Data the factory does not record yet
+
+The following are absent from the ledger, so the dashboard shows them as *not instrumented* and never estimates them:
+
+- token burn and cost
+- sandbox CPU and RAM
+- per-tool-call traces
+
+`/api/agents` and `/api/ticket` list these gaps in `not_instrumented`.
+
+## 4. Running it
+
+```bash
+python3 factory.py dashboard --repo /path/to/repo --port 8765
+```
+
+```bash
+cd control-plane && npm ci --ignore-scripts && npm run build && npm start
+```
+
+Then open <http://127.0.0.1:3100>. Set `FACTORY_API_URL` if the factory API runs on a port other than 8765.
+
+Screenshots taken against a demo ledger are in `control-plane/docs/screenshots/`.

@@ -1,0 +1,266 @@
+"""Read-only data for the Control Plane: agent roster, human-gate queue, ticket detail.
+
+Everything here is derived from recorded state (ledger, committed config, retained
+logs, Git objects and the autopilot journal). Nothing is estimated or invented:
+data the factory does not record is reported as not instrumented. No function in
+this module changes a ticket, a file or a ref.
+"""
+from __future__ import annotations
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+
+from ticket_controls import control
+
+SHA = re.compile(r'[0-9a-f]{40}')
+TAIL = 6000
+DIFF_LIMIT = 300_000
+NOT_INSTRUMENTED = ['llm_tokens_and_cost', 'sandbox_cpu_ram', 'per_tool_call_trace']
+
+
+@contextmanager
+def _ledger(home):
+    con = sqlite3.connect((Path(home) / 'ledger.sqlite3').resolve().as_uri() + '?mode=ro', uri=True, timeout=5)
+    con.row_factory = sqlite3.Row
+    try:
+        yield con
+    finally:
+        con.close()
+
+
+def _config(repo):
+    if repo is None:
+        return None
+    try:
+        from runtime import config
+        return config(Path(repo))
+    except Exception:  # noqa: BLE001 - a broken config must not hide recorded history
+        return None
+
+
+def _rows(con):
+    rows = []
+    for r in con.execute('SELECT * FROM tickets ORDER BY updated DESC,id'):
+        row = dict(r)
+        row.update(control(con, row['id']))
+        row['ticket'] = json.loads(row['ticket'])
+        row['review_json'] = json.loads(row['review_json']) if row['review_json'] else None
+        rows.append(row)
+    return rows
+
+
+def _kind(key):
+    if key == 'risk_assessor':
+        return 'risk_assessor'
+    if key.startswith('reviewer'):
+        return 'reviewer'
+    return 'builder'
+
+
+def _route(spec):
+    argv = spec.get('argv') or ['?']
+    return {'provider': spec.get('provider') or Path(str(argv[0])).name,
+            'model': spec.get('model') or None, 'effort': spec.get('effort')}
+
+
+def _reviewer_key(commands, ticket, lens):
+    if ticket.get('role') == 'critical' and 'reviewer_' + lens + '_critical' in commands:
+        return 'reviewer_' + lens + '_critical'
+    return 'reviewer_' + lens if 'reviewer_' + lens in commands else 'reviewer'
+
+
+def _journal(home, ticket=None, limit=40):
+    path = Path(home) / 'autopilot' / 'journal.jsonl'
+    if not path.is_file():
+        return []
+    events = []
+    for line in path.read_text(encoding='utf-8', errors='replace').splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if ticket is None or ticket in str(event.get('ticket', '')).split(','):
+            events.append(event)
+    return events[-limit:]
+
+
+def roster(home, repo=None):
+    """Which agent role/route each ticket is assigned to, and what is active now."""
+    c = _config(repo)
+    with _ledger(home) as con:
+        rows = _rows(con)
+    commands = (c or {}).get('commands', {})
+    agents = {key: {'key': key, 'kind': _kind(key), **_route(spec), 'active': [], 'assigned': []}
+              for key, spec in commands.items()}
+    from dispatch import builder_key
+    for row in rows:
+        t, state, review = row['ticket'], row['state'], row['review_json'] or {}
+        if c is not None:
+            try:
+                builder = builder_key(c, t)
+            except Exception:  # noqa: BLE001
+                builder = None
+            if builder in agents:
+                agents[builder]['assigned'].append(row['id'])
+                if state == 'RUNNING':
+                    agents[builder]['active'].append(row['id'])
+        for lens in (review.get('lenses') or {}):
+            key = _reviewer_key(commands, t, lens)
+            if key in agents:
+                agents[key]['assigned'].append(row['id'])
+        if state == 'REVIEWING':
+            for key, agent in agents.items():
+                if agent['kind'] in ('reviewer', 'risk_assessor'):
+                    agent['active'].append(row['id'])
+        if review.get('risk') and 'risk_assessor' in agents:
+            agents['risk_assessor']['assigned'].append(row['id'])
+    for agent in agents.values():
+        agent['assigned'] = sorted(set(agent['assigned']))
+        agent['status'] = 'active' if agent['active'] else 'idle'
+    controller = [
+        {'key': 'controller', 'kind': 'deterministic', 'status': 'active' if (Path(home) / 'coordinator.lock').exists() else 'idle',
+         'detail': 'Allocates worktrees, runs checks and negative controls, records the ledger. Not an LLM.'},
+        {'key': 'autopilot', 'kind': 'deterministic', 'status': 'active' if (Path(home) / 'autopilot.lock').exists() else 'idle',
+         'detail': 'Re-dispatches guarded commands until only human decisions remain.',
+         'last_event': (_journal(home, limit=1) or [None])[-1]},
+    ]
+    return {'agents': sorted(agents.values(), key=lambda a: (a['kind'], a['key'])), 'controller': controller,
+            'subagent_budget': 0, 'configuration_loaded': c is not None, 'not_instrumented': NOT_INSTRUMENTED}
+
+
+def _memory(home):
+    path = Path(home) / 'autopilot' / 'memory.json'
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+CATEGORY = {'diagnose': 'Escalated failure', 'human risk review': 'Risk approval',
+            'release hold': 'Held by operator', 'review and merge draft PR': 'Merge',
+            'publish or merge': 'Publish or merge', 'review repaired candidate, then publish': 'Repaired code review'}
+PRIORITY = {'Escalated failure': 'critical', 'Risk approval': 'high', 'Repaired code review': 'high',
+            'Held by operator': 'medium', 'Publish or merge': 'normal', 'Merge': 'normal'}
+
+
+def queue(home, repo=None):
+    """The human gate: the same items `inbox` lists, with category and priority."""
+    from autopilot import inbox, plan_round, policy_notes
+    from runtime import attempt_limit
+    c = _config(repo) or {}
+    with _ledger(home) as con:
+        rows = _rows(con)
+        table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='repair_requests'").fetchone()
+        for row in rows:
+            row['repaired'] = bool(table and row['head_sha'] and con.execute(
+                'SELECT 1 FROM repair_requests WHERE ticket_id=?', (row['id'],)).fetchone())
+    memory = _memory(home)
+    _, escalations = plan_round(rows, json.loads(json.dumps(memory)), attempt_limit=attempt_limit(c),
+                                can_repair=c.get('repair_policy') is not None, publish=False)
+    by_id = {r['id']: r for r in rows}
+    items = []
+    for item in inbox(rows, escalations, {}, policy_notes(rows, memory)):
+        row = by_id[item['ticket']]
+        category = CATEGORY.get(item['need'], item['need'])
+        risk = (row['review_json'] or {}).get('risk') or {}
+        items.append({**item, 'category': category, 'priority': PRIORITY.get(category, 'normal'),
+                      'title': row['ticket']['title'], 'role': row['ticket']['role'], 'risk': risk.get('level'),
+                      'head': row['head_sha'], 'attempts': row['attempts'], 'updated': row['updated']})
+    order = ['critical', 'high', 'medium', 'normal']
+    items.sort(key=lambda i: (order.index(i['priority']), -(i['updated'] or 0)))
+    return {'items': items}
+
+
+def _git(repo, *args):
+    p = subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True,
+                       encoding='utf-8', errors='replace', timeout=30)
+    return p.stdout if p.returncode == 0 else ''
+
+
+def _tail(path):
+    try:
+        data = path.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return None
+    return data[-TAIL:]
+
+
+def commands(row, repo):
+    """Exact CLI commands a person may run for this ticket ({reviewer}/{note}/{reason} are filled by the UI)."""
+    base = ['python', 'factory.py']
+    target = ['--repo', str(repo), '--ticket', row['id']]
+    out = {}
+    risk = (row['review_json'] or {}).get('risk') or {}
+    if row['state'] == 'AWAITING_HUMAN' and row['head_sha'] and risk.get('digest'):
+        out['approve'] = base + ['approve', *target, '--head', row['head_sha'], '--risk-digest', risk['digest'],
+                                 '--reviewer', '{reviewer}', '--note', '{note}']
+    if row['state'] in ('PENDING', 'BLOCKED', 'READY', 'AWAITING_HUMAN'):
+        out['reject'] = base + ['reject', *target]
+        if row['hold_reason'] is None:
+            out['hold'] = base + ['hold', *target, '--hold-version', str(row['hold_version']), '--reason', '{reason}']
+    if row['hold_reason'] is not None:
+        out['release'] = base + ['release', *target, '--hold-version', str(row['hold_version']), '--reason', '{reason}']
+    if row['state'] == 'BLOCKED':
+        out['retry'] = base + ['retry', *target]
+    if row['state'] == 'READY' and not row['pr_url']:
+        out['publish'] = base + ['publish', *target, '--execute']
+    return out
+
+
+def ticket_detail(home, repo, ticket_id):
+    with _ledger(home) as con:
+        found = [r for r in _rows(con) if r['id'] == ticket_id]
+        if not found:
+            raise KeyError(ticket_id)
+        row = found[0]
+        events = [{'sequence': e['sequence'], 'state': e['state'], 'at': e['at'], 'details': json.loads(e['details'])}
+                  for e in con.execute('SELECT * FROM events WHERE ticket_id=? ORDER BY sequence DESC LIMIT 60', (ticket_id,))]
+    for e in events:  # keep the payload summary small; full review JSON is returned separately
+        e['details'].pop('review_json', None)
+    review = row['review_json'] or {}
+    lenses = {}
+    for name, lens in (review.get('lenses') or {}).items():
+        checks = [{'id': c.get('id'), 'counts': c.get('counts'),
+                   'negative_control': (c.get('negative_control') or {}).get('counts')}
+                  for c in (lens.get('evidence') or {}).get('checks', [])]
+        lenses[name] = {'verdict': lens.get('verdict'), 'findings': lens.get('findings', []),
+                        'reviewed_head': lens.get('reviewed_head'), 'checks': checks,
+                        'acceptance_tests': lens.get('acceptance_tests')}
+    risk = review.get('risk') or {}
+    head, base = row['head_sha'], row['base_sha']
+    diff = {'files': [], 'stat': '', 'patch': '', 'truncated': False}
+    if repo is not None and head and base and SHA.fullmatch(head) and SHA.fullmatch(base):
+        diff['stat'] = _git(repo, 'diff', '--no-renames', '--stat', base, head)
+        diff['files'] = _git(repo, 'diff', '--no-renames', '--name-status', base, head).splitlines()
+        patch = _git(repo, 'diff', '--no-renames', base, head)
+        diff['truncated'] = len(patch) > DIFF_LIMIT
+        diff['patch'] = patch[:DIFF_LIMIT]
+    logs = {'directory': None, 'files': [], 'tails': {}}
+    if row['worktree']:
+        directory = Path(home) / 'logs' / Path(row['worktree']).name
+        if directory.is_dir():
+            logs['directory'] = str(directory)
+            files = sorted(p for p in directory.rglob('*') if p.is_file() and not p.is_symlink())
+            logs['files'] = [{'name': str(p.relative_to(directory)), 'bytes': p.stat().st_size} for p in files[:400]]
+            for name in ('builder.log', 'builder-prompt.txt', 'risk.log'):
+                if (directory / name).is_file():
+                    logs['tails'][name] = _tail(directory / name)
+            for p in directory.glob('review-*.log'):
+                logs['tails'][p.name] = _tail(p)
+    return {
+        'id': row['id'], 'state': row['state'], 'ticket': row['ticket'], 'attempts': row['attempts'],
+        'head': head, 'base': base, 'branch': row['branch'], 'worktree': row['worktree'], 'error': row['error'],
+        'pr_url': row['pr_url'], 'hold_reason': row['hold_reason'], 'hold_version': row['hold_version'],
+        'review': {'verdict': review.get('verdict'), 'lenses': lenses},
+        'risk': {'level': risk.get('level'), 'requires_human': risk.get('requires_human'),
+                 'assessor_requested_human': (risk.get('assessment') or {}).get('requires_human'),
+                 'rationale': (risk.get('assessment') or {}).get('rationale'), 'digest': risk.get('digest')} if risk else None,
+        'approval': review.get('human_approval'),
+        'diff': diff, 'logs': logs, 'events': events, 'autopilot': _journal(home, ticket_id),
+        'commands': commands(row, repo) if repo is not None else {},
+        'not_instrumented': NOT_INSTRUMENTED,
+    }

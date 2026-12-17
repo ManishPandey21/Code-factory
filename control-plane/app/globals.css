@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+/* Industrial dark palette: zinc surfaces, semantic status hues reserved for state. */
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, monospace;
+
+  --color-canvas: #09090b;      /* app background */
+  --color-panel: #111114;       /* primary surfaces */
+  --color-raised: #18181c;      /* hover / selected rows */
+  --color-line: #27272a;        /* hairlines */
+  --color-line-strong: #3f3f46;
+  --color-ink: #e4e4e7;         /* primary text */
+  --color-muted: #a1a1aa;       /* secondary text */
+  --color-faint: #71717a;       /* tertiary text */
+
+  --color-gate: #f59e0b;        /* waiting on a human */
+  --color-ok: #10b981;          /* passed / approved */
+  --color-fail: #f43f5e;        /* failed / rejected */
+  --color-live: #38bdf8;        /* in progress */
+}
+
+html { color-scheme: dark; }
+body { background: var(--color-canvas); color: var(--color-ink); font-family: var(--font-sans); }
+
+/* Thin scrollbars for dense panes. */
+* { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
+
+@keyframes heartbeat { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+.animate-heartbeat { animation: heartbeat 1.6s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) { .animate-heartbeat { animation: none; } }

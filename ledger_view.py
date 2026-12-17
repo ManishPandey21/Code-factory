@@ -3,6 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -103,6 +104,20 @@ def server(home, port=8765, *, repo=None):
                     self.send(200, json.dumps(data).encode(encoding='utf-8'))
                 except (ValueError, KeyError, TypeError, sqlite3.Error, OSError):
                     self.send(400, b'{"error":"Invalid cursor/limit or ledger unavailable"}')
+            elif url.path in ('/api/agents', '/api/queue', '/api/ticket'):
+                import control_plane_api as api
+                try:
+                    if url.path == '/api/agents':
+                        data = api.roster(home, repo)
+                    elif url.path == '/api/queue':
+                        data = api.queue(home, repo)
+                    else:
+                        data = api.ticket_detail(home, repo, parse_qs(url.query).get('id', [''])[0])
+                    self.send(200, json.dumps(data).encode(encoding='utf-8'))
+                except KeyError:
+                    self.send(404, b'{"error":"Unknown ticket"}')
+                except (ValueError, TypeError, sqlite3.Error, OSError, subprocess.SubprocessError):
+                    self.send(400, b'{"error":"Ledger unavailable"}')
             else:
                 self.send(404, b'{"error":"Not found"}')
     if type(port) is not int or not 0 <= port <= 65535:
