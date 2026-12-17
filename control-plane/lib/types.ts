@@ -213,6 +213,7 @@ export interface AuditResponse {
     digest: string;
     digest_through: number;
     tamper_evident: boolean;
+    chain: { sealed: number; backfilled: number; problems: string[] };
     note: string;
   };
 }

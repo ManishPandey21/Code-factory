@@ -535,8 +535,8 @@ def _audit_rows(con):
 
 
 def _integrity(con, rows):
-    """What can be checked about the ledger. It is not tamper-evident: there is no hash chain."""
-    import hashlib
+    """What can be checked about the ledger: four consistency checks plus the hash chain."""
+    from ledger_chain import verify
     sequences = [e['sequence'] for e in rows]
     high = con.execute("SELECT seq FROM sqlite_sequence WHERE name='events'").fetchone()
     high = high[0] if high else 0
@@ -550,10 +550,15 @@ def _integrity(con, rows):
                   for r in con.execute('SELECT id,state FROM tickets') if last.get(r['id']) != r['state']]
     added = {e['ticket'] for e in rows if e['type'] == 'add'}
     unadded = sorted({r['id'] for r in con.execute('SELECT id FROM tickets')} - added)
-    digest = hashlib.sha256()
-    for e in rows:
-        digest.update(f"{e['sequence']}|{e['ticket']}|{e['state']}|{e['at']!r}|{e['raw']}\n".encode())
+    chain = verify(con)
+    if chain['ok']:
+        chain_detail = f"all {chain['sealed']} events hash-chained"
+        if chain['backfilled']:
+            chain_detail += f" ({chain['backfilled']} sealed when the chain was adopted)"
+    else:
+        chain_detail = '; '.join(chain['problems'][:3])
     checks = [
+        {'id': 'hash_chain', 'ok': chain['ok'], 'detail': chain_detail},
         {'id': 'sequence_contiguous', 'ok': not missing,
          'detail': 'no deleted events' if not missing else f"{len(missing)} sequence number(s) missing: {missing[:12]}"},
         {'id': 'time_monotonic', 'ok': not backwards,
@@ -563,11 +568,13 @@ def _integrity(con, rows):
         {'id': 'tickets_have_add_event', 'ok': not unadded,
          'detail': 'every ticket has an add event' if not unadded else 'no add event for ' + ', '.join(unadded[:12])},
     ]
+    head = chain['head'] or {'sequence': 0, 'hash': ''}
     return {'checks': checks, 'mismatched': mismatched, 'events': len(rows), 'high_water': high,
-            'digest': digest.hexdigest(), 'digest_through': sequences[-1] if sequences else 0,
-            'tamper_evident': False,
-            'note': 'Rows are append-only by convention. These checks find deletions and unrecorded state '
-                    'changes; they cannot detect an edited row. Note the digest and compare it later to detect that.'}
+            'digest': head['hash'], 'digest_through': head['sequence'],
+            'tamper_evident': checks[0]['ok'], 'chain': {k: chain[k] for k in ('sealed', 'backfilled', 'problems')},
+            'note': 'Every event carries the hash of the one before it, so editing, deleting or inserting an event '
+                    'breaks the chain. Someone able to rewrite the file could recompute every later hash; save the '
+                    'head somewhere else and check it with factory.py ledger-verify --expect SEQUENCE:HASH.'}
 
 
 def audit_event(home, sequence):

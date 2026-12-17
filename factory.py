@@ -163,7 +163,7 @@ def policy_approve(repo, home, c, args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest='action', required=True)
-    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue', 'autopilot', 'inbox', 'policy-approve'):
+    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue', 'autopilot', 'inbox', 'policy-approve', 'ledger-verify'):
         p = subs.add_parser(name)
         p.add_argument('--repo', required=True)
         if name == 'init':
@@ -200,6 +200,9 @@ def main(argv=None):
             p.add_argument('--after', type=int, default=0)
             p.add_argument('--limit', type=int, default=100)
             p.add_argument('--follow', action='store_true')
+        if name == 'ledger-verify':
+            p.add_argument('--expect', metavar='SEQUENCE:HASH',
+                           help='a chain head saved earlier, outside the ledger; fails if it no longer matches')
         if name == 'dashboard':
             p.add_argument('--port', type=int, default=8765)
         if name == 'run':
@@ -228,8 +231,17 @@ def dispatch_command(args, repo, home):
         print('Initialized; configure nonempty checks and authenticated CLI commands before execution.')
         return 0
     if (not (home / 'ledger.sqlite3').exists() or
-            (not cfg.exists() and args.action not in ('status', 'hold', 'release', 'events', 'dashboard'))):
+            (not cfg.exists() and args.action not in ('status', 'hold', 'release', 'events', 'dashboard', 'ledger-verify'))):
         raise FactoryError('Run init --apply first')
+    if args.action == 'ledger-verify':
+        from ledger_chain import parse_anchor, verify_file
+        try:
+            expect = parse_anchor(args.expect) if args.expect is not None else None
+        except ValueError as exc:
+            raise FactoryError(str(exc)) from exc
+        result = verify_file(home / 'ledger.sqlite3', expect)
+        print(json.dumps(result, indent=2))
+        return 0 if result['ok'] else 1
     if args.action in ('events', 'dashboard'):
         from ledger_view import serve, events
         if args.action == 'dashboard':

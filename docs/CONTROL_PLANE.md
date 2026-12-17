@@ -139,14 +139,23 @@ The chart colours are separate tokens (`--color-chart-*` in `globals.css`). They
 
 List pages replace the large nested review and checks payloads with their size. Expanding a row fetches that one event in full (`/api/audit?sequence=N`), with nested JSON decoded.
 
-**Integrity, stated honestly.** The ledger is a SQLite table that the factory only ever appends to, by convention. It is **not tamper-evident**: there is no hash chain or signature. The view runs the checks that the data allows:
+**Integrity, stated honestly.** Every ledger event is hash-chained (`ledger_chain.py`). Each event's entry in `event_chain` stores the previous event's hash and its own: SHA-256 over the previous hash, sequence, ticket, state, time and the exact stored payload. The hash is written in the same transaction as the event, after the insert has taken SQLite's write lock, so concurrent writers cannot interleave. Events from before the chain existed are sealed in order on the first new write, and the view counts them as backfilled. The chain vouches for their content at adoption time, not at the time they were written.
 
+The view runs five checks:
+
+- **the hash chain:** recomputed in full. An edited, deleted or inserted event, or an event written outside the factory, breaks it and names the sequence;
 - sequence numbers contiguous up to SQLite's AUTOINCREMENT high-water mark, so deleted events show, even at the end;
 - timestamps that never step back;
 - every ticket's state equal to its last event's state, so changes made without an event show;
 - every ticket has an `add` event.
 
-An edited row passes all four checks. To make an edit detectable later, the view shows a SHA-256 digest over every event through the latest sequence; copy it and compare later. The tests delete and edit rows to pin both behaviours.
+**What the chain cannot do on its own.** It lives in the same file it protects. Someone who can write that file could rewrite an event and recompute every later hash, or cut off the newest events. To rule that out, copy the **chain head** (`SEQUENCE:HASH`, with the copy button or from `factory.py ledger-verify`), keep it outside the ledger (a ticket comment, a commit message, a notes file), and later run:
+
+```bash
+python3 factory.py ledger-verify --repo PATH --expect SEQUENCE:HASH
+```
+
+It exits 1 and names the problem if the chain is broken, or if the saved head no longer matches or lies past the current head. The tests edit, delete, insert, fully re-hash and truncate rows to pin each case.
 
 **Worktrees.** `/api/worktrees` compares each ticket's recorded worktree with what `git worktree list` and the filesystem hold now. Statuses:
 
@@ -162,7 +171,7 @@ Worktrees from earlier attempts are attributed to their ticket through the branc
 ```
 app/ledger/page.tsx
 ├─ AuditLog (useAudit: infinite pages; ?ticket= deep link; debounced search; facet selects)
-│  ├─ IntegrityStrip (four checks, digest with copy, the not-tamper-evident note)
+│  ├─ IntegrityStrip (hash chain + four checks, chain head with copy as SEQUENCE:HASH, what the chain cannot catch)
 │  └─ Row × n → Payload (useAuditEvent: one event, decoded on expand)
 └─ WorktreePanel (useWorktrees: status, branch, head vs ledger, changed files, earlier attempts, orphans)
 ```

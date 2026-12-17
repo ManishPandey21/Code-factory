@@ -1,11 +1,12 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, CircleAlert, Copy, ShieldAlert } from 'lucide-react';
+import { Check, CircleAlert, Copy, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { AuditResponse } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 const LABEL: Record<string, string> = {
+  hash_chain: 'Hash chain intact',
   sequence_contiguous: 'No deleted events',
   time_monotonic: 'Time never steps back',
   states_match_events: 'States match events',
@@ -27,11 +28,12 @@ export function IntegrityStrip({ integrity }: { integrity: AuditResponse['integr
           </span>
         ))}
         <span className="ml-auto flex items-center gap-2 font-mono text-[11px] text-faint">
-          digest through #{integrity.digest_through}
-          <code className="rounded bg-canvas px-1.5 py-0.5 text-muted">{integrity.digest.slice(0, 16)}…</code>
+          chain head #{integrity.digest_through}
+          <code className="rounded bg-canvas px-1.5 py-0.5 text-muted">{integrity.digest ? `${integrity.digest.slice(0, 16)}…` : 'none yet'}</code>
           <button
-            type="button" aria-label="Copy full digest"
-            onClick={async () => { await navigator.clipboard.writeText(`${integrity.digest_through} ${integrity.digest}`); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
+            type="button" aria-label="Copy chain head as SEQUENCE:HASH" title="Copy as SEQUENCE:HASH for ledger-verify --expect"
+            disabled={!integrity.digest}
+            onClick={async () => { await navigator.clipboard.writeText(`${integrity.digest_through}:${integrity.digest}`); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
             className="rounded p-1 hover:bg-raised hover:text-ink"
           >
             {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
@@ -44,9 +46,16 @@ export function IntegrityStrip({ integrity }: { integrity: AuditResponse['integr
         </ul>
       )}
       <p className="flex items-start gap-2 border-t border-line px-4 py-2 text-[11px] leading-relaxed text-faint">
-        <ShieldAlert className="mt-px size-3.5 shrink-0 text-gate" />
-        Not tamper-evident: events are append-only by convention, with no hash chain. These checks catch deleted events and
-        unrecorded state changes, not edited rows. Copy the digest and compare it later to detect an edit.
+        {integrity.tamper_evident
+          ? <ShieldCheck className="mt-px size-3.5 shrink-0 text-ok" />
+          : <ShieldAlert className="mt-px size-3.5 shrink-0 text-fail" />}
+        <span>
+          Each event carries the hash of the one before it, so an edited, deleted or inserted event breaks the chain.
+          Someone who can rewrite the ledger file could recompute every later hash, so copy the head, keep it outside
+          the ledger, and later run{' '}
+          <code className="text-muted">factory.py ledger-verify --expect SEQUENCE:HASH</code>.
+          {integrity.chain.backfilled > 0 && ` ${integrity.chain.backfilled} event(s) written before the chain existed were sealed when it was adopted.`}
+        </span>
       </p>
     </div>
   );

@@ -135,7 +135,11 @@ class ControlPlaneApi(unittest.TestCase):
         self.assertEqual(len(first['events']), 3)
         self.assertLess(second['events'][0]['sequence'], first['events'][-1]['sequence'])
         self.assertTrue(all(c['ok'] for c in full['integrity']['checks']))
-        self.assertFalse(full['integrity']['tamper_evident'])
+        self.assertTrue(full['integrity']['tamper_evident'])
+        head = full['integrity']['digest_through'], full['integrity']['digest']
+        self.assertEqual(head[0], full['total'])
+        verified = self.cli('ledger-verify', '--expect', f'{head[0]}:{head[1]}')
+        self.assertTrue(json.loads(verified.stdout)['anchor']['matched'])
         listed = [e for e in full['events'] if e['type'] == 'approve'][0]
         self.assertIn('expand the event', listed['details']['review_json'])  # pages stay small
         one = api.audit_event(self.home_dir, listed['sequence'])
@@ -144,11 +148,16 @@ class ControlPlaneApi(unittest.TestCase):
             api.audit_event(self.home_dir, 10_000)
 
         ledger = sqlite3.connect(self.home_dir / 'ledger.sqlite3')
-        with ledger:  # an edited row passes every check; only the digest shows it
+        with ledger:  # an edited row passes the consistency checks; the hash chain catches it
             ledger.execute("UPDATE events SET details=? WHERE sequence=1", (json.dumps({'action': 'add', 'supersedes': ['X']}),))
         edited = api.audit(self.home_dir, self.repo)['integrity']
-        self.assertTrue(all(c['ok'] for c in edited['checks']))
-        self.assertNotEqual(edited['digest'], full['integrity']['digest'])
+        chain = {c['id']: c for c in edited['checks']}['hash_chain']
+        self.assertFalse(chain['ok'])
+        self.assertIn('#1 was edited', chain['detail'])
+        self.assertFalse(edited['tamper_evident'])
+        self.assertTrue(all(c['ok'] for c in edited['checks'] if c['id'] != 'hash_chain'))
+        failed = self.cli('ledger-verify', code=1)
+        self.assertIn('#1 was edited', failed.stdout)
         with ledger:
             ledger.execute('DELETE FROM events WHERE sequence=2')
             ledger.execute("UPDATE tickets SET state='MERGED' WHERE id='A'")
