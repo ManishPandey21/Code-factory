@@ -37,7 +37,8 @@ class LedgerChainTests(unittest.TestCase):
 
     def test_new_events_are_chained_and_verify(self):
         initialize_db(self.home)
-        self.assertEqual(self.verify()['problems'], ['no event is sealed yet: the next recorded event seals the ledger'])
+        fresh = self.verify()
+        self.assertEqual((fresh['ok'], fresh['status'], fresh['problems']), (True, 'empty', []))
         self.write(5)
         result = self.verify()
         self.assertTrue(result['ok'], result)
@@ -91,11 +92,17 @@ class LedgerChainTests(unittest.TestCase):
             for i in range(3):
                 con.execute("INSERT INTO events(ticket_id,state,at,details) VALUES('L','PENDING',?,'{}')", (i,))
         con.close()
-        self.assertFalse(self.verify()['chained'])
+        legacy = self.verify()
+        self.assertEqual((legacy['ok'], legacy['status'], legacy['chained']), (True, 'unsealed', False))
         self.write(1)  # the first chained write seals the legacy rows too
         result = self.verify()
         self.assertTrue(result['ok'], result)
-        self.assertEqual((result['sealed'], result['backfilled']), (4, 3))
+        self.assertEqual((result['sealed'], result['backfilled'], result['status']), (4, 3, 'sealed'))
+        # Emptying the chain of a sealed ledger is tampering, not a return to "unsealed".
+        self.raw('DELETE FROM event_chain')
+        emptied = self.verify()
+        self.assertEqual((emptied['ok'], emptied['status']), (False, 'broken'))
+        self.assertIn('the chain was emptied', emptied['problems'][0])
 
     def test_concurrent_writers_keep_one_unbroken_chain(self):
         initialize_db(self.home)

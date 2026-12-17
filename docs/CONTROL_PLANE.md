@@ -155,6 +155,13 @@ The view runs five checks:
 python3 factory.py ledger-verify --repo PATH --expect SEQUENCE:HASH
 ```
 
+`ledger-verify` reports one of four statuses:
+
+- **sealed:** the chain verifies.
+- **empty:** there are no events yet.
+- **unsealed:** a ledger from before the chain that has not been written since. Edits are not yet detectable, and the page shows this as an amber warning. The next recorded event (for example a hold and release) seals it. Deleting the whole `event_chain` table also looks like this, so do not treat amber as passing.
+- **broken:** the chain fails. This includes a chain table that exists but has been emptied.
+
 It exits 1 and names the problem if the chain is broken, or if the saved head no longer matches or lies past the current head. The tests edit, delete, insert, fully re-hash and truncate rows to pin each case.
 
 **Worktrees.** `/api/worktrees` compares each ticket's recorded worktree with what `git worktree list` and the filesystem hold now. Statuses:
@@ -280,5 +287,7 @@ cd control-plane && npm ci --ignore-scripts && npm run build && npm start
 ```
 
 Then open <http://127.0.0.1:3100>. Set `FACTORY_API_URL` if the factory API runs on a port other than 8765.
+
+The console serves diffs, prompts and agent logs, so it stays local in the same way as the factory API. `npm start` and `npm run dev` bind to 127.0.0.1 only. The proxy also answers only requests whose Host is a loopback name (`127.0.0.1`, `localhost`, `[::1]`) and that are not cross-site, so a LAN peer or a DNS-rebinding page gets 403 even if someone starts Next on another interface. To reach it from another machine, use an SSH tunnel rather than binding it wider.
 
 Screenshots taken against a demo ledger are in `control-plane/docs/screenshots/`.

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, CircleAlert, Copy, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Check, CircleAlert, CircleDashed, Copy, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { AuditResponse } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -23,8 +23,12 @@ export function IntegrityStrip({ integrity }: { integrity: AuditResponse['integr
         <span className="text-xs font-semibold">Ledger checks</span>
         {integrity.checks.map((c) => (
           <span key={c.id} title={c.detail} className="flex items-center gap-1.5 text-xs">
-            {c.ok ? <Check className="size-3.5 text-ok" aria-label="passed" /> : <CircleAlert className="size-3.5 text-fail" aria-label="failed" />}
-            <span className={c.ok ? 'text-muted' : 'text-fail'}>{LABEL[c.id] ?? c.id}</span>
+            {c.pending ? <CircleDashed className="size-3.5 text-gate" aria-label="not yet sealed" />
+              : c.ok ? <Check className="size-3.5 text-ok" aria-label="passed" />
+              : <CircleAlert className="size-3.5 text-fail" aria-label="failed" />}
+            <span className={c.pending ? 'text-gate' : c.ok ? 'text-muted' : 'text-fail'}>
+              {c.pending ? (integrity.chain.status === 'empty' ? 'Hash chain: no events yet' : 'Hash chain: not sealed yet') : LABEL[c.id] ?? c.id}
+            </span>
           </span>
         ))}
         <span className="ml-auto flex items-center gap-2 font-mono text-[11px] text-faint">
@@ -40,6 +44,11 @@ export function IntegrityStrip({ integrity }: { integrity: AuditResponse['integr
           </button>
         </span>
       </div>
+      {integrity.chain.status === 'unsealed' && (
+        <p className="border-t border-gate/30 bg-gate/[0.06] px-4 py-2 text-xs text-gate">
+          {integrity.checks.find((c) => c.id === 'hash_chain')?.detail}. Any write seals it, for example a hold and release.
+        </p>
+      )}
       {failing > 0 && (
         <ul className="space-y-0.5 border-t border-fail/30 bg-fail/[0.05] px-4 py-2 text-xs text-fail">
           {integrity.checks.filter((c) => !c.ok).map((c) => <li key={c.id}>{c.detail}</li>)}
@@ -48,7 +57,7 @@ export function IntegrityStrip({ integrity }: { integrity: AuditResponse['integr
       <p className="flex items-start gap-2 border-t border-line px-4 py-2 text-[11px] leading-relaxed text-faint">
         {integrity.tamper_evident
           ? <ShieldCheck className="mt-px size-3.5 shrink-0 text-ok" />
-          : <ShieldAlert className="mt-px size-3.5 shrink-0 text-fail" />}
+          : <ShieldAlert className={cn('mt-px size-3.5 shrink-0', integrity.chain.status === 'broken' ? 'text-fail' : 'text-gate')} />}
         <span>
           Each event carries the hash of the one before it, so an edited, deleted or inserted event breaks the chain.
           Someone who can rewrite the ledger file could recompute every later hash, so copy the head, keep it outside

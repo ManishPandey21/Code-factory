@@ -198,7 +198,7 @@ export interface AuditEvent {
   details: Record<string, unknown>;
 }
 
-export interface IntegrityCheck { id: string; ok: boolean; detail: string }
+export interface IntegrityCheck { id: string; ok: boolean; pending?: boolean; detail: string }
 
 export interface AuditResponse {
   events: AuditEvent[];
@@ -213,7 +213,7 @@ export interface AuditResponse {
     digest: string;
     digest_through: number;
     tamper_evident: boolean;
-    chain: { sealed: number; backfilled: number; problems: string[] };
+    chain: { status: 'sealed' | 'broken' | 'empty' | 'unsealed'; sealed: number; backfilled: number; problems: string[] };
     note: string;
   };
 }

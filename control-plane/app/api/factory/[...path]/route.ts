@@ -7,7 +7,17 @@ const FACTORY_API = process.env.FACTORY_API_URL ?? 'http://127.0.0.1:8765';
 
 export const dynamic = 'force-dynamic';
 
+// The console serves the ledger, diffs, prompts and logs. Like the factory API it
+// answers only loopback names, so a LAN peer or a DNS-rebinding page gets nothing
+// even if the server is started on another interface.
+const LOOPBACK = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i;
+
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
+  const host = request.headers.get('host') ?? '';
+  const site = request.headers.get('sec-fetch-site');
+  if (!LOOPBACK.test(host) || (site !== null && site !== 'same-origin' && site !== 'none')) {
+    return NextResponse.json({ error: 'The control plane answers loopback, same-origin requests only' }, { status: 403 });
+  }
   const { path } = await context.params;
   const endpoint = path.join('/');
   if (!ALLOWED.has(endpoint)) {

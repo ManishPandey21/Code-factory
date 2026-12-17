@@ -219,6 +219,18 @@ class ControlPlaneApi(unittest.TestCase):
                 api.run_log(self.home_dir, *bad)
         with self.assertRaises(KeyError):  # a symlink out of the log directory is not followed
             api.run_log(self.home_dir, run['directory'], 'risk', 'log')
+        detail_logs = api.ticket_detail(self.home_dir, self.repo, 'C')['logs']
+        self.assertIn('builder-prompt.txt', detail_logs['tails'])
+        self.assertNotIn('risk.log', detail_logs['tails'])  # the ticket view does not follow it either
+        self.assertNotIn('risk.log', {f['name'] for f in detail_logs['files']})
+
+        earlier = by[('C', 'builder', None)][0]['directory']
+        self.assertNotEqual(earlier, run['directory'])
+        moved = self.home_dir / 'moved-attempt'
+        (self.home_dir / 'logs' / earlier).rename(moved)
+        os.symlink(moved, self.home_dir / 'logs' / earlier, target_is_directory=True)
+        builders = [r for r in api.runs(self.home_dir, self.repo)['runs'] if (r['ticket'], r['role']) == ('C', 'builder')]
+        self.assertEqual([r['directory'] for r in builders], [run['directory']])  # linked directory skipped
 
     def test_http_routes_are_loopback_only_and_read_only(self):
         self.build()

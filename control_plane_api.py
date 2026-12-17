@@ -242,15 +242,18 @@ def ticket_detail(home, repo, ticket_id):
     logs = {'directory': None, 'files': [], 'tails': {}}
     if row['worktree']:
         directory = Path(home) / 'logs' / Path(row['worktree']).name
-        if directory.is_dir():
+        if directory.is_dir() and not directory.is_symlink():  # never follow a link out of the logs directory
             logs['directory'] = str(directory)
-            files = sorted(p for p in directory.rglob('*') if p.is_file() and not p.is_symlink())
+            import os
+            files = sorted(Path(root) / name for root, _, names in os.walk(directory)  # os.walk never follows links
+                           for name in names if not (Path(root) / name).is_symlink() and (Path(root) / name).is_file())
             logs['files'] = [{'name': str(p.relative_to(directory)), 'bytes': p.stat().st_size} for p in files[:400]]
             for name in ('builder.log', 'builder-prompt.txt', 'risk.log'):
-                if (directory / name).is_file():
+                if (directory / name).is_file() and not (directory / name).is_symlink():
                     logs['tails'][name] = _tail(directory / name)
             for p in directory.glob('review-*.log'):
-                logs['tails'][p.name] = _tail(p)
+                if p.is_file() and not p.is_symlink():
+                    logs['tails'][p.name] = _tail(p)
     return {
         'id': row['id'], 'state': row['state'], 'ticket': row['ticket'], 'attempts': row['attempts'],
         'head': head, 'base': base, 'branch': row['branch'], 'worktree': row['worktree'], 'error': row['error'],
@@ -551,14 +554,19 @@ def _integrity(con, rows):
     added = {e['ticket'] for e in rows if e['type'] == 'add'}
     unadded = sorted({r['id'] for r in con.execute('SELECT id FROM tickets')} - added)
     chain = verify(con)
-    if chain['ok']:
+    if chain['status'] == 'sealed':
         chain_detail = f"all {chain['sealed']} events hash-chained"
         if chain['backfilled']:
             chain_detail += f" ({chain['backfilled']} sealed when the chain was adopted)"
+    elif chain['status'] == 'empty':
+        chain_detail = 'no events yet; each one is sealed as it is recorded'
+    elif chain['status'] == 'unsealed':
+        chain_detail = ('not sealed yet: this ledger predates the chain, and the next recorded event seals it. '
+                        'Until then edits are not detectable')
     else:
         chain_detail = '; '.join(chain['problems'][:3])
     checks = [
-        {'id': 'hash_chain', 'ok': chain['ok'], 'detail': chain_detail},
+        {'id': 'hash_chain', 'ok': chain['ok'], 'pending': chain['status'] in ('empty', 'unsealed'), 'detail': chain_detail},
         {'id': 'sequence_contiguous', 'ok': not missing,
          'detail': 'no deleted events' if not missing else f"{len(missing)} sequence number(s) missing: {missing[:12]}"},
         {'id': 'time_monotonic', 'ok': not backwards,
@@ -571,7 +579,7 @@ def _integrity(con, rows):
     head = chain['head'] or {'sequence': 0, 'hash': ''}
     return {'checks': checks, 'mismatched': mismatched, 'events': len(rows), 'high_water': high,
             'digest': head['hash'], 'digest_through': head['sequence'],
-            'tamper_evident': checks[0]['ok'], 'chain': {k: chain[k] for k in ('sealed', 'backfilled', 'problems')},
+            'tamper_evident': chain['status'] == 'sealed', 'chain': {k: chain[k] for k in ('status', 'sealed', 'backfilled', 'problems')},
             'note': 'Every event carries the hash of the one before it, so editing, deleting or inserting an event '
                     'breaks the chain. Someone able to rewrite the file could recompute every later hash; save the '
                     'head somewhere else and check it with factory.py ledger-verify --expect SEQUENCE:HASH.'}
@@ -743,8 +751,8 @@ def runs(home, repo=None):
     out = []
     for directory in sorted(logs.iterdir()) if logs.is_dir() else []:
         tid = dirs.get(directory.name)
-        if not directory.is_dir() or tid is None:
-            continue
+        if directory.is_symlink() or not directory.is_dir() or tid is None:
+            continue  # never follow a link out of the logs directory
         row = rows.get(tid)
         current = bool(row and row['worktree'] and Path(row['worktree']).name == directory.name)
         prefixes = {}

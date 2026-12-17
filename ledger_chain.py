@@ -12,6 +12,12 @@ hashes. Events written before the chain existed are sealed, in order, the
 first time a new event is recorded; they are marked ``backfilled`` because the
 chain vouches only for their content at that moment, not at the time written.
 
+``verify`` reports a status: ``sealed``, ``broken``, ``empty`` (no events yet)
+or ``unsealed`` (a ledger from before the chain, not written since). An
+unsealed ledger is not an error, but it is not protected either: dropping the
+``event_chain`` table also makes a ledger look unsealed, so the dashboard shows
+that state as a warning, not as passing.
+
 A chain stored next to the data it protects cannot stop someone who rewrites
 every later hash as well. Save the head (``factory.py ledger-verify``) outside
 the ledger and pass it back with ``--expect SEQUENCE:HASH`` to rule that out.
@@ -84,11 +90,19 @@ def verify(con, expect=None):
         problems.append(f'{len(unsealed)} newest event(s) from #{unsealed[0]} have no chain entry: written outside the factory')
     for seq in sorted(chain):
         problems.append(f'chain entry #{seq} has no event: the event was deleted')
-    result = {'ok': not problems and bool(head), 'chained': bool(has_chain), 'events': len(events),
+    if head:
+        status = 'broken' if problems else 'sealed'
+    elif not events:
+        status = 'empty'  # nothing to protect yet
+    elif not has_chain:
+        status = 'unsealed'  # a ledger from before the chain; the next recorded event seals it
+    else:
+        # A ledger created with the chain (init makes the table) never holds events without entries.
+        status = 'broken'
+        problems.append('events exist but no chain entry does: the chain was emptied')
+    result = {'ok': status != 'broken', 'status': status, 'chained': bool(has_chain), 'events': len(events),
               'sealed': len(events) - len(unsealed), 'backfilled': backfilled, 'unsealed_tail': unsealed,
               'head': {'sequence': head[0], 'hash': head[1]} if head else None, 'problems': problems[:20]}
-    if not head:
-        result['problems'] = problems or ['no event is sealed yet: the next recorded event seals the ledger']
     if expect is not None:
         sequence, digest = expect
         row = con.execute('SELECT hash FROM event_chain WHERE sequence=?', (sequence,)).fetchone() if has_chain else None
