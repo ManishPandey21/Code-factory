@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { StatusBar } from '@/components/shell/status-bar';
 import { HumanGate } from '@/components/gate/human-gate';
 
@@ -7,7 +8,9 @@ export default function GatePage() {
   return (
     <>
       <StatusBar title="Human Gate" />
-      <HumanGate />
+      <Suspense>
+        <HumanGate />
+      </Suspense>
     </>
   );
 }

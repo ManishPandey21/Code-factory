@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { ArrowUpRight, CheckCheck, Inbox, Loader2, Undo2, UserRoundCog } from 'lucide-react';
 import { useGateQueue, useTicket } from '@/lib/api';
 import type { GateItem } from '@/lib/types';
@@ -73,7 +74,9 @@ function GateDetail({ item, action, setAction }: { item: GateItem; action: GateA
 export function HumanGate() {
   const { data, isLoading, error, dataUpdatedAt } = useGateQueue();
   const items = data?.items ?? [];
-  const [selected, setSelected] = useState<string | null>(null);
+  // ?ticket=ID (from the Assembly Line) preselects that item if it is in the queue.
+  const requested = useSearchParams().get('ticket');
+  const [selected, setSelected] = useState<string | null>(requested);
 
   // Keep a valid selection as the queue changes under us.
   useEffect(() => { setAction(null); }, [selected]);

@@ -1,4 +1,13 @@
-import { PlannedView } from '@/components/shell/planned-view';
-export default function Page() {
-  return <PlannedView title="Assembly Line" summary="The ticket dependency graph. Node colour follows ledger state; clicking a node opens the same ticket detail the Human Gate uses." source="/api/snapshot (depends_on), /api/ticket" />;
+import { StatusBar } from '@/components/shell/status-bar';
+import { AssemblyLine } from '@/components/line/assembly-line';
+
+export const metadata = { title: 'Assembly Line · Code Factory' };
+
+export default function LinePage() {
+  return (
+    <>
+      <StatusBar title="Assembly Line" />
+      <AssemblyLine />
+    </>
+  );
 }

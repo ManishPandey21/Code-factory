@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import type { QueueResponse, Snapshot, TicketDetail } from './types';
+import type { GraphResponse, QueueResponse, Snapshot, TicketDetail } from './types';
 
 // All requests go to this app's own server route, which proxies to the
 // factory's loopback API. The browser never talks to the factory directly.
@@ -33,4 +33,8 @@ export function useTicket(id: string | null) {
 
 export function useSnapshot() {
   return useQuery({ queryKey: ['snapshot'], queryFn: () => get<Snapshot>('snapshot?limit=1'), refetchInterval: POLL_MS });
+}
+
+export function useGraph() {
+  return useQuery({ queryKey: ['graph'], queryFn: () => get<GraphResponse>('graph'), refetchInterval: POLL_MS });
 }

@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 
 export const VIEWS = [
   { href: '/floor', label: 'Factory Floor', icon: Factory, built: false },
-  { href: '/line', label: 'Assembly Line', icon: GitBranch, built: false },
+  { href: '/line', label: 'Assembly Line', icon: GitBranch, built: true },
   { href: '/gate', label: 'Human Gate', icon: ShieldCheck, built: true },
   { href: '/agents', label: 'Agents & Sandboxes', icon: Bot, built: false },
   { href: '/ledger', label: 'Ledger & Audit', icon: ScrollText, built: false },

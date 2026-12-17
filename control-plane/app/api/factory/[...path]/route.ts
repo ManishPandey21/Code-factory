@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 
 // Server-side proxy to the factory's loopback ledger API (python factory.py dashboard).
 // Only these read-only endpoints are reachable, and only with GET.
-const ALLOWED = new Set(['snapshot', 'agents', 'queue', 'ticket']);
+const ALLOWED = new Set(['snapshot', 'agents', 'queue', 'ticket', 'graph']);
 const FACTORY_API = process.env.FACTORY_API_URL ?? 'http://127.0.0.1:8765';
 
 export const dynamic = 'force-dynamic';

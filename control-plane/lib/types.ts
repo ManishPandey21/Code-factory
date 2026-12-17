@@ -121,3 +121,38 @@ export interface Snapshot {
   recorded_at: number;
   tickets: { id: string; state: TicketState; title: string }[];
 }
+
+export type Phase = 'pending' | 'in_progress' | 'blocked' | 'done' | 'failed';
+
+export interface Holder {
+  kind: 'human' | 'builder' | 'reviewer' | 'controller' | 'autopilot';
+  key: string;
+  reason: string;
+}
+
+export interface GraphNode {
+  id: string;
+  title: string;
+  role: string | null;
+  state: TicketState;
+  phase: Phase;
+  depends_on: string[];
+  unmet: string[];
+  attempts: number;
+  head: string | null;
+  risk: string | null;
+  verdicts: Record<string, string | null>;
+  held: boolean;
+  hold_reason: string | null;
+  pr_url: string | null;
+  error: string | null;
+  updated: number;
+  holder: Holder | null;
+  agents: string[];
+  needs_human: boolean;
+  layer: number;
+}
+
+export interface GraphEdge { from: string; to: string; met: boolean; known: boolean }
+
+export interface GraphResponse { nodes: GraphNode[]; edges: GraphEdge[]; configuration_loaded: boolean; not_instrumented: string[] }

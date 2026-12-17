@@ -73,6 +73,22 @@ class ControlPlaneApi(unittest.TestCase):
         with self.assertRaises(KeyError):
             api.ticket_detail(self.home_dir, self.repo, 'NOPE')
 
+    def test_graph_layers_dependencies_and_names_who_holds_each_ticket(self):
+        self.build()
+        self.cli('hold', '--ticket', 'D', '--hold-version', '0', '--reason', 'compliance')
+        g = api.graph(self.home_dir, self.repo)
+        nodes = {n['id']: n for n in g['nodes']}
+        self.assertEqual({k: n['layer'] for k, n in nodes.items()}, {'A': 0, 'B': 0, 'C': 0, 'D': 1})
+        self.assertEqual(g['edges'], [{'from': 'B', 'to': 'D', 'met': False, 'known': True}])
+        self.assertEqual(nodes['D']['unmet'], ['B'])  # READY is not merged: the dispatcher's rule
+        self.assertEqual({k: n['phase'] for k, n in nodes.items()},
+                         {'A': 'blocked', 'B': 'done', 'C': 'blocked', 'D': 'blocked'})  # a hold is blocked on a human
+        self.assertEqual(nodes['A']['holder']['kind'], 'human')
+        self.assertEqual(nodes['C']['holder']['reason'], 'diagnose')
+        self.assertEqual((nodes['D']['holder']['kind'], nodes['D']['hold_reason']), ('human', 'compliance'))
+        self.assertIn('reviewer_security', nodes['A']['agents'])
+        self.assertEqual(nodes['B']['verdicts']['spec'], 'PASS')
+
     def test_http_routes_are_loopback_only_and_read_only(self):
         self.build()
         before = self.states()
@@ -89,6 +105,7 @@ class ControlPlaneApi(unittest.TestCase):
             status, data = get('/api/queue')
             self.assertEqual((status, data['items'][0]['ticket']), (200, 'C'))
             self.assertEqual(get('/api/ticket?id=A')[1]['id'], 'A')
+            self.assertEqual(len(get('/api/graph')[1]['nodes']), 4)
             self.assertEqual(get('/api/ticket?id=NOPE')[0], 404)
             self.assertEqual(get('/api/queue', host='evil.example:80')[0], 403)
         finally:

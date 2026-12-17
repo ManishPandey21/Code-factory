@@ -30,3 +30,9 @@ body { background: var(--color-canvas); color: var(--color-ink); font-family: va
 .animate-heartbeat { animation: heartbeat 1.6s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) { .animate-heartbeat { animation: none; } }
+
+/* In-progress DAG nodes: a slow sky-blue glow, off for reduced motion (applied via motion-safe:). */
+@keyframes nodepulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(56 189 248 / 0); }
+  50% { box-shadow: 0 0 0 4px rgb(56 189 248 / 0.18); }
+}

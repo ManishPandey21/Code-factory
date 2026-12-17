@@ -67,7 +67,7 @@ A **left sidebar** lists the five views. A thin top status bar shows the heartbe
 | View | Route | Status |
 |---|---|---|
 | Factory Floor | `/floor` | Planned |
-| Assembly Line (DAG) | `/line` | Planned |
+| **Assembly Line (DAG)** | `/line` | **Built** |
 | **Human Gate** | `/gate` (home) | **Built** |
 | Agents & Sandboxes | `/agents` | Planned |
 | Ledger & Audit | `/ledger` | Planned |
@@ -107,6 +107,44 @@ Primitives in `components/ui/` follow shadcn conventions (Radix Dialog and Tabs,
 | sky | `live` | in progress |
 
 The surfaces use zinc tones.
+
+### Assembly Line
+
+`/api/graph` returns every ticket with:
+
+- its longest-path **layer**;
+- its `depends_on` edges, marked `met` only when the upstream ticket is **MERGED** (the same rule `dispatch.py` uses);
+- its review verdicts;
+- its **holder**: who has the ticket right now. That is You (in the Human Gate queue or held), Builder (RUNNING), Reviewers (REVIEWING), Controller (PENDING, waiting to dispatch or on a merge) or Autopilot (BLOCKED with a retry or repair left, or READY to publish).
+
+The view lays the graph out left to right with one barycentre pass to reduce crossings. Edges that skip a layer route through the gap between rows instead of through the nodes in between.
+
+Node colours:
+
+| Colour | Phase | Ledger states |
+|---|---|---|
+| Gray | Pending | PENDING |
+| Blue, pulsing | In progress | RUNNING, REVIEWING (the pulse is off for reduced motion) |
+| Amber | Blocked | AWAITING_HUMAN, BLOCKED, or held |
+| Green | Done | READY, MERGED |
+| Red | Failed | REJECTED |
+
+Phase chips filter the graph, and a search box finds tickets by id or title. Selecting a node highlights its full lineage (everything upstream and downstream) and opens a side panel with four tabs:
+
+- **Ledger**: the ticket's ledger events, with their recorded details.
+- **Prompt & output**: `builder-prompt.txt` and the tail of `builder.log`.
+- **Logs**: risk and review logs.
+- **Agents**: every agent that worked on the ticket, with each lens's verdict.
+
+When the ticket is waiting on you, the panel links to the Human Gate (`/gate?ticket=ID`). Esc closes the panel.
+
+```
+app/line/page.tsx
+└─ AssemblyLine (useGraph; phase filter, search, selection, lineage)
+   ├─ DagCanvas (layout.ts; SVG edges, NodeCard × n)
+   │  └─ NodeCard (phase colour, state, holder avatar, verdict dots, attempts)
+   └─ TicketDrawer (useTicket; holder, dependencies, Ledger / Prompt & output / Logs / Agents tabs)
+```
 
 ### What each button does
 
