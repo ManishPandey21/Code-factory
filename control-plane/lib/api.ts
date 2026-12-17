@@ -1,7 +1,7 @@
 'use client';
 
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import type { AuditEvent, AuditFilters, AuditResponse, WorktreesResponse, FloorResponse, FloorWindow, GraphResponse, QueueResponse, Snapshot, TicketDetail } from './types';
+import type { AgentsResponse, RunLog, RunsResponse, AuditEvent, AuditFilters, AuditResponse, WorktreesResponse, FloorResponse, FloorWindow, GraphResponse, QueueResponse, Snapshot, TicketDetail } from './types';
 
 // All requests go to this app's own server route, which proxies to the
 // factory's loopback API. The browser never talks to the factory directly.
@@ -71,4 +71,23 @@ export function useWorktrees() {
 
 export function useAuditEvent(sequence: number) {
   return useQuery({ queryKey: ['audit-event', sequence], queryFn: () => get<AuditEvent>(`audit?sequence=${sequence}`), staleTime: Infinity });
+}
+
+export function useAgents() {
+  return useQuery({ queryKey: ['agents'], queryFn: () => get<AgentsResponse>('agents'), refetchInterval: POLL_MS });
+}
+
+export function useRuns() {
+  return useQuery({ queryKey: ['runs'], queryFn: () => get<RunsResponse>('runs'), refetchInterval: POLL_MS });
+}
+
+/** One run file's tail. Polls fast only while the run is live. */
+export function useRunLog(directory: string, prefix: string, kind: RunLog['kind'], live: boolean) {
+  return useQuery({
+    queryKey: ['run-log', directory, prefix, kind],
+    queryFn: () => get<RunLog>(`run-log?${new URLSearchParams({ dir: directory, run: prefix, kind })}`),
+    refetchInterval: live ? 1500 : false,
+    enabled: Boolean(directory && prefix),
+    retry: false,
+  });
 }

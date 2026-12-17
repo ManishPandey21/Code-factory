@@ -238,3 +238,56 @@ export interface WorktreesResponse {
   earlier_attempts: { path: string; branch: string | null; head: string | null; ticket: string }[];
   orphans: { path: string; branch: string | null; head: string | null }[];
 }
+
+export interface AgentRoute {
+  key: string;
+  kind: 'builder' | 'reviewer' | 'risk_assessor';
+  provider: string;
+  model: string | null;
+  effort: string | null;
+  active: string[];
+  assigned: string[];
+  status: 'active' | 'idle';
+}
+
+export interface AgentsResponse {
+  agents: AgentRoute[];
+  controller: { key: string; kind: string; status: 'active' | 'idle'; detail: string; last_event?: { at: number; event: string; reason?: string } | null }[];
+  subagent_budget: number;
+  configuration_loaded: boolean;
+  not_instrumented: string[];
+}
+
+export interface AgentRun {
+  id: string;
+  directory: string;
+  prefix: string;
+  ticket: string;
+  title: string | null;
+  current_attempt: boolean;
+  role: 'builder' | 'review' | 'risk';
+  lens: string | null;
+  agent: string;
+  started: number;
+  finished: number | null;
+  seconds: number | null;
+  status: 'finished' | 'running' | 'no_result';
+  verdict: string | null;
+  summary: string | null;
+  files: Partial<Record<'log' | 'prompt' | 'result', number>>;
+}
+
+export interface Invocation {
+  invocation: string;
+  command: string;
+  preview: boolean;
+  started?: number;
+  finished?: number;
+  seconds?: number;
+  exit_code?: number;
+  outcome: 'ok' | 'failed' | 'error' | 'interrupted' | 'running' | 'no_finish';
+}
+
+export interface RunsResponse { runs: AgentRun[]; invocations: Invocation[]; not_instrumented: string[]; timing_source: string }
+
+export interface RunLog { directory: string; prefix: string; kind: 'log' | 'prompt' | 'result'; bytes: number; truncated: boolean; modified: number; text: string }

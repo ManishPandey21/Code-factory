@@ -174,6 +174,43 @@ class ControlPlaneApi(unittest.TestCase):
         self.assertEqual(status['A'], ('dirty', 1))
         self.assertEqual(status['B'][0], 'missing')
 
+    def test_runs_rebuild_agent_runs_from_retained_logs(self):
+        import os
+        self.build()
+        data = api.runs(self.home_dir, self.repo)
+        by = {}
+        for r in data['runs']:
+            by.setdefault((r['ticket'], r['role'], r['lens']), []).append(r)
+        self.assertEqual(len(by[('C', 'builder', None)]), 2)  # first attempt, then the repair attempt
+        self.assertEqual({r['verdict'] for r in by[('C', 'review', 'spec')]}, {'CHANGES_REQUIRED'})
+        self.assertEqual(by[('A', 'review', 'security')][0]['agent'], 'reviewer_security')
+        self.assertEqual(by[('A', 'builder', None)][0]['agent'], 'backend')
+        self.assertTrue(all(r['status'] == 'finished' and r['seconds'] >= 0 for r in data['runs']))
+        self.assertNotIn(('D', 'builder', None), by)  # never dispatched
+        commands = {i['command'] for i in data['invocations']}
+        self.assertTrue({'add', 'autopilot', 'run'} <= commands)
+        self.assertTrue(all(i['outcome'] in ('ok', 'failed', 'error', 'interrupted', 'running', 'no_finish') for i in data['invocations']))
+
+        run = by[('C', 'builder', None)][-1]
+        tail = api.run_log(self.home_dir, run['directory'], 'builder', 'prompt')
+        self.assertIn('REPAIR ALWAYS', tail['text'])
+        directory = self.home_dir / 'logs' / run['directory']
+        (directory / 'builder-result.json').unlink()  # C is BLOCKED, so a missing result is not "running"
+        status = {r['id']: r['status'] for r in api.runs(self.home_dir, self.repo)['runs']}
+        self.assertEqual(status[run['id']], 'no_result')
+
+        (directory / 'risk.log').unlink()
+        os.symlink('/etc/hostname', directory / 'risk.log')
+        (directory / 'risk-result.json').unlink()
+        os.symlink('/etc/hostname', directory / 'risk-result.json')
+        risk = [r for r in api.runs(self.home_dir, self.repo)['runs'] if r['directory'] == run['directory'] and r['role'] == 'risk']
+        self.assertEqual((risk[0]['status'], set(risk[0]['files'])), ('no_result', {'prompt'}))  # links ignored
+        for bad in [('..', 'risk', 'log'), (run['directory'], '../../ledger', 'log'), (run['directory'], 'risk', 'db')]:
+            with self.assertRaises(ValueError):
+                api.run_log(self.home_dir, *bad)
+        with self.assertRaises(KeyError):  # a symlink out of the log directory is not followed
+            api.run_log(self.home_dir, run['directory'], 'risk', 'log')
+
     def test_http_routes_are_loopback_only_and_read_only(self):
         self.build()
         before = self.states()
@@ -198,6 +235,10 @@ class ControlPlaneApi(unittest.TestCase):
             self.assertEqual(get('/api/audit?sequence=1')[1]['type'], 'add')
             self.assertEqual(get('/api/audit?sequence=99999')[0], 404)
             self.assertIn('worktrees', get('/api/worktrees')[1])
+            runs = get('/api/runs')[1]['runs']
+            self.assertTrue(runs)
+            self.assertEqual(get(f"/api/run-log?dir={runs[0]['directory']}&run={runs[0]['prefix']}&kind=prompt")[0], 200)
+            self.assertEqual(get('/api/run-log?dir=..&run=risk&kind=log')[0], 400)
             self.assertEqual(get('/api/ticket?id=NOPE')[0], 404)
             self.assertEqual(get('/api/queue', host='evil.example:80')[0], 403)
         finally:

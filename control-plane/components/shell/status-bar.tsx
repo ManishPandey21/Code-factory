@@ -1,10 +1,8 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
-import { useSnapshot, POLL_MS } from '@/lib/api';
+import { useAgents, useSnapshot } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
-interface Controller { key: string; status: 'active' | 'idle'; last_event?: { event: string; reason?: string; at: number } | null }
 
 function Pulse({ tone, label }: { tone: 'live' | 'ok' | 'fail' | 'idle'; label: string }) {
   const color = { live: 'bg-live', ok: 'bg-ok', fail: 'bg-fail', idle: 'bg-faint' }[tone];
@@ -18,11 +16,7 @@ function Pulse({ tone, label }: { tone: 'live' | 'ok' | 'fail' | 'idle'; label: 
 
 export function StatusBar({ title }: { title: string }) {
   const snapshot = useSnapshot();
-  const agents = useQuery({
-    queryKey: ['agents'],
-    queryFn: async () => (await fetch('/api/factory/agents', { cache: 'no-store' })).json() as Promise<{ controller: Controller[] }>,
-    refetchInterval: POLL_MS,
-  });
+  const agents = useAgents();
   const [controller, autopilot] = agents.data?.controller ?? [];
   const offline = snapshot.isError;
   const lastStop = autopilot?.last_event?.event === 'stop' ? autopilot.last_event.reason : null;

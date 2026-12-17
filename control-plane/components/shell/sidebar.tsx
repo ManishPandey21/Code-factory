@@ -7,11 +7,11 @@ import { useGateQueue } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 export const VIEWS = [
-  { href: '/floor', label: 'Factory Floor', icon: Factory, built: true },
-  { href: '/line', label: 'Assembly Line', icon: GitBranch, built: true },
-  { href: '/gate', label: 'Human Gate', icon: ShieldCheck, built: true },
-  { href: '/agents', label: 'Agents & Sandboxes', icon: Bot, built: false },
-  { href: '/ledger', label: 'Ledger & Audit', icon: ScrollText, built: true },
+  { href: '/floor', label: 'Factory Floor', icon: Factory },
+  { href: '/line', label: 'Assembly Line', icon: GitBranch },
+  { href: '/gate', label: 'Human Gate', icon: ShieldCheck },
+  { href: '/agents', label: 'Agents & Sandboxes', icon: Bot },
+  { href: '/ledger', label: 'Ledger & Audit', icon: ScrollText },
 ] as const;
 
 export function Sidebar() {
@@ -28,7 +28,7 @@ export function Sidebar() {
         </div>
       </div>
       <ul className="flex-1 space-y-0.5 p-2">
-        {VIEWS.map(({ href, label, icon: Icon, built }) => {
+        {VIEWS.map(({ href, label, icon: Icon }) => {
           const active = pathname.startsWith(href);
           return (
             <li key={href}>
@@ -45,7 +45,6 @@ export function Sidebar() {
                 {href === '/gate' && waiting > 0 && (
                   <span className="rounded bg-gate px-1.5 font-mono text-[10px] font-bold text-canvas">{waiting}</span>
                 )}
-                {!built && <span className="font-mono text-[9px] uppercase text-faint">soon</span>}
               </Link>
             </li>
           );

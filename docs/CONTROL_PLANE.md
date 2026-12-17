@@ -69,10 +69,10 @@ A **left sidebar** lists the five views. A thin top status bar shows the heartbe
 | **Factory Floor** | `/floor` (home) | **Built** |
 | **Assembly Line (DAG)** | `/line` | **Built** |
 | **Human Gate** | `/gate` | **Built** |
-| Agents & Sandboxes | `/agents` | Planned |
+| **Agents & Sandboxes** | `/agents` | **Built** |
 | **Ledger & Audit** | `/ledger` | **Built** |
 
-Planned views say so on screen and name their data sources. They do not show fake data.
+All five views are built. Where a figure is not recorded, a view says so on screen and names the missing source; none shows fake data.
 
 ### Component tree
 
@@ -215,10 +215,38 @@ app/line/page.tsx
 
 A button is disabled when the API offers no matching command for the ticket's current state.
 
+### Agents & Sandboxes
+
+The factory has no long-lived agent processes to watch. Each builder, risk assessor and review lens is a single CLI invocation in a git worktree, and it leaves files in `logs/<worktree>/`: a prompt, an output log and (when it finished) a result JSON. `/api/runs` rebuilds the run history from those retained files:
+
+- **Mapping to tickets:** a log directory belongs to a ticket when its name matches a branch from that ticket's RUNNING events or its current worktree. Earlier attempts therefore keep their runs.
+- **Timing:** start is the prompt file's modification time; finish is the newest file time once a result exists. The UI states this source, and bars have a minimum width with the real duration in the tooltip.
+- **Status:** *finished* when a result exists; *running* when it is the ticket's current attempt and the ticket is in that phase (building or reviewing); otherwise *no result* (interrupted, or killed before writing one).
+- **Agent:** the builder key from routing, the reviewer key for each lens, or `risk_assessor`.
+- **Safety:** symlinks are skipped. `/api/run-log?dir=&run=&kind=log|prompt|result` validates names, refuses any path that does not resolve directly under the logs directory, and returns at most the last 64 KB.
+
+The page shows:
+
+- **Agent roster:** one card per configured builder, review lens and the risk assessor, with its command and model, what it works on now, run count and median duration, tickets served, last run and a verdict tally. A strip below shows the controller and autopilot (deterministic, not LLMs) and the subagent budget of 0.
+- **Agent runs:** a Gantt-style timeline with one lane per agent, coloured by outcome (passed, waiting on a human, failed or changes required, running, no result), with a **Table** toggle.
+- **Sandbox console:** the selected run's output log, prompt and result. It polls every 1.5 s while the run is live and follows the tail.
+- **Factory commands:** recent `factory.py` invocations from the usage trace, paired start/finish, with outcome and duration. A start with no finish is *running* only if its process is still alive.
+
+```
+app/agents/page.tsx
+└─ AgentsView (useAgents, useRuns; selected run)
+   ├─ AgentRoster → AgentCard · controller/autopilot strip
+   ├─ RunTimeline (SVG lanes, tooltip) | runs table
+   ├─ SandboxConsole (useRunLog; Output log / Prompt / Result, live tail)
+   └─ Factory commands (usage trace)
+```
+
+Sandbox CPU/RAM and per-tool-call traces are still not recorded, and the page says so.
+
 ### State management
 
 - **Polling with TanStack Query, not WebSockets.** The factory API is a stdlib Python server bound to loopback, and the ledger changes only when a command runs, a few times a minute at most. Polling every 3 s (queue and snapshot) and every 6 s (ticket detail) is cheap, survives server restarts, and keeps the Python side dependency-free. Server-sent events from the ledger cursor would be the next step if latency ever matters.
-- **A BFF proxy** (`app/api/factory/[...path]/route.ts`) is GET-only and allowlists `snapshot`, `agents`, `queue` and `ticket`. The browser never reaches the factory port directly, and the factory's Host and Origin checks stay intact.
+- **A BFF proxy** (`app/api/factory/[...path]/route.ts`) is GET-only and allowlists `snapshot`, `agents`, `queue`, `ticket`, `graph`, `floor`, `audit`, `worktrees`, `runs` and `run-log`. The browser never reaches the factory port directly, and the factory's Host and Origin checks stay intact.
 - **When the API is unreachable,** the last good data stays on screen and the status bar turns rose with "showing last data".
 - **Local state** covers only the selection, the open dialog, and the reviewer name (saved in `localStorage`).
 
