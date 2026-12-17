@@ -3,6 +3,8 @@
 0.5.0 adds diff-selected specialist reviews, independent risk and human-review gates,
 bounded repairs from pinned review/CI findings, and a live read-only ledger dashboard.
 See [assurance and operations](docs/ASSURANCE_OPERATIONS.md) for configuration and commands.
+For how work is divided between the coordinator, builders, reviewers and the runner,
+with a flowchart, see [agent flow](docs/AGENT_FLOW.md).
 
 
 0.4.2 adds durable versioned ticket holds, duplicate-safe intake, and a heading-matched
