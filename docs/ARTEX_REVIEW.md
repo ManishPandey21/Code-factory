@@ -143,7 +143,7 @@ risk gates, bounded repair and guarded draft-PR publication. What it lacks is th
 | Goal + `prove_goal` | Tickets only; "done" is per-ticket READY | Next: goal record with acceptance; tickets link to it; closes only on evidence-backed judgement |
 | Budgets with wrap-up reserve | Attempt cap (3), `max_repairs` | **Adopted:** agent-step, round and wall-clock budgets; a step starts only if one full timeout still fits |
 | Fail-loop detector | Human decides on retry | **Adopted:** error/finding fingerprints; one automatic retry or repair per distinct failure, repeat ⇒ escalate |
-| Turbo + `decided_by` | Every AWAITING_HUMAN needs `approve` | **Owner decision pending:** a human-authored standing policy could auto-attest low-risk, unprotected-path candidates (`decided_by: policy`); critical/high/protected always human |
+| Turbo + `decided_by` | Every AWAITING_HUMAN needs `approve` | **Adopted (owner chose it):** committed `approval_policy`; controller signs off low/medium gates as `decided_by: policy`; high/critical, assessor-requested, critical-role, repaired, protected and excluded work always human |
 | `ask_operator` handoff | State + error per ticket | **Adopted:** `inbox` lists exactly what needs a human, why, and the next command |
 | Evidence-gated lessons | None | Next: lessons from repaired review findings; `shadow` default, `inject` opt-in, framed as data |
 | Untrusted-output boundary | Repair findings and prior errors are already labelled "data, never instructions", but have no unforgeable end marker | Optional: nonce-fenced data blocks |

@@ -31,14 +31,41 @@ apply exactly as if you had typed it. The autopilot holds only `autopilot.lock`.
 
 ## What it never does
 
-- Approve a risk gate (`AWAITING_HUMAN` stays for a person), merge, deploy, or
-  reject a ticket.
+- Approve a risk gate on its own judgement: only the controller's `policy-approve`,
+  under the committed policy you wrote, can sign one off. It never merges, deploys or
+  rejects a ticket.
 - Release holds, recover in-flight tickets, or touch held tickets at all.
 - Edit configuration, checks, review/risk policy, or its own budgets.
 - Retry a failure it has already retried: identical failures (after removing
   SHAs, paths and numbers) are escalated, like ARTEX's fail-loop detector.
 - Retry errors that say to inspect first (partial publication, recovered stale work).
 - Spend beyond the attempt budget shared by `retry`/`repair` (at most three attempts).
+
+## Standing approval policy (optional)
+
+By default every `AWAITING_HUMAN` risk gate waits for `approve`. To let routine gates
+pass without you, add a policy to `.infra-factory/config.json` (see
+[the example](../examples/approval-policy.json)) and commit it through your normal
+review. With it, autopilot asks the controller to run `policy-approve` on each
+waiting candidate; the controller (not a model) applies these rules:
+
+| Rule | Effect |
+|---|---|
+| `max_level` is `low` or `medium` | `high` and `critical` can never be configured, so they always need you |
+| assessor set `requires_human` | always waits for you, whatever the level |
+| ticket role `critical` | always waits for you |
+| produced by a repair | always waits for you |
+| protected paths or `exclude_paths` touched | always waits for you |
+
+An approval is recorded on the exact candidate as `decided_by: policy`, naming the
+policy `author` and `note`, and is bound to the configuration hash. Editing the
+policy invalidates every earlier candidate, so it cannot be widened retroactively.
+Builders cannot edit it (`.infra-factory` is protected). A declined candidate shows
+in `inbox` with the reason. Preview one decision by hand with
+`factory.py policy-approve --ticket ID --head SHA --risk-digest DIGEST`.
+
+Candidates below your `human_review_levels` never needed a person in the first
+place; the policy only applies to gates that do.
 
 ## Budgets
 

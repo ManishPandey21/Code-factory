@@ -123,15 +123,52 @@ def publish(repo, home, c, ticket_id, execute):
         raise FactoryError(message)
 
 
+def policy_approve(repo, home, c, args):
+    """Sign off a risk gate under the committed approval_policy. Caller holds the lock."""
+    import approval_policy
+    with connect(home) as con:
+        require_unheld(con, args.ticket)
+        row = con.execute('SELECT * FROM tickets WHERE id=?', (args.ticket,)).fetchone()
+        table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='repair_requests'").fetchone()
+        repaired = bool(table and con.execute('SELECT 1 FROM repair_requests WHERE ticket_id=?', (args.ticket,)).fetchone())
+    if not row or row['state'] != 'AWAITING_HUMAN' or row['head_sha'] != args.head:
+        raise FactoryError('Policy approval requires the exact AWAITING_HUMAN candidate')
+    review = verify_candidate(repo, c, row, require_approval=False)
+    risk = review.get('risk') or {}
+    if risk.get('digest') != args.risk_digest:
+        raise FactoryError('Risk digest changed')
+    policy = c.get('approval_policy')
+    files = diff_paths(Path(row['worktree']), row['base_sha'], row['head_sha'])
+    def guarded(path):
+        return protected(path) or any(within(path, x) for x in c.get('protected_paths', []))
+    reasons = approval_policy.decide(policy, risk, files, json.loads(row['ticket']), repaired,
+                                     guarded, review_policy.matches)
+    decision = {'dry_run': not args.execute, 'ticket': args.ticket, 'head': args.head,
+                'risk_level': risk.get('level'), 'approve': not reasons, 'declined_because': reasons}
+    print(json.dumps(decision), flush=True)
+    if reasons:
+        raise FactoryError('Standing approval policy declined: ' + '; '.join(reasons))
+    if not args.execute:
+        return 0
+    review['human_approval'] = {
+        'head': args.head, 'risk_digest': args.risk_digest, 'policy': config_hash(c), 'decided_by': 'policy',
+        'reviewer': 'standing policy authored by ' + policy['author'].strip(),
+        'note': f"Risk {risk['level']} within policy maximum {policy['max_level']}. Policy intent: {policy['note'].strip()}",
+        'at': time.time()}
+    update(home, args.ticket, 'READY', review_json=json.dumps(review), error=None)
+    print(json.dumps({'id': args.ticket, 'head': args.head, 'state': 'READY', 'decided_by': 'policy'}))
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest='action', required=True)
-    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue', 'autopilot', 'inbox'):
+    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue', 'autopilot', 'inbox', 'policy-approve'):
         p = subs.add_parser(name)
         p.add_argument('--repo', required=True)
         if name == 'init':
             p.add_argument('--apply', action='store_true')
-        if name in ('add', 'recover', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'intake', 'link-issue'):
+        if name in ('add', 'recover', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'intake', 'link-issue', 'policy-approve'):
             p.add_argument('--ticket', required=True)
         if name in ('intake', 'link-issue'):
             p.add_argument('--issue', required=True, help='Canonical GitHub Issue URL')
@@ -140,7 +177,7 @@ def main(argv=None):
         if name in ('hold', 'release'):
             p.add_argument('--hold-version', type=int, required=True)
             p.add_argument('--reason', required=True)
-        if name in ('run', 'publish', 'repair', 'intake', 'link-issue', 'autopilot'):
+        if name in ('run', 'publish', 'repair', 'intake', 'link-issue', 'autopilot', 'policy-approve'):
             p.add_argument('--execute', action='store_true')
         if name == 'autopilot':
             p.add_argument('--publish', action='store_true',
@@ -149,10 +186,11 @@ def main(argv=None):
             p.add_argument('--max-steps', type=int, default=6,
                            help='maximum run/repair invocations that start agents')
             p.add_argument('--max-minutes', type=float, default=240)
-        if name in ('approve', 'repair'):
+        if name in ('approve', 'repair', 'policy-approve'):
             p.add_argument('--head', required=True)
-        if name == 'approve':
+        if name in ('approve', 'policy-approve'):
             p.add_argument('--risk-digest', required=True)
+        if name == 'approve':
             p.add_argument('--reviewer', required=True)
             p.add_argument('--note', required=True)
         if name == 'repair':
@@ -311,6 +349,8 @@ def dispatch_command(args, repo, home):
             update(home, args.ticket, 'READY', review_json=json.dumps(review), error=None)
             print(json.dumps({'id': args.ticket, 'head': args.head, 'state': 'READY'}))
             return 0
+        if args.action == 'policy-approve':
+            return policy_approve(repo, home, c, args)
         if args.action == 'repair':
             from repair import repair_candidate
             return repair_candidate(sys.modules[__name__], repo, home, c, args)

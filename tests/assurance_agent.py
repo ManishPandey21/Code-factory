@@ -20,6 +20,7 @@ else:
         result = {'reviewed_head': head, 'base': base, 'level': 'low', 'rationale': 'Fixture assessment',
                   'covered_files': json.loads(prompt.split('CHANGED_FILES\n')[1]), 'requires_human': False}
         if 'RISK_STALE' in ticket['title']: result['reviewed_head'] = '0' * 40
+        if 'ASK_HUMAN' in ticket['title']: result['requires_human'] = True
     else:
         evidence = json.loads(prompt.split('COLD_TEST_EVIDENCE\n')[1])
         fail = ('REPAIR' in ticket['title'] and ('ALWAYS' in ticket['title'] or

@@ -44,7 +44,7 @@ def review_findings(ticket):
     return findings or None
 
 
-def plan_round(tickets, memory, *, attempt_limit, can_repair, publish):
+def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_approve=False):
     """Pure decision step. Returns (actions, escalations) without touching anything.
 
     actions: list of dicts {action, ticket, args, key, fingerprint?}.
@@ -60,6 +60,14 @@ def plan_round(tickets, memory, *, attempt_limit, can_repair, publish):
         if state in ('RUNNING', 'REVIEWING'):
             escalations[tid] = ('marked in flight with no live autopilot step; after confirming its owner exited, '
                                 'run: factory.py recover --ticket ' + tid)
+            continue
+        if state == 'AWAITING_HUMAN' and policy_approve and t.get('head_sha'):
+            # The controller, not autopilot, decides; a decline leaves it for a person.
+            key = 'policy-approve:' + tid + ':' + t['head_sha']
+            digest = ((t.get('review_json') or {}).get('risk') or {}).get('digest')
+            if key not in attempted and digest:
+                actions.append({'action': 'policy-approve', 'ticket': tid, 'key': key,
+                                'args': ['--ticket', tid, '--head', t['head_sha'], '--risk-digest', digest, '--execute']})
             continue
         if state == 'BLOCKED':
             error = t.get('error') or ''
@@ -96,14 +104,14 @@ def plan_round(tickets, memory, *, attempt_limit, can_repair, publish):
             else:
                 actions.append({'action': 'publish', 'ticket': tid, 'key': key,
                                 'args': ['--ticket', tid, '--execute']})
-    order = {'publish': 0, 'repair': 1, 'retry': 2}
+    order = {'policy-approve': 0, 'publish': 1, 'repair': 2, 'retry': 3}
     actions.sort(key=lambda a: order[a['action']])
     return actions, escalations
 
 
-def inbox(tickets, escalations, waiting=None):
+def inbox(tickets, escalations, waiting=None, notes=None):
     """Everything that needs a person, with the next command, most urgent first."""
-    waiting = waiting or {}
+    waiting, notes = waiting or {}, notes or {}
     items = []
     for t in tickets:
         tid, state = t['id'], t['state']
@@ -117,7 +125,7 @@ def inbox(tickets, escalations, waiting=None):
         elif state == 'AWAITING_HUMAN':
             digest = ((t.get('review_json') or {}).get('risk') or {}).get('digest')
             items.append((1, {'ticket': tid, 'state': state, 'need': 'human risk review',
-                              'detail': 'checks and reviews passed; the risk policy requires a person',
+                              'detail': notes.get(tid) or 'checks and reviews passed; the risk policy requires a person',
                               'command': f'factory.py approve --ticket {tid} --head {t.get("head_sha")} '
                                          f'--risk-digest {digest} --reviewer "NAME" --note "..."'}))
         elif state == 'READY' and t.get('pr_url'):
@@ -145,6 +153,7 @@ class Autopilot:
         self.max_rounds, self.max_steps, self.max_minutes = max_rounds, max_steps, max_minutes
         self.attempt_limit = attempt_limit(c)
         self.can_repair = c.get('repair_policy') is not None
+        self.policy_approve = c.get('approval_policy') is not None
         self.state_dir = self.home / 'autopilot'
         self.out = out
         self.started = time.monotonic()
@@ -235,7 +244,8 @@ class Autopilot:
                 break
             tickets = self.tickets()
             actions, escalations = plan_round(tickets, memory, attempt_limit=self.attempt_limit,
-                                              can_repair=self.can_repair, publish=self.publish)
+                                              can_repair=self.can_repair, publish=self.publish,
+                                              policy_approve=self.policy_approve)
             selected, waiting, refused = self.run_preview()
             plan = [a['action'] + ' ' + a['ticket'] for a in actions] + (['run ' + ','.join(selected)] if selected else [])
             self.journal({'event': 'plan', 'round': rnd, 'actions': plan, 'escalations': escalations,
@@ -276,15 +286,27 @@ class Autopilot:
                 stop = 'quiescent: nothing more can proceed without a person'
         final = self.tickets()
         _, escalations = plan_round(final, json.loads(json.dumps(memory)), attempt_limit=self.attempt_limit,
-                                    can_repair=self.can_repair, publish=self.publish)
+                                    can_repair=self.can_repair, publish=self.publish,
+                                              policy_approve=self.policy_approve)
         memory['escalations'] = escalations
         if self.execute:
             self.save_memory(memory)
-        items = inbox(final, escalations, waiting)
+        items = inbox(final, escalations, waiting, policy_notes(final, memory))
         summary = {'event': 'stop', 'reason': stop, 'rounds': rnd, 'agent_steps': self.steps,
                    'states': {t['id']: t['state'] for t in final}, 'inbox': items}
         self.journal(summary)
         return 0 if stop.startswith(('quiescent', 'preview')) else 3
+
+
+def policy_notes(tickets, memory):
+    """Why the standing policy declined each AWAITING_HUMAN candidate it already tried."""
+    attempted = memory.get('attempted', {})
+    notes = {}
+    for t in tickets:
+        reason = attempted.get('policy-approve:' + t['id'] + ':' + str(t.get('head_sha')))
+        if t['state'] == 'AWAITING_HUMAN' and reason and reason != 'ok':
+            notes[t['id']] = reason.splitlines()[-1].replace('factory: ', '')
+    return notes
 
 
 def show_inbox(repo, home, c, out=print):
@@ -294,5 +316,5 @@ def show_inbox(repo, home, c, out=print):
     _, escalations = plan_round(tickets, memory, attempt_limit=pilot.attempt_limit,
                                 can_repair=pilot.can_repair, publish=False)
     _, waiting, _ = pilot.run_preview()
-    out(json.dumps({'inbox': inbox(tickets, escalations, waiting)}, indent=2))
+    out(json.dumps({'inbox': inbox(tickets, escalations, waiting, policy_notes(tickets, memory))}, indent=2))
     return 0
