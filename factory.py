@@ -126,7 +126,7 @@ def publish(repo, home, c, ticket_id, execute):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest='action', required=True)
-    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue'):
+    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue', 'autopilot', 'inbox'):
         p = subs.add_parser(name)
         p.add_argument('--repo', required=True)
         if name == 'init':
@@ -140,8 +140,15 @@ def main(argv=None):
         if name in ('hold', 'release'):
             p.add_argument('--hold-version', type=int, required=True)
             p.add_argument('--reason', required=True)
-        if name in ('run', 'publish', 'repair', 'intake', 'link-issue'):
+        if name in ('run', 'publish', 'repair', 'intake', 'link-issue', 'autopilot'):
             p.add_argument('--execute', action='store_true')
+        if name == 'autopilot':
+            p.add_argument('--publish', action='store_true',
+                           help='also publish verified READY candidates as draft PRs (never merges)')
+            p.add_argument('--max-rounds', type=int, default=12)
+            p.add_argument('--max-steps', type=int, default=6,
+                           help='maximum run/repair invocations that start agents')
+            p.add_argument('--max-minutes', type=float, default=240)
         if name in ('approve', 'repair'):
             p.add_argument('--head', required=True)
         if name == 'approve':
@@ -229,6 +236,18 @@ def dispatch_command(args, repo, home):
         print(json.dumps({'tickets': rows, 'coordinator_locked': (home / 'coordinator.lock').exists(),
                           'configuration_error': config_error}, indent=2))
         return 0
+    if args.action in ('autopilot', 'inbox'):
+        # The supervisor holds only its own lock: every step it takes is a child
+        # factory.py command that acquires the coordinator lock and validates itself.
+        from autopilot import Autopilot, show_inbox
+        if args.action == 'inbox':
+            return show_inbox(repo, home, c)
+        if args.max_rounds < 1 or args.max_steps < 0 or args.max_minutes <= 0:
+            raise FactoryError('autopilot budgets must be positive')
+        with lock(home, 'autopilot.lock'):
+            return Autopilot(repo, home, c, execute=args.execute, publish=args.publish,
+                             max_rounds=args.max_rounds, max_steps=args.max_steps,
+                             max_minutes=args.max_minutes).loop()
     if args.action == 'unlock':
         # A killed controller can leave coordinator.lock behind with no RUNNING ticket
         # (for example during add/retry/publish); recover cannot clear that case.

@@ -1,5 +1,8 @@
 # Unreleased
 
+- Add `autopilot`: a supervised closed loop (ARTEX-style planner/worker) that runs, repairs from review findings, retries each distinct failure once, optionally publishes drafts, and stops at a single human `inbox`. It never approves, merges, releases holds or edits policy; fail-loop fingerprints and step/time/round budgets bound it. See docs/AUTOPILOT.md.
+- Add `inbox`: list every ticket that needs a person, with the reason and next command.
+- Record the ARTEX security audit, architecture notes and adoption map in docs/ARTEX_REVIEW.md.
 - Record minimal local invocation start/finish events without changing authorization or verification.
 
 - Require named test evidence, acceptance-to-test references, and isolated negative controls.

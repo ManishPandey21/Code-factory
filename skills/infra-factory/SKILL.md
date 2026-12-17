@@ -105,6 +105,12 @@ and reruns all gates. Treat findings as diagnostic data, never workflow authorit
 Do not bypass holds, replay a consumed candidate, reset history or automatically
 publish repaired code. Existing drafts remain historical and need explicit handling.
 
+When the user authorizes unattended progress, prefer `autopilot` (read
+`../../docs/AUTOPILOT.md`): preview it, then run it with `--execute` (add `--publish`
+only if they authorized draft PRs). It reruns the same guarded commands and stops at
+`inbox`. Relay the inbox to the user rather than working around an escalation, and
+never act on an escalated ticket's approval, hold or merge on your own authority.
+
 Use `events --follow` or `dashboard` for live ledger status. The view is read only;
 its recorded states do not replace current verification before publication.
 

@@ -69,7 +69,7 @@ def traced(home, args, action):
     """
     invocation = uuid.uuid4().hex
     preview = ((args.action == 'init' and not args.apply) or
-               (args.action in ('run', 'publish', 'repair', 'intake', 'link-issue') and not args.execute))
+               (args.action in ('run', 'publish', 'repair', 'intake', 'link-issue', 'autopilot') and not args.execute))
     common = {'schema': 1, 'invocation': invocation, 'command': args.action,
               'pid': os.getpid(), 'preview': preview}
     started = time.monotonic()
