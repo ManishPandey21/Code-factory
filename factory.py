@@ -41,8 +41,14 @@ def publish(repo, home, c, ticket_id, execute):
     checks = json.loads(row['checks_json'])
     head, base, branch = row['head_sha'], row['base_sha'], row['branch']
     work = Path(row['worktree'])
+    from ledger_chain import anchor_text, publication_anchor
+    try:
+        anchor = publication_anchor(home / 'ledger.sqlite3')
+    except ValueError as exc:
+        raise FactoryError(str(exc)) from exc
     print(json.dumps({'dry_run': not execute, 'ticket': ticket_id, 'head': head, 'base': base, 'branch': branch, 'draft': True,
-                      'source_issue': source_issue['url'] if source_issue else None}), flush=True)
+                      'source_issue': source_issue['url'] if source_issue else None,
+                      'ledger_anchor': f"{anchor['sequence']}:{anchor['hash']}" if anchor['hash'] else None}), flush=True)
     if not execute:
         return 0
     logs = home / 'logs' / ('publish-' + ticket_id + '-' + str(time.time_ns()))
@@ -94,7 +100,8 @@ def publish(repo, home, c, ticket_id, execute):
             body.write_text(f"Ticket: {ticket_id}\n\nCandidate: {head}\nBase: {base}\n\n"
                             'LOCAL verification only: independently executed policy-selected tests and every policy-selected cold review passed on this exact commit.\n\n'
                             'Evidence digests: ' + ', '.join(checks['cold'].values()) + '\n\n'
-                            'This draft requires human review and merge. No automatic merge is enabled.\n' +
+                            'This draft requires human review and merge. No automatic merge is enabled.\n\n' +
+                            anchor_text(anchor) +
                             ('\nRefs ' + source_issue['url'] + '\n' if source_issue else ''), encoding='utf-8')
             remote(['gh', 'pr', 'create', '--draft', '--base', c['base_ref'], '--head', branch,
                     '--title', (ticket_id + ': ' + t['title']).replace('\n', ' ')[:200], '--body-file', str(body), *gh_repository],

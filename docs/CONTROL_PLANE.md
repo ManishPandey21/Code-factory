@@ -151,6 +151,8 @@ The view runs five checks:
 
 **What the chain cannot do on its own.** It lives in the same file it protects. Someone who can write that file could rewrite an event and recompute every later hash, or cut off the newest events. To rule that out, copy the **chain head** (`SEQUENCE:HASH`, with the copy button or from `factory.py ledger-verify`), keep it outside the ledger (a ticket comment, a commit message, a notes file), and later run:
 
+`publish` does this for you: every draft PR it creates carries the chain head at that moment, with the command to check it. Publication also refuses to push when the chain is broken, so evidence from a tampered ledger never leaves the machine. Anyone with the PR can later run:
+
 ```bash
 python3 factory.py ledger-verify --repo PATH --expect SEQUENCE:HASH
 ```

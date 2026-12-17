@@ -123,3 +123,29 @@ def verify_file(path, expect=None):
         return verify(con, expect)
     finally:
         con.close()
+
+
+def publication_anchor(ledger_path):
+    """The chain head to record outside the ledger when publishing.
+
+    Returns {'status', 'sequence', 'hash'} (sequence/hash are None while the
+    ledger is unsealed). Raises ValueError when the chain is broken: evidence
+    from a tampered ledger must not leave the machine.
+    """
+    result = verify_file(ledger_path)
+    if result['status'] == 'broken':
+        raise ValueError('Ledger hash chain is broken (' + '; '.join(result['problems'][:3]) +
+                         '); run factory.py ledger-verify and investigate before publishing')
+    head = result['head'] or {}
+    return {'status': result['status'], 'sequence': head.get('sequence'), 'hash': head.get('hash')}
+
+
+def anchor_text(anchor):
+    """Markdown for a PR body: the head and the command that checks it later."""
+    if not anchor.get('hash'):
+        return ('Ledger anchor: not available. The local ledger predates the hash chain and was not sealed '
+                'when this draft was created.\n')
+    pair = f"{anchor['sequence']}:{anchor['hash']}"
+    return ('Ledger anchor (hash-chain head when this draft was created): `' + pair + '`\n\n'
+            'Check that the local ledger still holds this history:\n\n'
+            '    python3 factory.py ledger-verify --repo PATH --expect ' + pair + '\n')
