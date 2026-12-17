@@ -84,6 +84,7 @@ export function TicketDrawer({ node, onClose }: { node: GraphNode; onClose: () =
         ) : (
           <>
             <TabsContent value="ledger" className="p-5">
+              <Link href={`/ledger?ticket=${encodeURIComponent(node.id)}`} className="mb-3 inline-block text-[11px] text-live hover:underline">Open in Ledger &amp; Audit →</Link>
               <ol className="relative space-y-3 border-l border-line pl-4">
                 {detail.events.slice().reverse().map((e) => (
                   <li key={e.sequence} className="relative">

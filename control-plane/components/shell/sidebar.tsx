@@ -11,7 +11,7 @@ export const VIEWS = [
   { href: '/line', label: 'Assembly Line', icon: GitBranch, built: true },
   { href: '/gate', label: 'Human Gate', icon: ShieldCheck, built: true },
   { href: '/agents', label: 'Agents & Sandboxes', icon: Bot, built: false },
-  { href: '/ledger', label: 'Ledger & Audit', icon: ScrollText, built: false },
+  { href: '/ledger', label: 'Ledger & Audit', icon: ScrollText, built: true },
 ] as const;
 
 export function Sidebar() {

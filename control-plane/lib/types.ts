@@ -184,3 +184,57 @@ export interface FloorResponse {
   recent: { sequence: number; ticket: string; title: string | null; state: TicketState; previous: TicketState | null; at: number }[];
   not_instrumented: string[];
 }
+
+export interface AuditEvent {
+  sequence: number;
+  ticket: string;
+  title: string | null;
+  state: TicketState;
+  previous: TicketState | null;
+  at: number;
+  type: string;
+  actor: string;
+  summary: string;
+  details: Record<string, unknown>;
+}
+
+export interface IntegrityCheck { id: string; ok: boolean; detail: string }
+
+export interface AuditResponse {
+  events: AuditEvent[];
+  matched: number;
+  total: number;
+  next_before: number | null;
+  facets: { type: Record<string, number>; actor: Record<string, number>; ticket: Record<string, number> };
+  integrity: {
+    checks: IntegrityCheck[];
+    events: number;
+    high_water: number;
+    digest: string;
+    digest_through: number;
+    tamper_evident: boolean;
+    note: string;
+  };
+}
+
+export interface AuditFilters { q: string; ticket: string; type: string; actor: string }
+
+export interface WorktreeStatus {
+  ticket: string;
+  title: string;
+  state: TicketState;
+  path: string;
+  branch: string | null;
+  recorded_head: string | null;
+  worktree_head: string | null;
+  exists: boolean;
+  registered: boolean;
+  dirty_files: number | null;
+  status: 'active' | 'retained' | 'dirty' | 'drifted' | 'missing' | 'prunable';
+}
+
+export interface WorktreesResponse {
+  worktrees: WorktreeStatus[];
+  earlier_attempts: { path: string; branch: string | null; head: string | null; ticket: string }[];
+  orphans: { path: string; branch: string | null; head: string | null }[];
+}

@@ -1,0 +1,53 @@
+'use client';
+
+import { useState } from 'react';
+import { Check, CircleAlert, Copy, ShieldAlert } from 'lucide-react';
+import type { AuditResponse } from '@/lib/types';
+import { cn } from '@/lib/utils';
+
+const LABEL: Record<string, string> = {
+  sequence_contiguous: 'No deleted events',
+  time_monotonic: 'Time never steps back',
+  states_match_events: 'States match events',
+  tickets_have_add_event: 'Every ticket was added',
+};
+
+/** What can be verified about the ledger, and what cannot. */
+export function IntegrityStrip({ integrity }: { integrity: AuditResponse['integrity'] }) {
+  const [copied, setCopied] = useState(false);
+  const failing = integrity.checks.filter((c) => !c.ok).length;
+  return (
+    <div className={cn('rounded-lg border bg-panel', failing ? 'border-fail/50' : 'border-line')}>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3">
+        <span className="text-xs font-semibold">Ledger checks</span>
+        {integrity.checks.map((c) => (
+          <span key={c.id} title={c.detail} className="flex items-center gap-1.5 text-xs">
+            {c.ok ? <Check className="size-3.5 text-ok" aria-label="passed" /> : <CircleAlert className="size-3.5 text-fail" aria-label="failed" />}
+            <span className={c.ok ? 'text-muted' : 'text-fail'}>{LABEL[c.id] ?? c.id}</span>
+          </span>
+        ))}
+        <span className="ml-auto flex items-center gap-2 font-mono text-[11px] text-faint">
+          digest through #{integrity.digest_through}
+          <code className="rounded bg-canvas px-1.5 py-0.5 text-muted">{integrity.digest.slice(0, 16)}…</code>
+          <button
+            type="button" aria-label="Copy full digest"
+            onClick={async () => { await navigator.clipboard.writeText(`${integrity.digest_through} ${integrity.digest}`); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
+            className="rounded p-1 hover:bg-raised hover:text-ink"
+          >
+            {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
+          </button>
+        </span>
+      </div>
+      {failing > 0 && (
+        <ul className="space-y-0.5 border-t border-fail/30 bg-fail/[0.05] px-4 py-2 text-xs text-fail">
+          {integrity.checks.filter((c) => !c.ok).map((c) => <li key={c.id}>{c.detail}</li>)}
+        </ul>
+      )}
+      <p className="flex items-start gap-2 border-t border-line px-4 py-2 text-[11px] leading-relaxed text-faint">
+        <ShieldAlert className="mt-px size-3.5 shrink-0 text-gate" />
+        Not tamper-evident: events are append-only by convention, with no hash chain. These checks catch deleted events and
+        unrecorded state changes, not edited rows. Copy the digest and compare it later to detect an edit.
+      </p>
+    </div>
+  );
+}

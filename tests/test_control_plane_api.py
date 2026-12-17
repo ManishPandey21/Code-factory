@@ -115,6 +115,65 @@ class ControlPlaneApi(unittest.TestCase):
         with self.assertRaises(ValueError):
             api.floor(self.home_dir, self.repo, window=60)
 
+    def test_audit_attributes_filters_pages_and_checks_integrity(self):
+        import shutil, sqlite3
+        self.build()
+        self.cli('hold', '--ticket', 'D', '--hold-version', '0', '--reason', 'compliance')
+        full = api.audit(self.home_dir, self.repo)
+        self.assertEqual(full['matched'], full['total'])
+        self.assertEqual([e['sequence'] for e in full['events']], sorted((e['sequence'] for e in full['events']), reverse=True))
+        approve = [e for e in full['events'] if e['type'] == 'approve']
+        self.assertEqual([(e['ticket'], e['actor']) for e in approve], [('B', 'policy')])
+        hold = [e for e in full['events'] if e['type'] == 'hold'][0]
+        self.assertEqual((hold['ticket'], hold['actor'], hold['summary']), ('D', 'operator', 'hold: compliance'))
+        self.assertTrue(any(e['actor'].startswith('reviewers:') and 'security' in e['actor'] for e in full['events']))
+        self.assertEqual({e['ticket'] for e in api.audit(self.home_dir, self.repo, ticket='C')['events']}, {'C'})
+        self.assertEqual(api.audit(self.home_dir, self.repo, q='compliance')['matched'], 1)
+        self.assertTrue(all(e['actor'].startswith('reviewers') for e in api.audit(self.home_dir, self.repo, actor='reviewers')['events']))
+        first = api.audit(self.home_dir, self.repo, limit=3)
+        second = api.audit(self.home_dir, self.repo, limit=3, before=first['next_before'])
+        self.assertEqual(len(first['events']), 3)
+        self.assertLess(second['events'][0]['sequence'], first['events'][-1]['sequence'])
+        self.assertTrue(all(c['ok'] for c in full['integrity']['checks']))
+        self.assertFalse(full['integrity']['tamper_evident'])
+        listed = [e for e in full['events'] if e['type'] == 'approve'][0]
+        self.assertIn('expand the event', listed['details']['review_json'])  # pages stay small
+        one = api.audit_event(self.home_dir, listed['sequence'])
+        self.assertEqual(one['details']['review_json']['human_approval']['decided_by'], 'policy')
+        with self.assertRaises(KeyError):
+            api.audit_event(self.home_dir, 10_000)
+
+        ledger = sqlite3.connect(self.home_dir / 'ledger.sqlite3')
+        with ledger:  # an edited row passes every check; only the digest shows it
+            ledger.execute("UPDATE events SET details=? WHERE sequence=1", (json.dumps({'action': 'add', 'supersedes': ['X']}),))
+        edited = api.audit(self.home_dir, self.repo)['integrity']
+        self.assertTrue(all(c['ok'] for c in edited['checks']))
+        self.assertNotEqual(edited['digest'], full['integrity']['digest'])
+        with ledger:
+            ledger.execute('DELETE FROM events WHERE sequence=2')
+            ledger.execute("UPDATE tickets SET state='MERGED' WHERE id='A'")
+        checks = {c['id']: c for c in api.audit(self.home_dir, self.repo)['integrity']['checks']}
+        ledger.close()
+        self.assertFalse(checks['sequence_contiguous']['ok'])
+        self.assertIn('[2]', checks['sequence_contiguous']['detail'])
+        self.assertFalse(checks['states_match_events']['ok'])
+        self.assertFalse(checks['tickets_have_add_event']['ok'])  # B's add event was the one deleted
+
+    def test_worktrees_report_dirty_missing_and_earlier_attempts(self):
+        import shutil
+        self.build()
+        w = api.worktrees(self.home_dir, self.repo)
+        status = {x['ticket']: x['status'] for x in w['worktrees']}
+        self.assertEqual(status, {'A': 'retained', 'B': 'retained', 'C': 'retained'})
+        self.assertEqual([e['ticket'] for e in w['earlier_attempts']], ['C'])  # the first attempt, before repair
+        self.assertEqual(w['orphans'], [])
+        paths = {x['ticket']: Path(x['path']) for x in w['worktrees']}
+        (paths['A'] / 'stray.txt').write_text('left behind\n')
+        shutil.rmtree(paths['B'])
+        status = {x['ticket']: (x['status'], x['dirty_files']) for x in api.worktrees(self.home_dir, self.repo)['worktrees']}
+        self.assertEqual(status['A'], ('dirty', 1))
+        self.assertEqual(status['B'][0], 'missing')
+
     def test_http_routes_are_loopback_only_and_read_only(self):
         self.build()
         before = self.states()
@@ -134,6 +193,11 @@ class ControlPlaneApi(unittest.TestCase):
             self.assertEqual(len(get('/api/graph')[1]['nodes']), 4)
             self.assertEqual(len(get('/api/floor?window=604800')[1]['series']), 28)
             self.assertEqual(get('/api/floor?window=5')[0], 400)
+            self.assertEqual(get('/api/audit?limit=2&type=add')[1]['events'][0]['type'], 'add')
+            self.assertEqual(get('/api/audit?before=x')[0], 400)
+            self.assertEqual(get('/api/audit?sequence=1')[1]['type'], 'add')
+            self.assertEqual(get('/api/audit?sequence=99999')[0], 404)
+            self.assertIn('worktrees', get('/api/worktrees')[1])
             self.assertEqual(get('/api/ticket?id=NOPE')[0], 404)
             self.assertEqual(get('/api/queue', host='evil.example:80')[0], 403)
         finally:

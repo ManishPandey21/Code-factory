@@ -455,3 +455,228 @@ def floor(home, repo=None, now=None, window=86400, buckets=None):
         'wip': wip, 'total_tickets': len(rows), 'series': series, 'recent': recent,
         'not_instrumented': NOT_INSTRUMENTED,
     }
+
+
+# ---- Ledger & audit -------------------------------------------------------
+
+HUMAN_ACTIONS = ('hold', 'release')
+BIG_FIELDS = ('review_json', 'checks_json')
+
+
+def _short(sha):
+    return sha[:10] if isinstance(sha, str) and SHA.fullmatch(sha) else sha
+
+
+def _decode(value):
+    try:
+        return json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        return None
+
+
+def _describe(event, previous_state):
+    """Event type, actor and a one-line summary, derived only from recorded fields."""
+    d, state = event['details'], event['state']
+    action = d.get('action')
+    review = _decode(d.get('review_json')) or {}
+    approval = review.get('human_approval') if isinstance(review, dict) else None
+    if action == 'add':
+        sup = d.get('supersedes') or []
+        return 'add', 'coordinator', 'ticket added' + (f"; supersedes {', '.join(sup)}" if sup else '')
+    if action == 'superseded':
+        return 'superseded', 'coordinator', f"superseded by {d.get('by')}"
+    if action == 'link_issue':
+        return 'link_issue', 'coordinator', f"linked {d.get('url')}"
+    if action == 'builder_routing':
+        return 'routing', 'controller', f"routed to builder {d.get('command')}"
+    if action in HUMAN_ACTIONS:
+        return action, 'operator', f"{action}: {d.get('reason') or d.get('hold_reason') or ''}".strip()
+    if action == 'repair':
+        return 'repair', 'controller', f"repair requested for {_short(d.get('head'))}"
+    if action == 'retry':
+        return 'retry', 'controller', f"retry after {d.get('attempts_used')} attempt(s)"
+    if action == 'recover':
+        return 'recover', 'controller', f"recovered stale {d.get('from')} task"
+    if action == 'ancestry':
+        return 'merge' if state == 'MERGED' else 'unmerge', 'git', f"candidate {'found in' if state == 'MERGED' else 'no longer in'} {d.get('base')}"
+    if approval and previous_state == 'AWAITING_HUMAN' and state == 'READY':
+        who = 'policy' if approval.get('decided_by') == 'policy' else 'human:' + str(approval.get('reviewer'))
+        return 'approve', who, f"approved {_short(approval.get('head'))}: {approval.get('note', '')}"
+    if state == 'RUNNING' and 'attempts' in d:
+        return 'dispatch', 'controller', f"attempt {d['attempts']} in {d.get('branch')}"
+    if state == 'REVIEWING' and d.get('head_sha'):
+        return 'candidate', 'builder', f"candidate {_short(d['head_sha'])} submitted"
+    if state in ('READY', 'AWAITING_HUMAN', 'BLOCKED') and (review or d.get('checks_json') or 'error' in d):
+        lenses = review.get('lenses') or {} if isinstance(review, dict) else {}
+        risk = (review.get('risk') or {}).get('level') if isinstance(review, dict) else None
+        parts = [f"verdict {review.get('verdict')}"] if isinstance(review, dict) and review.get('verdict') else []
+        if risk:
+            parts.append(f'risk {risk}')
+        if d.get('error') and not str(d['error']).startswith('Review verdict'):
+            parts.append(str(d['error'])[:160])
+        actor = 'reviewers:' + ','.join(sorted(lenses)) if lenses else 'controller'
+        return 'review', actor, '; '.join(parts) or f'moved to {state}'
+    if d.get('error'):
+        return 'error', 'controller', str(d['error'])[:160]
+    return 'transition', 'controller', f"{previous_state or '—'} → {state}"
+
+
+def _audit_rows(con):
+    rows, last = [], {}
+    for r in con.execute('SELECT sequence,ticket_id,state,at,details FROM events ORDER BY sequence'):
+        details = _decode(r['details'])
+        event = {'sequence': r['sequence'], 'ticket': r['ticket_id'], 'state': r['state'], 'at': r['at'],
+                 'details': details if isinstance(details, dict) else {'unparsed': r['details']}, 'raw': r['details']}
+        event['previous'] = last.get(r['ticket_id'])
+        event['type'], event['actor'], event['summary'] = _describe(event, event['previous'])
+        last[r['ticket_id']] = r['state']
+        rows.append(event)
+    return rows
+
+
+def _integrity(con, rows):
+    """What can be checked about the ledger. It is not tamper-evident: there is no hash chain."""
+    import hashlib
+    sequences = [e['sequence'] for e in rows]
+    high = con.execute("SELECT seq FROM sqlite_sequence WHERE name='events'").fetchone()
+    high = high[0] if high else 0
+    expected = set(range(1, (max(sequences + [high]) or 0) + 1))
+    missing = sorted(expected - set(sequences))
+    backwards = [b['sequence'] for a, b in zip(rows, rows[1:]) if b['at'] < a['at'] - 1]  # >1 s clock step back
+    last = {}
+    for e in rows:
+        last[e['ticket']] = e['state']
+    mismatched = [{'ticket': r['id'], 'ticket_state': r['state'], 'last_event_state': last.get(r['id'])}
+                  for r in con.execute('SELECT id,state FROM tickets') if last.get(r['id']) != r['state']]
+    added = {e['ticket'] for e in rows if e['type'] == 'add'}
+    unadded = sorted({r['id'] for r in con.execute('SELECT id FROM tickets')} - added)
+    digest = hashlib.sha256()
+    for e in rows:
+        digest.update(f"{e['sequence']}|{e['ticket']}|{e['state']}|{e['at']!r}|{e['raw']}\n".encode())
+    checks = [
+        {'id': 'sequence_contiguous', 'ok': not missing,
+         'detail': 'no deleted events' if not missing else f"{len(missing)} sequence number(s) missing: {missing[:12]}"},
+        {'id': 'time_monotonic', 'ok': not backwards,
+         'detail': 'timestamps never step back' if not backwards else f"time steps back at {backwards[:12]}"},
+        {'id': 'states_match_events', 'ok': not mismatched,
+         'detail': 'every ticket state equals its last event' if not mismatched else f"{len(mismatched)} ticket(s) changed without an event"},
+        {'id': 'tickets_have_add_event', 'ok': not unadded,
+         'detail': 'every ticket has an add event' if not unadded else 'no add event for ' + ', '.join(unadded[:12])},
+    ]
+    return {'checks': checks, 'mismatched': mismatched, 'events': len(rows), 'high_water': high,
+            'digest': digest.hexdigest(), 'digest_through': sequences[-1] if sequences else 0,
+            'tamper_evident': False,
+            'note': 'Rows are append-only by convention. These checks find deletions and unrecorded state '
+                    'changes; they cannot detect an edited row. Note the digest and compare it later to detect that.'}
+
+
+def audit_event(home, sequence):
+    """One event with its full payload, nested JSON fields decoded."""
+    with _ledger(home) as con:
+        rows = _audit_rows(con)
+    for e in rows:
+        if e['sequence'] == sequence:
+            details = {k: (_decode(v) if k in BIG_FIELDS and _decode(v) is not None else v) for k, v in e['details'].items()}
+            return {k: e[k] for k in ('sequence', 'ticket', 'state', 'previous', 'at', 'type', 'actor', 'summary')} | {'details': details}
+    raise KeyError(sequence)
+
+
+def audit(home, repo=None, q=None, ticket=None, kind=None, actor=None, before=None, limit=100):
+    """Searchable ledger events, newest first, with facets and integrity checks."""
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError('limit must be between 1 and 500')
+    with _ledger(home) as con:
+        rows = _audit_rows(con)
+        integrity = _integrity(con, rows)
+        titles = {r['id']: json.loads(r['ticket'])['title'] for r in con.execute('SELECT id,ticket FROM tickets')}
+    needle = (q or '').strip().lower()
+
+    def keep(e):
+        return ((not ticket or e['ticket'] == ticket) and (not kind or e['type'] == kind)
+                and (not actor or e['actor'] == actor or e['actor'].startswith(actor + ':'))
+                and (not needle or needle in (e['summary'] + ' ' + e['ticket'] + ' ' + e['actor'] + ' '
+                                              + e['state'] + ' ' + titles.get(e['ticket'], '') + ' ' + e['raw']).lower()))
+    matched = [e for e in reversed(rows) if keep(e)]
+    page = [e for e in matched if before is None or e['sequence'] < before][:limit]
+    facets = {'type': {}, 'actor': {}, 'ticket': {}}
+    for e in rows:
+        facets['type'][e['type']] = facets['type'].get(e['type'], 0) + 1
+        facets['actor'][e['actor'].split(':')[0]] = facets['actor'].get(e['actor'].split(':')[0], 0) + 1
+        facets['ticket'][e['ticket']] = facets['ticket'].get(e['ticket'], 0) + 1
+    events = []
+    for e in page:
+        details = {k: (f'<{len(v) // 1024 + 1} KB: expand the event to load>' if k in BIG_FIELDS and isinstance(v, str) else v)
+                   for k, v in e['details'].items()}
+        events.append({k: e[k] for k in ('sequence', 'ticket', 'state', 'previous', 'at', 'type', 'actor', 'summary')}
+                      | {'title': titles.get(e['ticket']), 'details': details})
+    return {'events': events, 'matched': len(matched), 'total': len(rows),
+            'next_before': page[-1]['sequence'] if len(page) == limit and matched and page[-1] is not matched[-1] else None,
+            'facets': facets, 'integrity': integrity}
+
+
+def worktrees(home, repo):
+    """Each ticket's recorded worktree against what Git and the filesystem hold now."""
+    with _ledger(home) as con:
+        rows = _rows(con)
+    listed, current = {}, {}
+    try:
+        for line in _git(repo, 'worktree', 'list', '--porcelain').splitlines() + ['']:
+            if line.startswith('worktree '):
+                current = {'path': line[9:]}
+            elif line.startswith('HEAD '):
+                current['head'] = line[5:]
+            elif line.startswith('branch '):
+                current['branch'] = line[7:].removeprefix('refs/heads/')
+            elif line.startswith(('prunable', 'locked')):
+                current[line.split()[0]] = True
+            elif not line and current:
+                listed[str(Path(current['path']).resolve())] = current
+                current = {}
+    except (OSError, subprocess.SubprocessError):
+        listed = {}
+    with _ledger(home) as con:
+        attempts = {}  # branch -> ticket, from every dispatch event, so earlier attempts are attributed
+        for r in con.execute("SELECT ticket_id,details FROM events WHERE state='RUNNING'"):
+            branch = (_decode(r['details']) or {}).get('branch')
+            if branch:
+                attempts[branch] = r['ticket_id']
+    out, claimed = [], set()
+    for row in rows:
+        if not row['worktree']:
+            continue
+        path = str(Path(row['worktree']).resolve())
+        claimed.add(path)
+        git_entry = listed.get(path)
+        exists = Path(path).is_dir()
+        head = git_entry.get('head') if git_entry else None
+        dirty = None
+        if exists and git_entry:
+            try:
+                dirty = len([l for l in _git(path, 'status', '--porcelain', '--untracked-files=normal').splitlines() if l.strip()])
+            except (OSError, subprocess.SubprocessError):
+                dirty = None
+        active = row['state'] in ('RUNNING', 'REVIEWING')
+        if not exists or not git_entry:
+            status = 'missing'
+        elif git_entry.get('prunable'):
+            status = 'prunable'
+        elif row['head_sha'] and head and head != row['head_sha'] and not active:
+            status = 'drifted'
+        elif dirty:
+            status = 'dirty'
+        else:
+            status = 'active' if active else 'retained'
+        out.append({'ticket': row['id'], 'title': row['ticket']['title'], 'state': row['state'], 'path': row['worktree'],
+                    'branch': row['branch'], 'recorded_head': row['head_sha'], 'worktree_head': head,
+                    'exists': exists, 'registered': bool(git_entry), 'dirty_files': dirty, 'status': status})
+    repo_root = str(Path(repo).resolve()) if repo else None
+    earlier, orphans = [], []
+    for p, w in listed.items():
+        if p in claimed or p == repo_root:
+            continue
+        entry = {'path': w['path'], 'branch': w.get('branch'), 'head': w.get('head')}
+        if w.get('branch') in attempts:
+            earlier.append({**entry, 'ticket': attempts[w['branch']]})
+        else:
+            orphans.append(entry)
+    return {'worktrees': out, 'earlier_attempts': earlier, 'orphans': orphans}

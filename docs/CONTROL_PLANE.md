@@ -70,7 +70,7 @@ A **left sidebar** lists the five views. A thin top status bar shows the heartbe
 | **Assembly Line (DAG)** | `/line` | **Built** |
 | **Human Gate** | `/gate` | **Built** |
 | Agents & Sandboxes | `/agents` | Planned |
-| Ledger & Audit | `/ledger` | Planned |
+| **Ledger & Audit** | `/ledger` | **Built** |
 
 Planned views say so on screen and name their data sources. They do not show fake data.
 
@@ -128,6 +128,44 @@ The surfaces use zinc tones.
 - **Not instrumented:** token cost and sandbox CPU/RAM appear as dashed tiles that say they are not recorded.
 
 The chart colours are separate tokens (`--color-chart-*` in `globals.css`). They were checked with a palette validator against the panel surface, and every check passes except one. The amber and rose stay slightly too close for colour-blind readers (ΔE 7.7, inside the allowed band), so the charts also separate them with a legend, 2px gaps, labels and the table view.
+
+### Ledger & Audit
+
+`/api/audit` returns ledger events newest first, 100 per page, paged with a `before` cursor. It filters by free text (summaries, payloads, titles), ticket, event type and agent. Each event is labelled with three fields derived from its recorded fields:
+
+- **Event type:** add, routing, dispatch, candidate, review, approve, hold, release, repair, retry, recover, merge, superseded, link_issue or transition.
+- **Agent:** coordinator, controller, builder, the reviewer lenses, the standing policy, a named human reviewer, the operator, or git for merges detected from ancestry.
+- **Payload summary.**
+
+List pages replace the large nested review and checks payloads with their size. Expanding a row fetches that one event in full (`/api/audit?sequence=N`), with nested JSON decoded.
+
+**Integrity, stated honestly.** The ledger is a SQLite table that the factory only ever appends to, by convention. It is **not tamper-evident**: there is no hash chain or signature. The view runs the checks that the data allows:
+
+- sequence numbers contiguous up to SQLite's AUTOINCREMENT high-water mark, so deleted events show, even at the end;
+- timestamps that never step back;
+- every ticket's state equal to its last event's state, so changes made without an event show;
+- every ticket has an `add` event.
+
+An edited row passes all four checks. To make an edit detectable later, the view shows a SHA-256 digest over every event through the latest sequence; copy it and compare later. The tests delete and edit rows to pin both behaviours.
+
+**Worktrees.** `/api/worktrees` compares each ticket's recorded worktree with what `git worktree list` and the filesystem hold now. Statuses:
+
+- **Active:** RUNNING or REVIEWING.
+- **Clean:** the worktree matches the recorded candidate.
+- **Dirty:** files changed since the candidate was recorded; the count is shown.
+- **Drifted:** HEAD differs from the recorded candidate.
+- **Missing:** the factory never removes worktrees, so something else did.
+- **Prunable.**
+
+Worktrees from earlier attempts are attributed to their ticket through the branch recorded in each dispatch event. Anything left over is listed as not in the ledger.
+
+```
+app/ledger/page.tsx
+├─ AuditLog (useAudit: infinite pages; ?ticket= deep link; debounced search; facet selects)
+│  ├─ IntegrityStrip (four checks, digest with copy, the not-tamper-evident note)
+│  └─ Row × n → Payload (useAuditEvent: one event, decoded on expand)
+└─ WorktreePanel (useWorktrees: status, branch, head vs ledger, changed files, earlier attempts, orphans)
+```
 
 ### Assembly Line
 

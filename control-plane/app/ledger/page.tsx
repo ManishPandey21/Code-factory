@@ -1,4 +1,20 @@
-import { PlannedView } from '@/components/shell/planned-view';
-export default function Page() {
-  return <PlannedView title="Ledger & Audit" summary="Searchable, append-only ledger events (sequence, time, state, ticket, details) and each ticket's worktree and branch." source="/api/snapshot events, /api/ticket" />;
+import { Suspense } from 'react';
+import { StatusBar } from '@/components/shell/status-bar';
+import { AuditLog } from '@/components/ledger/audit-log';
+import { WorktreePanel } from '@/components/ledger/worktree-panel';
+
+export const metadata = { title: 'Ledger & Audit · Code Factory' };
+
+export default function LedgerPage() {
+  return (
+    <>
+      <StatusBar title="Ledger & Audit" />
+      <div className="flex min-h-0 flex-1">
+        <Suspense>
+          <AuditLog />
+        </Suspense>
+        <WorktreePanel />
+      </div>
+    </>
+  );
 }

@@ -104,7 +104,7 @@ def server(home, port=8765, *, repo=None):
                     self.send(200, json.dumps(data).encode(encoding='utf-8'))
                 except (ValueError, KeyError, TypeError, sqlite3.Error, OSError):
                     self.send(400, b'{"error":"Invalid cursor/limit or ledger unavailable"}')
-            elif url.path in ('/api/agents', '/api/queue', '/api/ticket', '/api/graph', '/api/floor'):
+            elif url.path in ('/api/agents', '/api/queue', '/api/ticket', '/api/graph', '/api/floor', '/api/audit', '/api/worktrees'):
                 import control_plane_api as api
                 try:
                     if url.path == '/api/agents':
@@ -113,6 +113,15 @@ def server(home, port=8765, *, repo=None):
                         data = api.queue(home, repo)
                     elif url.path == '/api/graph':
                         data = api.graph(home, repo)
+                    elif url.path == '/api/audit' and 'sequence' in parse_qs(url.query):
+                        data = api.audit_event(home, int(parse_qs(url.query)['sequence'][0]))
+                    elif url.path == '/api/audit':
+                        a = {k: v[0] for k, v in parse_qs(url.query).items()}
+                        data = api.audit(home, repo, q=a.get('q'), ticket=a.get('ticket'), kind=a.get('type'),
+                                         actor=a.get('actor'), before=int(a['before']) if 'before' in a else None,
+                                         limit=int(a.get('limit', '100')))
+                    elif url.path == '/api/worktrees':
+                        data = api.worktrees(home, repo)
                     elif url.path == '/api/floor':
                         data = api.floor(home, repo, window=int(parse_qs(url.query).get('window', ['86400'])[0]))
                     else:

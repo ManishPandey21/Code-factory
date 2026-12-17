@@ -1,7 +1,7 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
-import type { FloorResponse, FloorWindow, GraphResponse, QueueResponse, Snapshot, TicketDetail } from './types';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import type { AuditEvent, AuditFilters, AuditResponse, WorktreesResponse, FloorResponse, FloorWindow, GraphResponse, QueueResponse, Snapshot, TicketDetail } from './types';
 
 // All requests go to this app's own server route, which proxies to the
 // factory's loopback API. The browser never talks to the factory directly.
@@ -46,4 +46,29 @@ export function useFloor(window: FloorWindow) {
     refetchInterval: POLL_MS,
     placeholderData: (previous) => previous,
   });
+}
+
+/** Newest-first ledger pages. Page 1 polls; older pages are fetched on demand with the `before` cursor. */
+export function useAudit(filters: AuditFilters) {
+  return useInfiniteQuery({
+    queryKey: ['audit', filters],
+    initialPageParam: null as number | null,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ limit: '100' });
+      for (const [k, v] of Object.entries(filters)) if (v) params.set(k, v);
+      if (pageParam !== null) params.set('before', String(pageParam));
+      return get<AuditResponse>(`audit?${params}`);
+    },
+    getNextPageParam: (last) => last.next_before,
+    refetchInterval: POLL_MS,
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useWorktrees() {
+  return useQuery({ queryKey: ['worktrees'], queryFn: () => get<WorktreesResponse>('worktrees'), refetchInterval: POLL_MS * 3 });
+}
+
+export function useAuditEvent(sequence: number) {
+  return useQuery({ queryKey: ['audit-event', sequence], queryFn: () => get<AuditEvent>(`audit?sequence=${sequence}`), staleTime: Infinity });
 }
