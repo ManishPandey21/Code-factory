@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Ban, CheckCheck, FileJson, FileText, Goal, Inbox, Link2, Loader2, RotateCcw, Terminal, Undo2 } from 'lucide-react';
+import { Ban, CheckCheck, ChevronRight, FileJson, FileText, Goal, Inbox, Link2, Loader2, RotateCcw, Terminal, Undo2 } from 'lucide-react';
 import { useGoal } from '@/lib/api';
-import type { DecisionCommand, GateItem, GoalDetail, Proposal } from '@/lib/types';
+import type { DecisionCommand, DerivedRecord, GateItem, GoalDetail, Proposal } from '@/lib/types';
 import { Badge, stateTone } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -81,14 +81,6 @@ function Empty({ icon: Icon, title, body }: { icon: React.ElementType; title: st
   );
 }
 
-/** A derived_from reference: assets and exploration jump to the record below; tickets open in the ledger. */
-function RecordLink({ reference }: { reference: string }) {
-  const [kind, ident] = splitSubject(reference);
-  if (kind === 'ticket') return <Link href={`/ledger?ticket=${encodeURIComponent(ident)}`} className="font-mono text-[11px] text-live hover:underline">{reference}</Link>;
-  if (kind === 'asset' || kind === 'exploration') return <a href={`#${kind}-${ident}`} className="font-mono text-[11px] text-live hover:underline">{reference}</a>;
-  return <span className="font-mono text-[11px] text-muted">{reference}</span>;
-}
-
 function GoalSection({ goal }: { goal: GoalDetail }) {
   return (
     <Section icon={Goal} title={`Goal ${goal.id}`}>
@@ -120,30 +112,67 @@ function GoalSection({ goal }: { goal: GoalDetail }) {
   );
 }
 
-function Records({ goal, wanted }: { goal: GoalDetail; wanted: string[] }) {
-  const assets = goal.assets.filter((a) => wanted.includes(`asset:${a.id}`));
-  const tries = goal.exploration.filter((e) => wanted.includes(`exploration:${e.id}`));
-  if (!assets.length && !tries.length) return null;
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="mt-3 space-y-1.5">
-      {assets.map((a) => (
-        <div key={a.id} id={`asset-${a.id}`} className="scroll-mt-4 rounded border border-line bg-canvas/40 p-2 text-xs target:ring-1 target:ring-live">
-          <span className="font-mono text-faint">asset:{a.id}</span> <span className="text-ink">{a.kind} {a.name}</span>
-          {a.path && a.path !== a.name && <span className="font-mono text-muted"> · {a.path}</span>}
-          <span className="text-faint"> · from {a.ticket_id} ({a.status}, {a.source})</span>
-        </div>
-      ))}
-      {tries.map((e) => (
-        <div key={e.id} id={`exploration-${e.id}`} className="scroll-mt-4 rounded border border-line bg-canvas/40 p-2 text-xs target:ring-1 target:ring-live">
-          <span className="font-mono text-faint">exploration:{e.id}</span> <span className="text-ink">{e.ticket_id} attempt {e.attempt}: {e.outcome}{e.verdict ? ` (${e.verdict})` : ''}</span>
-          <p className="mt-0.5 text-muted">{e.summary}</p>
-        </div>
-      ))}
-    </div>
+    <>
+      <dt className="font-mono text-[10px] uppercase tracking-wider text-faint">{label}</dt>
+      <dd className="min-w-0 break-words text-ink/90">{children}</dd>
+    </>
   );
 }
 
-function ProposalSections({ proposal, goal }: { proposal: Proposal; goal: GoalDetail }) {
+/** One derived_from reference, expandable to the exact ledger row it names. All text renders as text. */
+function DerivedEntry({ entry }: { entry: DerivedRecord }) {
+  const summary = !entry.found ? 'not found'
+    : entry.kind === 'asset' ? `${entry.record.kind} ${entry.record.name}`
+    : entry.kind === 'exploration' ? `${entry.record.ticket_id} attempt ${entry.record.attempt}: ${entry.record.outcome}`
+    : `${entry.record.title ?? ''} (${entry.record.state})`;
+  return (
+    <details className="group rounded border border-line bg-canvas/40 text-xs open:bg-canvas/70">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-2 py-1.5 [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="size-3 shrink-0 text-faint transition-transform group-open:rotate-90" />
+        <span className={`font-mono text-[11px] ${entry.found ? 'text-live' : 'text-muted'}`}>{entry.ref}</span>
+        <span className={`truncate ${entry.found ? 'text-muted' : 'text-fail'}`}>{summary}</span>
+      </summary>
+      <div className="border-t border-line px-3 py-2">
+        {!entry.found ? (
+          <p className="text-muted">The ledger has no {entry.kind ?? 'record'} with this id. The planner may have named a record that does not exist.</p>
+        ) : entry.kind === 'asset' ? (
+          <dl className="grid grid-cols-[88px_1fr] gap-x-3 gap-y-1">
+            <Field label="kind">{entry.record.kind}</Field>
+            <Field label="name"><span className="font-mono">{entry.record.name}</span></Field>
+            <Field label="path"><span className="font-mono">{entry.record.path ?? '—'}</span></Field>
+            <Field label="source">{entry.record.source}</Field>
+            <Field label="status">{entry.record.status}</Field>
+            <Field label="ticket"><TicketLink id={entry.record.ticket_id} /></Field>
+          </dl>
+        ) : entry.kind === 'exploration' ? (
+          <dl className="grid grid-cols-[88px_1fr] gap-x-3 gap-y-1">
+            <Field label="ticket"><TicketLink id={entry.record.ticket_id} /></Field>
+            <Field label="attempt">{entry.record.attempt}</Field>
+            <Field label="outcome">{entry.record.outcome}</Field>
+            <Field label="verdict">{entry.record.verdict ?? '—'}</Field>
+            <Field label="fingerprint"><span className="font-mono">{entry.record.fingerprint}</span></Field>
+            <Field label="summary"><span className="whitespace-pre-wrap">{entry.record.summary}</span></Field>
+          </dl>
+        ) : (
+          <dl className="grid grid-cols-[88px_1fr] gap-x-3 gap-y-1">
+            <Field label="ticket"><TicketLink id={entry.record.id} /></Field>
+            <Field label="title">{entry.record.title ?? '—'}</Field>
+            <Field label="state"><Badge tone={stateTone(entry.record.state)}>{entry.record.state}</Badge></Field>
+            <Field label="goal">{entry.record.goal ?? '—'}</Field>
+          </dl>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function TicketLink({ id }: { id: string }) {
+  return <Link href={`/ledger?ticket=${encodeURIComponent(id)}`} className="font-mono text-live hover:underline">{id}</Link>;
+}
+
+function ProposalSections({ proposal }: { proposal: Proposal }) {
   const t = proposal.ticket;
   return (
     <>
@@ -170,12 +199,12 @@ function ProposalSections({ proposal, goal }: { proposal: Proposal; goal: GoalDe
       <Section icon={Link2} title="Planner rationale">
         <p className="text-[13px] leading-relaxed text-ink/90">{proposal.rationale}</p>
         <p className="mt-1 font-mono text-[10px] text-faint">planner run {proposal.run} · {relativeTime(proposal.created)}</p>
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="text-[11px] text-faint">Derived from</span>
-          {proposal.derived_from.length ? proposal.derived_from.map((r) => <RecordLink key={r} reference={r} />)
-            : <span className="text-[11px] text-faint">no recorded asset, attempt or ticket</span>}
-        </div>
-        <Records goal={goal} wanted={proposal.derived_from} />
+        <div className="mt-3 text-[11px] text-faint">Derived from</div>
+        {(proposal.derived ?? []).length ? (
+          <div className="mt-1.5 space-y-1.5">
+            {proposal.derived.map((d, i) => <DerivedEntry key={`${i}-${d.ref}`} entry={d} />)}
+          </div>
+        ) : <p className="mt-1 text-[11px] text-faint">no recorded asset, attempt or ticket</p>}
       </Section>
       {proposal.supersedes.length > 0 && (
         <Section icon={RotateCcw} title="Replaces">
@@ -292,7 +321,7 @@ export function GoalGateDetail({ item, action, setAction }: { item: GateItem; ac
           </Section>
         </div>
         <div className="h-full overflow-y-auto">
-          {proposal ? <ProposalSections proposal={proposal} goal={goal} /> : (
+          {proposal ? <ProposalSections proposal={proposal} /> : (
             <Section icon={FileText} title="Proposals for this goal">
               {goal.proposals.length ? (
                 <ul className="space-y-1.5">

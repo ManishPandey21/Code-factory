@@ -49,8 +49,19 @@ export interface Proposal {
   created: number;
   decided: number | null;
   supersedes: { id: string; title: string | null; state: TicketState; error: string | null }[];
+  /** Each derived_from reference with the exact row it names, resolved by the API; `found` is false for an unknown one. */
+  derived: DerivedRecord[];
   commands: Partial<Record<'approve' | 'reject', DecisionCommand>>;
 }
+
+export type DerivedRecord =
+  | { ref: string; kind: 'asset'; id: string; found: true;
+      record: { id: number; goal_id: string | null; ticket_id: string; kind: string; name: string; path: string | null; source: string; status: string } }
+  | { ref: string; kind: 'exploration'; id: string; found: true;
+      record: { id: number; goal_id: string | null; ticket_id: string; attempt: number; outcome: string; verdict: string | null; fingerprint: string; summary: string } }
+  | { ref: string; kind: 'ticket'; id: string; found: true;
+      record: { id: string; title: string | null; state: TicketState; goal: string | null } }
+  | { ref: string; kind: string | null; id: string; found: false; record: null };
 
 /** What a merged or ready candidate added, recorded by the controller from evidence. */
 export interface GoalAsset {

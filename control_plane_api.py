@@ -349,6 +349,40 @@ def _ticket_errors(con, ids):
     return out
 
 
+DERIVED_COLUMNS = {
+    'asset': ('assets', ('id', 'goal_id', 'ticket_id', 'kind', 'name', 'path', 'source', 'status')),
+    'exploration': ('exploration', ('id', 'goal_id', 'ticket_id', 'attempt', 'outcome', 'verdict', 'fingerprint', 'summary')),
+}
+
+
+def _derived(con, refs):
+    """Each derived_from reference of a proposal with the exact row it names: asset:<id>, exploration:<id> or
+    ticket:<id>. An unknown kind, a malformed id or a missing row reads as not found. Read-only."""
+    out = []
+    for ref in refs if isinstance(refs, list) else []:
+        text = ref if isinstance(ref, str) else json.dumps(ref)
+        kind, sep, ident = text.partition(':')
+        entry = {'ref': text, 'kind': kind if sep else None, 'id': ident if sep else text, 'found': False, 'record': None}
+        row = None
+        if sep and kind in DERIVED_COLUMNS and ident.isdigit() and _table(con, DERIVED_COLUMNS[kind][0]):
+            table, columns = DERIVED_COLUMNS[kind]
+            row = con.execute(f'SELECT {", ".join(columns)} FROM {table} WHERE id=?', (int(ident),)).fetchone()
+            row = dict(row) if row is not None else None
+        elif sep and kind == 'ticket':
+            r = con.execute('SELECT id, ticket, state FROM tickets WHERE id=?', (ident,)).fetchone()
+            if r is not None:
+                try:
+                    t = json.loads(r['ticket'])
+                except ValueError:
+                    t = {}
+                t = t if isinstance(t, dict) else {}
+                row = {'id': r['id'], 'title': t.get('title'), 'state': r['state'], 'goal': t.get('goal')}
+        if row is not None:
+            entry.update(found=True, record=row)
+        out.append(entry)
+    return out
+
+
 def goal_detail(home, repo, goal_id):
     with _ledger(home) as con:
         row = con.execute('SELECT * FROM goals WHERE id=?', (goal_id,)).fetchone() if _table(con, 'goals') else None
@@ -360,6 +394,7 @@ def goal_detail(home, repo, goal_id):
                              if p['state'] == 'PROPOSED' else {})
             old = p['ticket'].get('supersedes') if isinstance(p['ticket'], dict) else None
             p['supersedes'] = _ticket_errors(con, [t for t in old if isinstance(t, str)] if isinstance(old, list) else [])
+            p['derived'] = _derived(con, p['derived_from'])
         return {'id': row['id'], 'goal': json.loads(row['goal_json']), 'state': row['state'],
                 'planner_runs': row['planner_runs'], 'last_digest': row['last_digest'],
                 'tickets': _goal_tickets(con, goal_id),
