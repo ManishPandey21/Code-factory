@@ -135,8 +135,9 @@ did not merge or reject it, so the approved ticket could not start.
 This exposed a gap in what the planner can see. `planner_context` lists only the
 goal's own tickets, and the planner reads only the base checkout. It therefore never
 sees unmerged tickets outside the goal that touch the goal's paths, and it proposed
-work that collides with an existing candidate. This is not fixed. The scheduler's
-path reservation still prevents conflicting candidates.
+work that collides with an existing candidate. The scheduler's path reservation
+still prevents conflicting candidates. Fixed afterwards: the planner's records now
+list these tickets under `overlapping`, and a proposal may depend on one.
 
 ### Run 2: `repo9`, a fresh clone with no other tickets
 

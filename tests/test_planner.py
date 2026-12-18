@@ -215,6 +215,45 @@ class PlannerUnitTests(unittest.TestCase):
             self.assertNotEqual(planner.goal_digest(con, 'G'), pending)
             self.assertIsNone(planner.eligible(con, 'G'))
 
+    def foreign(self, tid, paths, state):
+        t = ticket(tid, paths)
+        del t['goal']
+        self.add(t, state=state)
+
+    def test_context_shows_open_tickets_outside_the_goal_that_touch_its_paths(self):
+        self.foreign('X-1', ['src/receipt.py'], 'READY')
+        self.foreign('X-2', ['src'], 'PENDING')
+        self.foreign('X-3', ['lib/other.py'], 'READY')
+        self.foreign('X-4', ['src/old.py'], 'MERGED')
+        self.foreign('X-5', ['src/gone.py'], 'REJECTED')
+        self.add(ticket('G-1', ['src/mine.py']))
+        with records.connect(self.home) as con:
+            context = planner.planner_context(con, 'G')
+        self.assertEqual([r['id'] for r in context['overlapping']], ['X-1', 'X-2'])
+        self.assertEqual(context['overlapping'][0],
+                         {'id': 'X-1', 'title': 'Build X-1', 'state': 'READY', 'paths': ['src/receipt.py'], 'goal': None})
+        self.assertNotIn('G-1', [r['id'] for r in context['overlapping']])
+        text = planner.records_text(context)
+        self.assertIn('"overlapping": [', text)
+        self.assertIn('X-1', text)
+        prompt = planner.planner_prompt(self.goal, context)
+        self.assertIn('overlapping', prompt.split('GOAL_RECORDS')[0])
+
+    def test_proposal_may_depend_on_an_overlapping_open_ticket_only(self):
+        self.foreign('X-1', ['src/receipt.py'], 'READY')
+        self.foreign('X-3', ['lib/other.py'], 'READY')
+        valid, invalid = self.check(
+            proposal(ticket('G-A', ['src/receipt_total.py'], depends_on=['X-1'])),
+            proposal(ticket('G-B', ['src/b.py'], depends_on=['X-3'])))
+        self.assertEqual([v['id'] for v in valid], ['G-A'])
+        self.assertEqual(invalid[0]['id'], 'G-B')
+        self.assertIn('depends_on X-3', invalid[0]['reason'])
+        with records.connect(self.home) as con:
+            planner.approve_proposal(con, {}, 'G-A', 'owner', 'Waits on X-1')
+            row = con.execute("SELECT state, ticket FROM tickets WHERE id='G-A'").fetchone()
+        self.assertEqual(row['state'], 'PENDING')
+        self.assertEqual(json.loads(row['ticket'])['depends_on'], ['X-1'])
+
     def test_many_assets_never_push_out_tickets_notes_or_decisions(self):
         for i in range(4):
             self.add(ticket(f'G-{i}', [f'src/t{i}.py'], title=f'Ticket number {i}'), state='MERGED')

@@ -18,7 +18,7 @@ from agent_skills import ROLE_SKILLS, skill_block
 from cold_workspace import clone_candidate
 from fence import fenced
 from records import add_ticket as records_add_ticket, connect, inherited_attempts, record, subject, validate_ticket
-from runtime import FactoryError, config_hash, dirty, git, run_agent, worktree_root
+from runtime import FactoryError, config_hash, dirty, git, overlap, run_agent, worktree_root
 
 PROPOSAL_STATES = ('PROPOSED', 'APPROVED', 'REJECTED', 'INVALID')
 PROPOSALS_SCHEMA = '''CREATE TABLE IF NOT EXISTS proposals (
@@ -53,6 +53,14 @@ def _ticket_rows(con):
 
 def _goal_tickets(con, goal_id):
     return [(row, t) for row, t in _ticket_rows(con) if t.get('goal') == goal_id]
+
+
+def _overlapping_tickets(con, goal_id):
+    """Open tickets outside the goal whose paths touch the goal's paths: work the goal's tickets would wait on."""
+    roots = json.loads(goals.get_goal(con, goal_id)['goal_json'])['paths']
+    return [(row, t) for row, t in _ticket_rows(con)
+            if t.get('goal') != goal_id and row['state'] not in CLOSED_TICKET_STATES
+            and isinstance(t.get('paths'), list) and overlap(t['paths'], roots)]
 
 
 def _fingerprint(title, paths):
@@ -151,13 +159,15 @@ def planner_context(con, goal_id) -> dict:
             proposals.append({'id': r['id'], 'run': r['run'], 'state': r['state'], 'title': t.get('title'),
                               'paths': t.get('paths'), 'depends_on': t.get('depends_on'), 'reason': r['reason'],
                               'decided_by': r['decided_by'], 'note': r['note']})
+    overlapping = [{'id': row['id'], 'title': t.get('title'), 'state': row['state'], 'paths': t.get('paths'),
+                    'goal': t.get('goal')} for row, t in _overlapping_tickets(con, goal_id)]
     owner_notes = []
     for r in con.execute('SELECT details FROM events WHERE ticket_id=? ORDER BY sequence', (subject('goal', goal_id),)):
         details = json.loads(r['details'])
         if details.get('action') in OWNER_REPLANS:
             owner_notes.append({'action': details['action'], 'reviewer': details.get('reviewer'), 'note': details.get('note')})
-    return {'tickets': tickets, 'assets': assets, 'exploration': exploration, 'proposals': proposals,
-            'owner_notes': owner_notes}
+    return {'tickets': tickets, 'overlapping': overlapping, 'assets': assets, 'exploration': exploration,
+            'proposals': proposals, 'owner_notes': owner_notes}
 
 
 def _capped(text, limit):
@@ -168,9 +178,10 @@ def _capped(text, limit):
 
 
 # The records, most important first, each part with its own share of MAX_CONTEXT_BYTES: ticket states,
-# then the owner's reopen and replan notes and the proposal decisions and invalid reasons, then what was tried, then assets.
-RECORD_PARTS = (('tickets', 12 * 1024), ('owner_notes', 4 * 1024), ('proposals', 12 * 1024),
-                ('exploration', 8 * 1024), ('assets', 12 * 1024))
+# then the owner's reopen and replan notes, open tickets outside the goal on its paths, the proposal decisions and
+# invalid reasons, then what was tried, then assets.
+RECORD_PARTS = (('tickets', 12 * 1024), ('owner_notes', 4 * 1024), ('overlapping', 4 * 1024),
+                ('proposals', 12 * 1024), ('exploration', 8 * 1024), ('assets', 8 * 1024))
 
 
 def _row(row):
@@ -232,7 +243,10 @@ def planner_prompt(goal: dict, context: dict, skill_path=None) -> str:
                '"rationale": "why this ticket is next", "derived_from": ["asset:<id>", "exploration:<id>", "ticket:<id>"]}], '
                '"complete": false, "complete_rationale": null}\n'
                f'Each ticket must set "goal": "{gid}", keep every path inside the goal paths, use a new id, and '
-               'depend only on tickets of this goal, MERGED tickets or proposals in the same answer. "supersedes" may '
+               'depend only on tickets of this goal, MERGED tickets, open tickets listed under "overlapping" or '
+               'proposals in the same answer. An "overlapping" ticket is open work outside this goal on the goal '
+               'paths: a ticket whose paths overlap one cannot start until it is merged or rejected, so prefer other '
+               'paths, or name it in depends_on and say so in the rationale. "supersedes" may '
                'name only BLOCKED or REJECTED tickets of this goal that are not held and have attempts left; a '
                'ticket that covers the same paths and has used attempts must be named in "supersedes". Do not repeat a pending or rejected proposal or an '
                'open ticket; read the owner notes and invalid reasons below. Stay within max_tickets. When every '
@@ -329,6 +343,7 @@ def check_proposals(con, goal: dict, result: dict) -> tuple[list[dict], list[dic
     run = goals.get_goal(con, goal_id)['planner_runs']
     entries = result.get('proposals') or []
     tickets = {row['id']: (row, t) for row, t in _ticket_rows(con)}
+    foreign_open = {row['id'] for row, _ in _overlapping_tickets(con, goal_id)}
     stored = [dict(r) for r in con.execute('SELECT * FROM proposals')]
     items = _assign_ids(goal_id, entries, set(tickets) | {p['id'] for p in stored})
     siblings = {item['id'] for item in items}
@@ -375,8 +390,9 @@ def check_proposals(con, goal: dict, result: dict) -> tuple[list[dict], list[dic
             row, dt = tickets.get(dep, (None, {}))
             if row is not None and row['state'] == 'REJECTED':
                 return f'depends on rejected ticket {dep}'
-            if row is None or (dt.get('goal') != goal_id and row['state'] != 'MERGED'):
-                return f'depends_on {dep} is not a ticket of goal {goal_id}, a MERGED ticket or a proposal of this run'
+            if row is None or (dt.get('goal') != goal_id and row['state'] != 'MERGED' and dep not in foreign_open):
+                return (f'depends_on {dep} is not a ticket of goal {goal_id}, a MERGED ticket, an open ticket '
+                        'overlapping the goal paths or a proposal of this run')
         for old in t.get('supersedes', []):
             row, ot = tickets.get(old, (None, {}))
             if row is None or ot.get('goal') != goal_id or row['state'] not in ('BLOCKED', 'REJECTED'):

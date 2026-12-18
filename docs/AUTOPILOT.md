@@ -68,6 +68,12 @@ not wait on a BLOCKED or REJECTED ticket), and `planner_runs < max_planner_runs`
 Each run counts against `--max-steps` and the goal's budget, whether it succeeds or
 fails. `factory.py plan --goal G --execute` runs it by hand under the same checks.
 
+The planner's records also list **overlapping** tickets: open tickets outside the
+goal (no goal, or another goal) whose paths touch the goal's paths. A goal ticket
+on those paths cannot start until that ticket is merged or rejected, so the planner
+is told to choose other paths or to name the ticket in `depends_on`, which the
+proposal checks then accept. Changes to these tickets do not wake the planner.
+
 Expect about two runs per ticket at most: one that proposes it and one after the
 approved work it belongs to has settled (merged, blocked or rejected, or verified
 with nothing else approved waiting). A chain of three tickets approved at once
