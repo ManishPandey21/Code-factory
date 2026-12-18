@@ -1,5 +1,26 @@
 """Controller-side knowledge derived from recorded candidates."""
+import json
 from pathlib import Path
+
+
+def _module(path):
+    return path[:-3].replace('/', '.') if path.endswith('.py') else None
+
+
+def _is_added_test(test_id, added_files):
+    if '::' in test_id:
+        return test_id.split('::', 1)[0] in added_files
+    try:
+        parts = json.loads(test_id)
+    except ValueError:
+        return False
+    if not (isinstance(parts, list) and len(parts) >= 2 and all(isinstance(x, str) for x in parts)):
+        return False
+    for path in added_files:
+        module = _module(path)
+        if module and (parts[1] == module or parts[1].startswith(module + '.')):
+            return True
+    return False
 
 
 def candidate_tests(review, added_files):
@@ -17,6 +38,6 @@ def candidate_tests(review, added_files):
             except Exception:  # noqa: BLE001 - an unreadable report contributes nothing
                 continue
             for test in data['tests']:
-                if test['status'] == 'passed' and test['id'].split('::', 1)[0] in added_files:
+                if test['status'] == 'passed' and _is_added_test(test['id'], added_files):
                     found.add(test['id'])
     return sorted(found)

@@ -80,6 +80,17 @@ class UpstreamContext(unittest.TestCase):
         self.assertEqual(knowledge.candidate_tests(review, {'test_added.py'}), ['test_added.py::test_new'])
         self.assertEqual(knowledge.candidate_tests(None, {'test_added.py'}), [])
 
+    def test_candidate_tests_matches_probe_format_ids(self):
+        import knowledge
+        ids = ['["pytest","tests.api.test_x","test_a"]', '["pytest","tests.api.test_x.Cls","test_b"]',
+               '["pytest","tests.api.test_other","test_c"]', '["pytest","tests.api.test_xy","test_d"]',
+               '["pytest"]', '[not json', '{"a": 1}']
+        report = self.home / 'report2.json'
+        report.write_text(json.dumps({'status': 'passed', 'total': len(ids), 'passed': len(ids), 'failed': 0, 'skipped': 0,
+                                      'tests': [{'id': i, 'status': 'passed'} for i in ids]}), encoding='utf-8')
+        review = {'lenses': {'spec': {'evidence': {'checks': [{'report': str(report)}]}}}}
+        self.assertEqual(knowledge.candidate_tests(review, {'tests/api/test_x.py'}), sorted(ids[:2]))
+
 
 if __name__ == '__main__':
     unittest.main()
