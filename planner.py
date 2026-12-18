@@ -16,7 +16,7 @@ import time
 
 import goals
 from agent_skills import ROLE_SKILLS, skill_block
-from cold_workspace import clone_candidate
+from cold_workspace import bootstrap_homes, clone_candidate, remove_checkout
 from evidence import toolchain_identity
 from fence import fenced
 from records import add_ticket as records_add_ticket, connect, inherited_attempts, record, subject, validate_ticket
@@ -33,6 +33,7 @@ MAX_CONTEXT_BYTES = 48 * 1024
 MAX_GOAL_TEXT = 2000
 MAX_ERROR_CHARS = 500
 TICKET_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
+PLANNER_CLONE = re.compile(r'planner-([A-Za-z0-9][A-Za-z0-9_-]{0,63})-([0-9]+)')
 CLOSED_TICKET_STATES = ('MERGED', 'REJECTED')
 IN_FLIGHT = ('RUNNING', 'REVIEWING')
 OWNER_REPLANS = ('reopen', 'replan')  # owner goal events that wake the planner with a note
@@ -485,6 +486,38 @@ def unavailable(c: dict) -> str | None:
     return None
 
 
+def _remove_clone(checkout, base, homes_before):
+    """Remove one run's clone and the private Git home clone_candidate made beside it. Never raises."""
+    for path in [checkout] + (sorted(bootstrap_homes(checkout, base) - homes_before) if base else []):
+        try:
+            remove_checkout(path)
+        except OSError:
+            pass
+
+
+def sweep_planner_clones(root: Path, goal_ids, ticket_worktrees) -> list[str]:
+    """Remove planner clones an earlier run left in root: planner-<known goal>-<stamp> directories holding
+    their own .git directory (a clone, not a git worktree) that no ticket records as its worktree. The caller
+    holds the coordinator lock, so no planner run is using one. A clone that cannot be removed is left."""
+    removed = []
+    if not root.is_dir():
+        return removed
+    for entry in sorted(root.iterdir()):
+        m = PLANNER_CLONE.fullmatch(entry.name)
+        if (m is None or m.group(1) not in goal_ids or entry.name in ticket_worktrees or entry.is_symlink()
+                or not entry.is_dir()):
+            continue
+        git_dir = entry / '.git'
+        if git_dir.is_symlink() or not git_dir.is_dir():
+            continue
+        try:
+            remove_checkout(entry)
+            removed.append(entry.name)
+        except OSError:
+            continue
+    return removed
+
+
 def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
     """One counted planner run for an eligible goal. Agent faults are recorded and returned, never raised."""
     spec = c['commands'].get('planner')
@@ -514,14 +547,20 @@ def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
         con.execute('UPDATE goals SET planner_runs=?, last_digest=?, updated=? WHERE id=?',
                     (run, goal_digest(con, goal_id), time.time(), goal_id))
         record(con, subject('goal', goal_id), row['state'], {'action': 'planner_run', 'run': run, **identity})
+        goal_ids = {r['id'] for r in con.execute('SELECT id FROM goals')}
+        ticket_worktrees = {Path(r['worktree']).name for r in con.execute('SELECT worktree FROM tickets WHERE worktree IS NOT NULL')}
+    sweep_planner_clones(worktree_root(home), goal_ids, ticket_worktrees)
     if prompt_error is not None:
         return _fail(home, goal_id, run, prompt_error)
     stamp = str(time.time_ns())
     checkout = worktree_root(home) / f'planner-{goal_id}-{stamp}'
     logs = home / 'logs' / f'planner-{goal_id}-{stamp}'
+    base, homes_before, ours = None, set(), False
     try:
         logs.mkdir(parents=True)
         base = git(repo, 'rev-parse', c['base_ref'])
+        homes_before = bootstrap_homes(checkout, base)
+        ours = not (checkout.exists() or checkout.is_symlink())  # clone_candidate refuses a path that exists
         clone_candidate(repo, checkout, base, base)
         result_path = logs / 'planner-result.json'
         run_agent(spec, checkout, logs / 'planner-prompt.txt', result_path, logs / 'planner.log',
@@ -534,6 +573,9 @@ def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
         _shape(result, goal_id)
     except Exception as exc:  # noqa: BLE001 - timeouts, exits, bad output: the run counts and is recorded
         return _fail(home, goal_id, run, f'{type(exc).__name__}: {exc}')
+    finally:  # the clone is scratch; the prompt, result and log stay in logs
+        if ours:
+            _remove_clone(checkout, base, homes_before)
     with connect(home) as con:
         valid, invalid = check_proposals(con, goal, result)
         rationale = result.get('complete_rationale')

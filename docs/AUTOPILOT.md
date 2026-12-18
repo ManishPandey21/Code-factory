@@ -73,7 +73,9 @@ builder is pinned: `prompt_sha256` (the exact prompt, kept as `planner-prompt.tx
 the run's logs), `skill_files` (sha256 of each file of the planner skill) and
 `toolchain_sha256` (a hash of the external commands and skills the factory pins). If
 a pinned command or skill changes while the planner runs, the run fails and none of
-its proposals are stored.
+its proposals are stored. The read-only clone (`planner-<goal>-<stamp>` under the
+worktree root) is removed when the run ends, whether it succeeded or failed; its
+logs stay. A run also removes planner clones that earlier versions left behind.
 
 The planner's records also list **overlapping** tickets: open tickets outside the
 goal (no goal, or another goal) whose paths touch the goal's paths. A goal ticket

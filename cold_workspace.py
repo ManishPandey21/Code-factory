@@ -9,7 +9,10 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
+import stat
 import subprocess
+import sys
 import tempfile
 
 from runtime_requirements import require_git_version
@@ -122,3 +125,33 @@ def clone_candidate(source, destination, head, base):
     if _git(destination, env, "remote"):
         raise ColdWorkspaceError("Cold checkout unexpectedly has a remote")
     return destination
+
+
+def bootstrap_homes(destination, head):
+    """The private Git homes clone_candidate(source, destination, head, ...) creates beside destination."""
+    prefix = ".factory-home-" + hashlib.sha256(("git-bootstrap-" + head).encode(encoding='utf-8')).hexdigest()[:12] + "-"
+    parent = Path(destination).parent
+    return {p for p in parent.glob(prefix + "*") if p.is_dir() and not p.is_symlink()} if parent.is_dir() else set()
+
+
+def remove_checkout(path):
+    """Delete a checkout the controller created. Read-only entries (Git objects, notably on Windows) are
+    made writable and removed again; a symlink is never followed. A missing path is not an error."""
+    path = Path(path)
+    if path.is_symlink():
+        path.unlink()
+        return
+    if not path.exists():
+        return
+
+    def writable(func, target, _exc):
+        os.chmod(target, stat.S_IRWXU)
+        parent = os.path.dirname(target)
+        if parent:
+            os.chmod(parent, stat.S_IRWXU)
+        func(target)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=writable)
+    else:  # pragma: no cover - Python 3.10/3.11
+        shutil.rmtree(path, onerror=writable)

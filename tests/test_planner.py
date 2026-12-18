@@ -16,7 +16,7 @@ import goals  # noqa: E402
 import planner  # noqa: E402
 import records  # noqa: E402
 from evidence import toolchain_identity  # noqa: E402
-from runtime import config_hash, locations  # noqa: E402
+from runtime import config_hash, locations, worktree_root  # noqa: E402
 from skill_inventory import skill_files  # noqa: E402
 import test_factory  # noqa: E402
 
@@ -451,6 +451,38 @@ class PlannerRunTests(unittest.TestCase):
         self.assertEqual(failed['error'], result['error'])
         self.assertEqual(self.proposals(), {})
         self.assertFalse([e for e in self.goal_events() if e.get('action') == 'planner_result'])
+
+    def worktrees(self):
+        return worktree_root(locations(self.repo)[1])
+
+    def test_planner_clone_is_removed_after_success_and_failure_and_logs_stay(self):
+        self.add_goal()
+        before = set(self.worktrees().glob('.factory-home-*')) if self.worktrees().exists() else set()
+        self.plan('G', '--execute')
+        self.planner_command([sys.executable, '-c', 'raise SystemExit(3)'])
+        self.add_goal('H', objective='GARBAGE')
+        self.assertTrue(json.loads(self.plan('H', '--execute', code=1).stdout)['error'])
+        self.assertEqual(list(self.worktrees().glob('planner-*')), [])
+        self.assertEqual(set(self.worktrees().glob('.factory-home-*')), before)
+        logs = locations(self.repo)[1] / 'logs'
+        self.assertEqual(len(list(logs.glob('planner-G-*/planner-prompt.txt'))), 1)
+        self.assertEqual(len(list(logs.glob('planner-H-*/planner-prompt.txt'))), 1)
+
+    def test_stale_planner_clones_are_swept_and_other_checkouts_kept(self):
+        self.add_goal()
+        root = self.worktrees(); root.mkdir(parents=True, exist_ok=True)
+        stale = root / 'planner-G-1700000000000000000'
+        (stale / '.git' / 'objects').mkdir(parents=True)
+        locked = stale / '.git' / 'objects' / 'pack'; locked.write_text('x', encoding='utf-8'); locked.chmod(0o444)
+        unknown_goal = root / 'planner-NOGOAL-1700000000000000000'; (unknown_goal / '.git').mkdir(parents=True)
+        worktree = root / 'planner-G-1700000000000000001'; worktree.mkdir()
+        (worktree / '.git').write_text('gitdir: elsewhere\n', encoding='utf-8')  # a git worktree, not a clone
+        review = root / 'planner-G-review-1700000000000000000-quality'; (review / '.git').mkdir(parents=True)
+        other = root / 'T-1-1700000000000000000'; (other / '.git').mkdir(parents=True)
+        self.plan('G', '--execute')
+        self.assertFalse(stale.exists())
+        for kept in (unknown_goal, worktree, review, other):
+            self.assertTrue(kept.exists(), kept)
 
     def test_outside_scope_proposal_is_stored_invalid_and_shown_next_run(self):
         self.add_goal(objective='PROPOSE_OUTSIDE')
