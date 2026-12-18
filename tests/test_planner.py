@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -383,6 +384,26 @@ class ReadResultTests(unittest.TestCase):
         self.path.write_text(' ' * (4 * planner.MAX_RESULT_BYTES) + '{}', encoding='utf-8')
         with self.assertRaisesRegex(ValueError, 'file is larger'):
             planner.read_result(self.path)
+
+
+class PromptFileTests(unittest.TestCase):
+    def test_prompt_file_holds_the_exact_hashed_bytes_even_where_text_mode_writes_crlf(self):
+        import runtime
+        real = Path.write_text
+
+        def windows_write_text(path, data, encoding=None, errors=None, newline=None):
+            # What text mode does on Windows: newline=None turns every "\n" into os.linesep ("\r\n").
+            if newline is None:
+                data = data.replace('\n', '\r\n')
+            return real(path, data, encoding=encoding, errors=errors, newline='')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            prompt = 'line one\nline two\n'
+            spec = {'argv': [sys.executable, '-c', 'pass'], 'stdin_prompt': False}
+            with unittest.mock.patch.object(Path, 'write_text', windows_write_text):
+                runtime.run_agent(spec, tmp, tmp / 'prompt.txt', tmp / 'result.json', tmp / 'agent.log', 30, prompt)
+            self.assertEqual((tmp / 'prompt.txt').read_bytes(), prompt.encode('utf-8'))
 
 
 class PlannerRunTests(unittest.TestCase):

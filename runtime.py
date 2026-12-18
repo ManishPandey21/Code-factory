@@ -321,7 +321,9 @@ def invoke(args, cwd, log, timeout, prompt=None, env=None, split_stderr=False):
 
 
 def run_agent(spec, wt, prompt_path, result_path, log, timeout, prompt):
-    prompt_path.write_text(prompt, encoding='utf-8')
+    # Exactly the prompt's UTF-8 bytes on every platform (text mode would write CRLF on Windows), so a recorded
+    # sha256 of the prompt matches the retained file.
+    prompt_path.write_bytes(prompt.encode('utf-8'))
     args = command(spec, {'worktree': wt, 'prompt_file': prompt_path, 'result_file': result_path, 'model': spec.get('model', '')})
     invoke(args, wt, log, timeout, prompt if spec.get('stdin_prompt', False) else None)
 
