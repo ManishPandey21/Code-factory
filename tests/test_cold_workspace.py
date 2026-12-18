@@ -7,7 +7,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from cold_workspace import ColdWorkspaceError, clone_candidate, env_for_checks
+import cold_workspace  # noqa: E402
+from cold_workspace import ColdWorkspaceError, clone_candidate, env_for_checks, remove_checkout
 
 
 class ColdWorkspaceTests(unittest.TestCase):
@@ -118,6 +119,57 @@ class ColdWorkspaceTests(unittest.TestCase):
                                    "GIT_CONFIG_GLOBAL": str(bad_config)}):
             destination = clone_candidate(self.source, self.root / "verifier", self.head, self.base)
         self.assertEqual(self.git(destination, "rev-parse", "HEAD"), self.head)
+
+
+class RemoveCheckoutTests(unittest.TestCase):
+    """remove_checkout's error handler, driven by removals that fail once (the tests may run as root)."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.clone = self.root / "planner-clone"
+        (self.clone / "sub").mkdir(parents=True)
+        (self.clone / "sub" / "file.txt").write_text("x", encoding='utf-8')
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    @staticmethod
+    def fail_once(real, name):
+        failed = []
+
+        def flaky(path, *args, **kwargs):
+            if not isinstance(path, int) and os.path.basename(os.fspath(path)) == name and not failed:
+                failed.append(path)
+                raise PermissionError(13, "Permission denied", os.fspath(path))
+            return real(path, *args, **kwargs)
+        return flaky
+
+    def test_handler_never_changes_a_symlink_target_or_the_parent_of_the_checkout(self):
+        outside = self.root / "outside-secret"
+        outside.write_text("secret", encoding='utf-8')
+        outside.chmod(0o644)
+        self.root.chmod(0o755)
+        os.symlink(outside, self.clone / "sub" / "link")
+        with patch.object(os, "unlink", self.fail_once(os.unlink, "link")), \
+                patch.object(os, "rmdir", self.fail_once(os.rmdir, "planner-clone")):
+            remove_checkout(self.clone)
+        self.assertFalse(self.clone.exists())
+        self.assertEqual(outside.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(self.root.stat().st_mode & 0o777, 0o755)
+
+    def test_unreadable_directory_is_removed_without_a_type_error(self):
+        with patch.object(os, "open", self.fail_once(os.open, "sub")), \
+                patch.object(os, "scandir", self.fail_once(os.scandir, "sub")):
+            remove_checkout(self.clone)
+        self.assertFalse(self.clone.exists())
+
+    def test_a_removal_that_keeps_failing_raises_an_os_error(self):
+        def refuse(path, *args, **kwargs):
+            raise PermissionError(13, "Permission denied", os.fspath(path))
+        with patch.object(os, "unlink", refuse):
+            with self.assertRaises(OSError):
+                remove_checkout(self.clone)
 
 
 if __name__ == "__main__":

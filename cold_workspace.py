@@ -134,24 +134,62 @@ def bootstrap_homes(destination, head):
     return {p for p in parent.glob(prefix + "*") if p.is_dir() and not p.is_symlink()} if parent.is_dir() else set()
 
 
+def _is_link(path):
+    """A symlink, or on Windows a junction or other reparse point: never chmod through one."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+
+
 def remove_checkout(path):
-    """Delete a checkout the controller created. Read-only entries (Git objects, notably on Windows) are
-    made writable and removed again; a symlink is never followed. A missing path is not an error."""
+    """Delete a checkout the controller created. A missing path is not an error; a symlink is unlinked,
+    never followed. When a removal fails, the entry (never a link) and its parent inside the checkout are
+    made writable and the removal is tried once more; an unreadable directory is made readable and removed
+    the same way. Read-only Git objects on Windows need this. Raises OSError when the checkout cannot be
+    removed; nothing outside the checkout is ever changed."""
     path = Path(path)
     if path.is_symlink():
         path.unlink()
         return
     if not path.exists():
         return
+    root = os.path.abspath(path)
+    retried = set()
 
-    def writable(func, target, _exc):
-        os.chmod(target, stat.S_IRWXU)
-        parent = os.path.dirname(target)
-        if parent:
-            os.chmod(parent, stat.S_IRWXU)
-        func(target)
+    def inside(target):
+        return target == root or target.startswith(root + os.sep)
 
+    def make_writable(target):
+        if inside(target) and not _is_link(target):
+            os.chmod(target, stat.S_IRWXU)
+
+    def handler(func, target, exc):
+        exc = exc[1] if isinstance(exc, tuple) else exc  # onerror passes exc_info
+        if isinstance(exc, FileNotFoundError):
+            return  # already gone, e.g. removed by a retry below
+        target = os.path.abspath(target)
+        if not inside(target) or target in retried:
+            raise exc
+        retried.add(target)
+        if target != root:
+            make_writable(os.path.dirname(target))
+        if func in (os.unlink, os.remove, os.rmdir):
+            make_writable(target)
+            func(target)
+        elif not _is_link(target) and os.path.isdir(target):
+            make_writable(target)  # an unreadable directory: os.open or os.scandir failed on it
+            _rmtree(target, handler)
+        else:
+            raise exc
+
+    _rmtree(path, handler)
+
+
+def _rmtree(path, handler):
     if sys.version_info >= (3, 12):
-        shutil.rmtree(path, onexc=writable)
+        shutil.rmtree(path, onexc=handler)
     else:  # pragma: no cover - Python 3.10/3.11
-        shutil.rmtree(path, onerror=writable)
+        shutil.rmtree(path, onerror=handler)

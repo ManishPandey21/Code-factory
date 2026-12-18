@@ -548,10 +548,68 @@ class PlannerRunTests(unittest.TestCase):
         (worktree / '.git').write_text('gitdir: elsewhere\n', encoding='utf-8')  # a git worktree, not a clone
         review = root / 'planner-G-review-1700000000000000000-quality'; (review / '.git').mkdir(parents=True)
         other = root / 'T-1-1700000000000000000'; (other / '.git').mkdir(parents=True)
-        self.plan('G', '--execute')
+        env = {k: v for k, v in os.environ.items() if k != 'INFRA_FACTORY_WORKTREES'}
+        with unittest.mock.patch.dict(os.environ, env, clear=True):  # a root only this home uses
+            self.plan('G', '--execute')
         self.assertFalse(stale.exists())
         for kept in (unknown_goal, worktree, review, other):
             self.assertTrue(kept.exists(), kept)
+
+    def test_planner_clone_names_carry_this_homes_tag(self):
+        self.add_goal()
+        self.plan('G', '--execute')
+        [event] = [json.loads(p.read_text(encoding='utf-8')) for p in self.events.glob('G-planner-*.json')]
+        tag = hashlib.sha256(str(locations(self.repo)[1].resolve()).encode('utf-8')).hexdigest()[:8]
+        self.assertRegex(Path(event['cwd']).name, rf'^planner-{tag}-G-[0-9]+$')
+
+    def test_shared_worktree_root_sweeps_only_this_homes_clones(self):
+        shared = self.home / 'shared-worktrees'
+        with unittest.mock.patch.dict(os.environ, {'INFRA_FACTORY_WORKTREES': str(shared)}):
+            self.add_goal()
+            tag = hashlib.sha256(str(locations(self.repo)[1].resolve()).encode('utf-8')).hexdigest()[:8]
+            other_tag = '0123abcd' if tag != '0123abcd' else '4567cdef'
+            mine = shared / f'planner-{tag}-G-1700000000000000000'; (mine / '.git').mkdir(parents=True)
+            interrupted = shared / f'planner-{tag}-G-1700000000000000001'; interrupted.mkdir()  # killed before git init
+            theirs = shared / f'planner-{other_tag}-G-1700000000000000000'; (theirs / '.git').mkdir(parents=True)
+            legacy = shared / 'planner-G-1700000000000000000'; (legacy / '.git').mkdir(parents=True)
+            self.plan('G', '--execute')
+        self.assertFalse(mine.exists())
+        self.assertFalse(interrupted.exists())
+        self.assertTrue(theirs.exists())  # another repository's run may be using it
+        self.assertTrue(legacy.exists())  # an untagged clone in a shared root cannot be attributed
+        self.assertEqual([p.name for p in shared.glob(f'planner-{tag}-*')], [])
+
+    def test_cleanup_failures_are_recorded_and_never_fail_the_run(self):
+        import runtime
+        self.add_goal()
+        home = locations(self.repo)[1]
+        tag = hashlib.sha256(str(home.resolve()).encode('utf-8')).hexdigest()[:8]
+        root = self.worktrees(); root.mkdir(parents=True, exist_ok=True)
+        stale = root / f'planner-{tag}-G-1700000000000000000'; (stale / '.git').mkdir(parents=True)
+        with unittest.mock.patch.object(planner, 'remove_checkout', side_effect=TypeError('boom')):
+            result = planner.run_planner(self.repo, home, runtime.config(self.repo), 'G')
+        self.assertEqual((result['error'], result['proposed']), (None, ['G-A', 'G-B']))
+        [failed] = [e for e in self.goal_events() if e.get('action') == 'planner_cleanup_failed']
+        self.assertEqual(failed['run'], 1)
+        names = [Path(f['path']).name for f in failed['failed']]
+        self.assertIn(stale.name, names)
+        self.assertTrue(any(n.startswith(f'planner-{tag}-G-') and n != stale.name for n in names))
+        self.assertTrue(all('TypeError: boom' in f['error'] for f in failed['failed']))
+        self.assertTrue(stale.exists())
+
+    def test_configuration_change_during_planner_run_fails_the_run(self):
+        script = self.home / 'config-editing-planner.py'
+        script.write_text(
+            'import json, sys\n'
+            'open(sys.argv[1], "w").write(json.dumps({"goal": "G", "proposals": [], "complete": False}))\n'
+            'cfg = sys.argv[2]; c = json.load(open(cfg)); c["timeout_seconds"] = 3; json.dump(c, open(cfg, "w"))\n',
+            encoding='utf-8')
+        self.planner_command([sys.executable, str(script), '{result_file}', str(self.cfg)])
+        self.add_goal()
+        result = json.loads(self.plan('G', '--execute', code=1).stdout)
+        self.assertIn('Configuration changed during the planner run', result['error'])
+        [ran] = [e for e in self.goal_events() if e.get('action') == 'planner_run']
+        self.assertEqual(len(ran['config_sha256']), 64)
 
     def test_outside_scope_proposal_is_stored_invalid_and_shown_next_run(self):
         self.add_goal(objective='PROPOSE_OUTSIDE')

@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import time
@@ -20,7 +21,7 @@ from cold_workspace import bootstrap_homes, clone_candidate, remove_checkout
 from evidence import toolchain_identity
 from fence import fenced
 from records import add_ticket as records_add_ticket, connect, inherited_attempts, record, subject, validate_ticket
-from runtime import FactoryError, config_hash, dirty, git, overlap, run_agent, worktree_root
+from runtime import FactoryError, config, config_hash, dirty, git, overlap, run_agent, worktree_root
 from skill_inventory import skill_files
 
 PROPOSAL_STATES = ('PROPOSED', 'APPROVED', 'REJECTED', 'INVALID')
@@ -33,7 +34,10 @@ MAX_CONTEXT_BYTES = 48 * 1024
 MAX_GOAL_TEXT = 2000
 MAX_ERROR_CHARS = 500
 TICKET_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
-PLANNER_CLONE = re.compile(r'planner-([A-Za-z0-9][A-Za-z0-9_-]{0,63})-([0-9]+)')
+# planner-<home tag>-<goal>-<stamp>: the tag ties a clone to the factory home (ledger) that made it, so a run
+# sweeps only its own home's clones when INFRA_FACTORY_WORKTREES gives several repositories one worktree root.
+PLANNER_CLONE = re.compile(r'planner-([0-9a-f]{8})-([A-Za-z0-9][A-Za-z0-9_-]{0,63})-([0-9]+)')
+LEGACY_PLANNER_CLONE = re.compile(r'planner-([A-Za-z0-9][A-Za-z0-9_-]{0,63})-([0-9]+)')  # before the home tag
 CLOSED_TICKET_STATES = ('MERGED', 'REJECTED')
 IN_FLIGHT = ('RUNNING', 'REVIEWING')
 OWNER_REPLANS = ('reopen', 'replan')  # owner goal events that wake the planner with a note
@@ -503,36 +507,81 @@ def unavailable(c: dict) -> str | None:
     return None
 
 
-def _remove_clone(checkout, base, homes_before):
-    """Remove one run's clone and the private Git home clone_candidate made beside it. Never raises."""
-    for path in [checkout] + (sorted(bootstrap_homes(checkout, base) - homes_before) if base else []):
-        try:
-            remove_checkout(path)
-        except OSError:
-            pass
+def home_tag(home) -> str:
+    """Eight hex digits naming one factory home in its planner clones' directory names."""
+    return hashlib.sha256(str(Path(home).resolve()).encode('utf-8')).hexdigest()[:8]
 
 
-def sweep_planner_clones(root: Path, goal_ids, ticket_worktrees) -> list[str]:
-    """Remove planner clones an earlier run left in root: planner-<known goal>-<stamp> directories holding
-    their own .git directory (a clone, not a git worktree) that no ticket records as its worktree. The caller
-    holds the coordinator lock, so no planner run is using one. A clone that cannot be removed is left."""
+def _try_remove(path, failed):
+    try:
+        remove_checkout(path)
+        return True
+    except Exception as exc:  # noqa: BLE001 - cleanup is best-effort and never fails a planner run
+        failed.append({'path': str(path), 'error': f'{type(exc).__name__}: {exc}'[:MAX_ERROR_CHARS]})
+        return False
+
+
+def _remove_clone(checkout, base, homes_before, failed):
+    """Remove one run's clone and the private Git home clone_candidate made beside it. Never raises;
+    what could not be removed is appended to failed."""
+    try:
+        homes = sorted(bootstrap_homes(checkout, base) - homes_before) if base else []
+    except Exception as exc:  # noqa: BLE001
+        homes = []
+        failed.append({'path': str(checkout.parent), 'error': f'{type(exc).__name__}: {exc}'[:MAX_ERROR_CHARS]})
+    for path in [checkout] + homes:
+        _try_remove(path, failed)
+
+
+def sweep_planner_clones(root: Path, tag: str, goal_ids, ticket_worktrees, legacy: bool, failed: list) -> list[str]:
+    """Remove planner clones an earlier run of this home left in root. Never raises; what could not be
+    removed is appended to failed.
+
+    A clone is planner-<tag>-<known goal>-<stamp> with this home's tag, not a ticket's recorded worktree, not a
+    link, and not a git worktree (whose .git is a file); its .git may be missing when a run was killed before
+    git init. With legacy (a worktree root only this home uses), untagged planner-<known goal>-<stamp> clones
+    of earlier versions that hold a .git directory go too. The caller holds this home's coordinator lock, so
+    none of these is in use."""
     removed = []
-    if not root.is_dir():
+    try:
+        entries = sorted(root.iterdir()) if root.is_dir() else []
+    except Exception as exc:  # noqa: BLE001
+        failed.append({'path': str(root), 'error': f'{type(exc).__name__}: {exc}'[:MAX_ERROR_CHARS]})
         return removed
-    for entry in sorted(root.iterdir()):
-        m = PLANNER_CLONE.fullmatch(entry.name)
-        if (m is None or m.group(1) not in goal_ids or entry.name in ticket_worktrees or entry.is_symlink()
-                or not entry.is_dir()):
-            continue
-        git_dir = entry / '.git'
-        if git_dir.is_symlink() or not git_dir.is_dir():
-            continue
+    for entry in entries:
         try:
-            remove_checkout(entry)
-            removed.append(entry.name)
-        except OSError:
+            m = PLANNER_CLONE.fullmatch(entry.name)
+            if m is not None:
+                if m.group(1) != tag or m.group(2) not in goal_ids:
+                    continue
+                need_git_dir = False
+            else:
+                m = LEGACY_PLANNER_CLONE.fullmatch(entry.name) if legacy else None
+                if m is None or m.group(1) not in goal_ids:
+                    continue
+                need_git_dir = True
+            if entry.name in ticket_worktrees or entry.is_symlink() or not entry.is_dir():
+                continue
+            git_dir = entry / '.git'
+            if git_dir.is_symlink() or git_dir.is_file() or (need_git_dir and not git_dir.is_dir()):
+                continue
+        except Exception:  # noqa: BLE001 - an entry that cannot be inspected is left alone
             continue
+        if _try_remove(entry, failed):
+            removed.append(entry.name)
     return removed
+
+
+def _record_cleanup(home, goal_id, run, failed):
+    """Record cleanup failures on the goal. Never raises: the run's outcome stands."""
+    if not failed:
+        return
+    try:
+        with connect(home) as con:
+            record(con, subject('goal', goal_id), goals.get_goal(con, goal_id)['state'],
+                   {'action': 'planner_cleanup_failed', 'run': run, 'failed': failed[:20]})
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
@@ -550,13 +599,16 @@ def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
         # What the planner runs with, pinned like a builder's: the exact prompt, its skill files and the
         # toolchain. A toolchain that changes while the agent runs fails the run (see below).
         prompt = tools_before = None
-        identity = {'prompt_sha256': None, 'skill_files': None, 'toolchain_sha256': None}
+        identity = {'prompt_sha256': None, 'skill_files': None, 'toolchain_sha256': None,
+                    'config_sha256': config_hash(c)}
         try:
+            tools_before = toolchain_identity(c)  # pinned before the prompt reads the skill
             prompt = planner_prompt(goal, planner_context(con, goal_id), skill)
             identity['prompt_sha256'] = hashlib.sha256(prompt.encode('utf-8')).hexdigest()
             identity['skill_files'] = skill_files(skill) if skill else {}
-            tools_before = toolchain_identity(c)
             identity['toolchain_sha256'] = config_hash(tools_before)
+            if toolchain_identity(c) != tools_before:
+                raise FactoryError('External commands or skill content changed while the planner prompt was built')
             prompt_error = None
         except (FactoryError, OSError, ValueError) as exc:  # an unreadable skill or tool counts like any other fault
             prompt_error = f'{type(exc).__name__}: {exc}'
@@ -566,11 +618,15 @@ def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
         record(con, subject('goal', goal_id), row['state'], {'action': 'planner_run', 'run': run, **identity})
         goal_ids = {r['id'] for r in con.execute('SELECT id FROM goals')}
         ticket_worktrees = {Path(r['worktree']).name for r in con.execute('SELECT worktree FROM tickets WHERE worktree IS NOT NULL')}
-    sweep_planner_clones(worktree_root(home), goal_ids, ticket_worktrees)
+    tag, cleanup_failed = home_tag(home), []
+    # Untagged clones of earlier versions are this home's only when no other repository shares the root.
+    sweep_planner_clones(worktree_root(home), tag, goal_ids, ticket_worktrees,
+                         not os.environ.get('INFRA_FACTORY_WORKTREES'), cleanup_failed)
     if prompt_error is not None:
+        _record_cleanup(home, goal_id, run, cleanup_failed)
         return _fail(home, goal_id, run, prompt_error)
     stamp = str(time.time_ns())
-    checkout = worktree_root(home) / f'planner-{goal_id}-{stamp}'
+    checkout = worktree_root(home) / f'planner-{tag}-{goal_id}-{stamp}'
     logs = home / 'logs' / f'planner-{goal_id}-{stamp}'
     base, homes_before, ours = None, set(), False
     try:
@@ -584,15 +640,18 @@ def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
                   c['timeout_seconds'], prompt)
         if dirty(checkout) or git(checkout, 'rev-parse', 'HEAD') != base:
             raise FactoryError('Planner changed its read-only checkout')
+        if config_hash(config(repo)) != config_hash(c):
+            raise FactoryError('Configuration changed during the planner run')
         if toolchain_identity(c) != tools_before:
             raise FactoryError('External commands or skill content changed during the planner run')
         result = read_result(result_path)
         _shape(result, goal_id)
     except Exception as exc:  # noqa: BLE001 - timeouts, exits, bad output: the run counts and is recorded
         return _fail(home, goal_id, run, f'{type(exc).__name__}: {exc}')
-    finally:  # the clone is scratch; the prompt, result and log stay in logs
+    finally:  # the clone is scratch; the prompt, result and log stay in logs. Cleanup never fails the run.
         if ours:
-            _remove_clone(checkout, base, homes_before)
+            _remove_clone(checkout, base, homes_before, cleanup_failed)
+        _record_cleanup(home, goal_id, run, cleanup_failed)
     with connect(home) as con:
         valid, invalid = check_proposals(con, goal, result)
         rationale = result.get('complete_rationale')
