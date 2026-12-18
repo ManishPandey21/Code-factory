@@ -1,7 +1,6 @@
 """Owner decisions on planner proposals: approve, reject, the cascade and who may decide."""
 import json
 from pathlib import Path
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -238,9 +237,8 @@ class ProposalCliTests(unittest.TestCase):
         self.cli('goal', 'add', '--file', str(f))
 
     def db(self):
-        con = sqlite3.connect(locations(self.repo)[1] / 'ledger.sqlite3')
-        con.row_factory = sqlite3.Row
-        return con
+        # records.connect commits and closes; Windows cannot delete a ledger that is still open.
+        return records.connect(locations(self.repo)[1])
 
     def proposal_states(self):
         with self.db() as con:

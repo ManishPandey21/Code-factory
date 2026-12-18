@@ -1,7 +1,6 @@
 """Upstream context: what a dependent builder is told about its merged dependencies."""
 import json
 from pathlib import Path
-import sqlite3
 import sys
 import unittest
 
@@ -9,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tests'))
 import instructions  # noqa: E402
+import records  # noqa: E402
 from runtime import locations  # noqa: E402
 import test_assurance  # noqa: E402
 import test_negative_control  # noqa: E402
@@ -46,7 +46,7 @@ class UpstreamContext(unittest.TestCase):
 
     def test_upstream_without_evidence_does_not_fail(self):
         home = locations(self.repo)[1]
-        with sqlite3.connect(home / 'ledger.sqlite3') as con:
+        with records.connect(home) as con:
             con.execute('INSERT INTO tickets (id, ticket, state, updated) VALUES (?, ?, ?, 0)',
                         ('OLD', json.dumps({'id': 'OLD', 'title': 'Old work'}), 'MERGED'))
         text = instructions.upstream_context(home, self.repo, {'depends_on': ['OLD', 'GONE']})
@@ -60,7 +60,7 @@ class UpstreamContext(unittest.TestCase):
         home = locations(self.repo)[1]
         handoff = {'schema': 1, 'summary': 's', 'interfaces': [], 'caveats': [('%02d' % i) * 150 for i in range(20)]}
         ids = ['D%d' % n for n in range(5)]
-        with sqlite3.connect(home / 'ledger.sqlite3') as con:
+        with records.connect(home) as con:
             for d in ids:
                 con.execute('INSERT INTO tickets (id, ticket, state, handoff_json, updated) VALUES (?, ?, ?, ?, 0)',
                             (d, json.dumps({'id': d, 'title': d}), 'MERGED', json.dumps(handoff)))

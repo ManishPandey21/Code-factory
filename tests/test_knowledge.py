@@ -1,7 +1,6 @@
 """Asset and exploration records: what each ticket produced and what each attempt ended as."""
 import json
 from pathlib import Path
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -19,9 +18,8 @@ import test_negative_control  # noqa: E402
 
 
 def ledger(home):
-    con = sqlite3.connect(home / 'ledger.sqlite3')
-    con.row_factory = sqlite3.Row
-    return con
+    # records.connect commits and closes; Windows cannot delete a ledger that is still open.
+    return records.connect(home)
 
 
 class KnowledgeIntegration(unittest.TestCase):
@@ -82,7 +80,9 @@ class KnowledgeIntegration(unittest.TestCase):
         import hashlib
         [test] = [a for a in rows if a['kind'] == 'test']
         self.assertEqual(test['evidence_sha256'], hashlib.sha256(report.read_bytes()).hexdigest())
-        diff_sha = hashlib.sha256(self.git('diff', '--no-renames', base, head).encode('utf-8')).hexdigest()
+        # The exact bytes git prints: text mode would turn Windows CRLF into LF and change the hash.
+        raw = subprocess.check_output(['git', '-C', str(self.repo), 'diff', '--no-renames', base, head])
+        diff_sha = hashlib.sha256(raw.strip()).hexdigest()
         self.assertTrue(all(a['evidence_sha256'] == diff_sha for a in rows if a['kind'] in ('file', 'symbol')))
 
     def test_assets_failure_keeps_ticket_state(self):
