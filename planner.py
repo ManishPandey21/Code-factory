@@ -371,6 +371,20 @@ def _fail(home, goal_id, run, error):
     return {'run': run, 'proposed': [], 'invalid': [], 'complete': False, 'error': error}
 
 
+def unavailable(c: dict) -> str | None:
+    """Why no planner can run with this configuration (no command, unreadable skill), else None."""
+    spec = (c.get('commands') or {}).get('planner')
+    if not isinstance(spec, dict):
+        return 'No planner command is configured (commands.planner)'
+    path = (spec.get('role_skills') or {}).get('planner')
+    if path:
+        try:
+            skill_block(ROLE_SKILLS['planner'], path)
+        except (OSError, ValueError) as exc:
+            return 'Planner skill unavailable: ' + str(exc)
+    return None
+
+
 def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
     """One counted planner run for an eligible goal. Agent faults are recorded and returned, never raised."""
     spec = c['commands'].get('planner')
@@ -382,11 +396,17 @@ def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
             raise FactoryError(reason)
         row = goals.get_goal(con, goal_id)
         goal = json.loads(row['goal_json'])
-        prompt = planner_prompt(goal, planner_context(con, goal_id), (spec.get('role_skills') or {}).get('planner'))
+        try:
+            prompt, prompt_error = planner_prompt(goal, planner_context(con, goal_id),
+                                                  (spec.get('role_skills') or {}).get('planner')), None
+        except FactoryError as exc:  # an unreadable skill counts like any other fault, so it is not retried blindly
+            prompt, prompt_error = None, f'{type(exc).__name__}: {exc}'
         run = row['planner_runs'] + 1
         con.execute('UPDATE goals SET planner_runs=?, last_digest=?, updated=? WHERE id=?',
                     (run, goal_digest(con, goal_id), time.time(), goal_id))
         record(con, subject('goal', goal_id), row['state'], {'action': 'planner_run', 'run': run})
+    if prompt_error is not None:
+        return _fail(home, goal_id, run, prompt_error)
     stamp = str(time.time_ns())
     checkout = worktree_root(home) / f'planner-{goal_id}-{stamp}'
     logs = home / 'logs' / f'planner-{goal_id}-{stamp}'

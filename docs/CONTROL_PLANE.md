@@ -249,6 +249,7 @@ The queue also lists decisions that are not tickets. Their `subject` is `proposa
 | Plan approval | high (P1) | the proposed ticket, the planner's rationale, links to its `derived_from` records (assets and exploration rows open inline, tickets in Ledger & Audit), any BLOCKED or REJECTED ticket it supersedes with that ticket's last error, and the ticket JSON | `factory.py proposal approve --id P --reviewer "NAME" --note "..."`, `factory.py proposal reject --id P --reviewer "NAME" --note "..."` |
 | Confirm goal complete | normal (P3) | the planner's completion rationale, the goal's acceptance criteria and its tickets | `factory.py goal close --goal G --reviewer "NAME" --note "..."`, `goal reopen`, `goal abandon` |
 | Planner failure | high (P1) | the failed run and its error; the planner runs again only after the goal changes | `factory.py goal abandon --goal G --reviewer "NAME" --note "..."` |
+| Planner failure (planner unavailable) | high (P1) | why no planner can run (no `commands.planner`, unreadable skill); autopilot skips the planner and keeps building tickets | `configure.py --route planner=PROVIDER:MODEL:EFFORT`, or `goal abandon` |
 
 Every command shown includes `--repo`. The dialog fills in the reviewer and note; nothing in the console, autopilot or `policy-approve` can make these decisions.
 

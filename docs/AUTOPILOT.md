@@ -86,8 +86,13 @@ python factory.py goal close  --repo /path/to/project --goal G --reviewer "NAME"
 python factory.py goal reopen --repo /path/to/project --goal G --reviewer "NAME" --note "..."
 ```
 
-A planner run that fails (timeout, crash, output that is not JSON or exceeds 64 KB)
-shows in the inbox as **planner failed** and is not retried until the goal changes.
+A planner run that fails (timeout, crash, output that is not JSON or exceeds 64 KB,
+an unreadable planner skill) shows in the inbox as **planner failed** and is not
+retried until the goal changes.
+
+`commands.planner` is optional. Without it (or with a planner skill that cannot be
+read), autopilot skips the planner step, keeps building the goal's tickets, and
+lists each OPEN goal in the inbox as **planner unavailable**.
 
 When a ticket runs, its builder also gets, fenced as data: the handoff, changed files
 and new tests of each ticket it depends on, and the approaches already tried in its

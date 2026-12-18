@@ -129,6 +129,50 @@ class AutopilotPlannerTests(unittest.TestCase):
         items = control_plane_api.queue(self.home_dir, self.repo)['items']
         self.assertNotIn('goal:DONE', {i.get('subject') for i in items})
 
+    def set_planner(self, spec):
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        if spec is None:
+            del c['commands']['planner']
+        else:
+            c['commands']['planner'] = spec
+        self.cfg.write_text(json.dumps(c), encoding='utf-8'); self.commit()
+
+    def oversized_skill(self):
+        """A planner skill that passes the toolchain check but cannot go into a prompt."""
+        skill = self.home / 'big-skill' / 'SKILL.md'
+        skill.parent.mkdir(exist_ok=True)
+        skill.write_text('---\nname: factory-planner\n---\n' + 'x' * (70 * 1024), encoding='utf-8')
+        return str(skill)
+
+    def test_open_goal_without_usable_planner_does_not_stop_ticket_work(self):
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        unreadable = dict(c['commands']['planner'], role_skills={'planner': self.oversized_skill()})
+        for case, spec in (('no command', None), ('unreadable skill', unreadable)):
+            with self.subTest(case=case):
+                self.set_planner(spec)
+                gid, tid = 'G' + str(len(case)), 'T' + str(len(case))
+                self.add_goal(gid)
+                self.add(tid)
+                stop = self.pilot('--execute')[-1]
+                self.assertTrue(stop['reason'].startswith('quiescent'), stop)
+                self.assertEqual(stop['states'][tid], 'READY')
+                self.assertEqual(self.goal_row(gid)['planner_runs'], 0)
+                item = next(i for i in stop['inbox'] if i.get('subject') == 'goal:' + gid)
+                self.assertEqual(item['need'], 'planner unavailable')
+                self.assertIn('configure.py --route planner=', item['command'])
+                self.assertNotIn('--repo', item['command'])
+                queued = {i.get('subject'): i for i in control_plane_api.queue(self.home_dir, self.repo)['items']}
+                self.assertEqual(queued['goal:' + gid]['category'], 'Planner failure')
+
+    def test_unreadable_planner_skill_is_a_counted_failure(self):
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        self.set_planner(dict(c['commands']['planner'], role_skills={'planner': self.oversized_skill()}))
+        self.add_goal()
+        result = json.loads(self.cli('plan', '--goal', 'G', '--execute', code=1).stdout)
+        self.assertIn('Planner skill unavailable', result['error'])
+        self.assertEqual(self.goal_row()['planner_runs'], 1)
+        self.assertIn('changed', json.loads(self.cli('plan', '--goal', 'G').stdout)['reason'])
+
     def test_lateral_chain_end_to_end(self):
         self.add_goal()
         self.pilot('--execute')

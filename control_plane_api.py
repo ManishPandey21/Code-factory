@@ -212,7 +212,7 @@ CATEGORY = {'diagnose': 'Escalated failure', 'human risk review': 'Risk approval
             'release hold': 'Held by operator', 'review and merge draft PR': 'Merge',
             'publish or merge': 'Publish or merge', 'review repaired candidate, then publish': 'Repaired code review',
             'approve plan': 'Plan approval', 'confirm goal complete': 'Confirm goal complete',
-            'planner failed': 'Planner failure'}
+            'planner failed': 'Planner failure', 'planner unavailable': 'Planner failure'}
 PRIORITY = {'Escalated failure': 'critical', 'Risk approval': 'high', 'Repaired code review': 'high',
             'Held by operator': 'medium', 'Publish or merge': 'normal', 'Merge': 'normal',
             'Plan approval': 'high', 'Confirm goal complete': 'normal', 'Planner failure': 'high'}
@@ -229,7 +229,7 @@ def queue(home, repo=None):
         for row in rows:
             row['repaired'] = bool(table and row['head_sha'] and con.execute(
                 'SELECT 1 FROM repair_requests WHERE ticket_id=?', (row['id'],)).fetchone())
-        planning = planning_items(con)
+        planning = planning_items(con, _config(repo))
     memory = _memory(home)
     _, escalations = plan_round(rows, json.loads(json.dumps(memory)), attempt_limit=attempt_limit(c),
                                 can_repair=c.get('repair_policy') is not None, publish=False)

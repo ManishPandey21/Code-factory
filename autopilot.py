@@ -100,14 +100,18 @@ def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_ap
     return actions, escalations
 
 
-def planning_items(con):
+def planning_items(con, c=None):
     """Owner decisions on goals and proposals, as (rank, item) pairs. Their subject is `proposal:<id>` or
-    `goal:<id>`, never a ticket id; `ticket` carries the same string for consumers keyed by it."""
+    `goal:<id>`, never a ticket id; `ticket` carries the same string for consumers keyed by it.
+
+    With the configuration `c`, an OPEN goal the planner cannot serve (no command, unreadable skill) is
+    listed too: autopilot skips its planner step and keeps building tickets."""
     import planner
     from records import subject
     if not goals.table_exists(con):
         return []
     items = []
+    missing = planner.unavailable(c) if c is not None else None
 
     def item(rank, kind, ident, goal_id, state, need, title, detail, command, updated):
         key = subject(kind, ident)
@@ -139,6 +143,12 @@ def planning_items(con):
                  note or 'the planner reports every acceptance criterion met',
                  f'factory.py goal close --goal {gid} --reviewer "NAME" --note "..." '
                  f'(or goal reopen --goal {gid} --reviewer "NAME" --note "...")', g['updated'])
+            continue
+        if missing:
+            item(0, 'goal', gid, gid, g['state'], 'planner unavailable', objective,
+                 f'autopilot skips the planner for this goal: {missing}',
+                 'configure.py --route planner=PROVIDER:MODEL:EFFORT (then autopilot plans the goal), '
+                 f'or goal abandon --goal {gid} --reviewer "NAME" --note "..."', g['updated'])
             continue
         last = None
         for e in con.execute('SELECT details, at FROM events WHERE ticket_id=? ORDER BY sequence DESC',
@@ -252,6 +262,8 @@ class Autopilot:
         """One plan step for each OPEN goal the planner may run for now (planner.eligible)."""
         import planner
         from records import connect
+        if planner.unavailable(self.c):
+            return []  # listed in the inbox as 'planner unavailable'; ticket work goes on
         with connect(self.home) as con:
             if not goals.table_exists(con):
                 return []
@@ -262,7 +274,7 @@ class Autopilot:
     def planning(self):
         from records import connect
         with connect(self.home) as con:
-            return planning_items(con)
+            return planning_items(con, self.c)
 
     def run_preview(self):
         code, stdout, stderr = self.factory('run', '--limit', str(self.c['max_parallel']))
