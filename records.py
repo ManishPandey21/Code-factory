@@ -25,6 +25,17 @@ def connect(home):
         con.close()
 
 
+def subject(kind, ident):
+    """Ledger subject for non-ticket records; ticket ids can never contain ':'."""
+    if kind not in ('goal', 'proposal'):
+        raise ValueError(f'unknown subject kind: {kind}')
+    return f'{kind}:{ident}'
+
+
+def is_ticket_subject(ticket_id):
+    return ':' not in ticket_id
+
+
 def record(con, ticket_id, state, details):
     cursor = con.execute('INSERT INTO events(ticket_id,state,at,details) VALUES(?,?,?,?)',
                          (ticket_id, state, time.time(), json.dumps(details, sort_keys=True)))
@@ -61,11 +72,20 @@ def initialize_db(home):
         con.execute('CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id TEXT NOT NULL, state TEXT NOT NULL, at REAL NOT NULL, details TEXT NOT NULL)')
         con.execute(CHAIN_SCHEMA)
         existing = {r[1] for r in con.execute('PRAGMA table_info(tickets)')}
-        for column in ('config_hash', 'checks_json', 'pr_url'):
+        for column in ('config_hash', 'checks_json', 'pr_url', 'handoff_json'):
             if column not in existing:
                 con.execute(f'ALTER TABLE tickets ADD COLUMN {column} TEXT')
         if 'attempts' not in existing:
             con.execute('ALTER TABLE tickets ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0')
+        con.execute('''CREATE TABLE IF NOT EXISTS goals (
+            id TEXT PRIMARY KEY, goal_json TEXT NOT NULL, state TEXT NOT NULL,
+            planner_runs INTEGER NOT NULL DEFAULT 0, last_digest TEXT,
+            created REAL NOT NULL, updated REAL NOT NULL)''')
+        from knowledge import ASSETS_SCHEMA, EXPLORATION_SCHEMA
+        con.execute(ASSETS_SCHEMA)
+        con.execute(EXPLORATION_SCHEMA)
+        from planner import PROPOSALS_SCHEMA
+        con.execute(PROPOSALS_SCHEMA)
 
 
 def inherited_attempts(con, t):
@@ -91,6 +111,22 @@ def inherited_attempts(con, t):
     return inherited
 
 
+def validate_paths(paths):
+    """Literal, relative, unprotected paths; returns them normalized. Shared by tickets and goals."""
+    for p in paths:
+        path = PurePosixPath(p)
+        if path.is_absolute() or '..' in path.parts or not path.parts or '\\' in p or any(x in p for x in '*?['):
+            raise FactoryError('paths must be literal relative files or directories, without traversal/globs')
+        if any(ord(ch) < 32 for ch in p):
+            raise FactoryError('paths must not contain control characters')
+        if protected(p):
+            raise FactoryError(f'Protected path: {p}')
+    normalized = [PurePosixPath(p).as_posix() for p in paths]
+    if len(normalized) != len(set(normalized)):
+        raise FactoryError('Duplicate normalized paths are not allowed')
+    return normalized
+
+
 def validate_ticket(t):
     if not isinstance(t, dict) or not isinstance(t.get('id'), str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', t['id']):
         raise FactoryError('Ticket id must be 1–64 letters, numbers, underscores or hyphens')
@@ -102,6 +138,8 @@ def validate_ticket(t):
             raise FactoryError(f'{key} must be a list of nonempty strings')
     if not t['acceptance'] or not t['paths']:
         raise FactoryError('acceptance and paths cannot be empty')
+    if 'goal' in t and not isinstance(t['goal'], str):
+        raise FactoryError('goal must be a string goal id')
     if t.get('role') not in ('backend', 'frontend', 'critical'):
         raise FactoryError('role must be backend, frontend or critical')
     if t.get('complexity', 'routine') not in COMPLEXITIES:
@@ -113,23 +151,14 @@ def validate_ticket(t):
         raise FactoryError('Ticket cannot supersede itself')
     if t['id'] in t['depends_on']:
         raise FactoryError('Ticket cannot depend on itself')
-    for p in t['paths']:
-        path = PurePosixPath(p)
-        if path.is_absolute() or '..' in path.parts or not path.parts or '\\' in p or any(x in p for x in '*?['):
-            raise FactoryError('paths must be literal relative files or directories, without traversal/globs')
-        if any(ord(ch) < 32 for ch in p):
-            raise FactoryError('paths must not contain control characters')
-        if protected(p):
-            raise FactoryError(f'Protected path: {p}')
-    t['paths'] = [PurePosixPath(p).as_posix() for p in t['paths']]
-    if len(t['paths']) != len(set(t['paths'])):
-        raise FactoryError('Duplicate normalized paths are not allowed')
+    t['paths'] = validate_paths(t['paths'])
     validate_spec(t)
     return t
 
 
 UPDATE_FIELDS = frozenset({'branch', 'worktree', 'base_sha', 'head_sha', 'review_json', 'error',
-                           'owner_pid', 'owner_host', 'config_hash', 'checks_json', 'pr_url', 'attempts'})
+                           'owner_pid', 'owner_host', 'config_hash', 'checks_json', 'pr_url', 'attempts',
+                           'handoff_json'})
 
 
 def update(home, ticket_id, state, repair_request=None, **kwargs):
@@ -146,6 +175,16 @@ def update(home, ticket_id, state, repair_request=None, **kwargs):
             record(con, ticket_id, state, {'action': 'repair', **repair_request})
         con.execute('UPDATE tickets SET ' + ','.join(f'{k}=?' for k in values) + ' WHERE id=?', [*values.values(), ticket_id])
         record(con, ticket_id, state, kwargs)
+        import knowledge
+        if state == 'RUNNING':
+            # A new attempt replaces the ticket's candidate: its earlier rows no longer describe it.
+            knowledge.set_asset_status(con, ticket_id, 'withdrawn')
+        if state in knowledge.OUTCOMES:
+            row = con.execute('SELECT * FROM tickets WHERE id=?', (ticket_id,)).fetchone()
+            if row is not None:
+                knowledge.record_exploration(con, dict(row), state)
+            if state == 'REJECTED':
+                knowledge.set_asset_status(con, ticket_id, 'withdrawn')
 
 
 
@@ -163,6 +202,9 @@ def add_ticket(con, c, t, idempotent=False):
     for dependency in t['depends_on']:
         if not con.execute('SELECT id FROM tickets WHERE id=?', (dependency,)).fetchone():
             raise FactoryError(f'Unknown dependency: {dependency}; add dependencies first')
+    if t.get('goal') is not None:
+        from goals import require_open_goal_covering
+        require_open_goal_covering(con, t['goal'], t['paths'])
     reject_dependency_cycle(con, t)
     inherited = inherited_attempts(con, t)
     con.execute('INSERT INTO tickets(id,ticket,state,updated,attempts) VALUES(?,?,?,?,?)',
@@ -173,5 +215,8 @@ def add_ticket(con, c, t, idempotent=False):
         con.execute("UPDATE tickets SET state='REJECTED',error=?,updated=? WHERE id=?",
                     ('Superseded by ' + t['id'] + '; history kept', time.time(), old))
         record(con, old, 'REJECTED', {'action': 'superseded', 'by': t['id']})
+        from knowledge import record_exploration, set_asset_status
+        record_exploration(con, dict(con.execute('SELECT * FROM tickets WHERE id=?', (old,)).fetchone()), 'REJECTED')
+        set_asset_status(con, old, 'withdrawn')
     return {'id': t['id'], 'state': 'PENDING', 'replayed': False, 'attempts_used': inherited,
             'maximum_attempts': attempt_limit(c)}

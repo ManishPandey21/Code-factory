@@ -1,6 +1,6 @@
 'use client';
 
-import { Bot, Cpu, Eye, Hammer, ShieldAlert } from 'lucide-react';
+import { Bot, Cpu, Eye, Hammer, Lightbulb, ShieldAlert } from 'lucide-react';
 import type { AgentRoute, AgentRun, AgentsResponse } from '@/lib/types';
 import { cn, relativeTime } from '@/lib/utils';
 import { seconds } from './run-outcome';
@@ -9,6 +9,7 @@ const KIND = {
   builder: { icon: Hammer, label: 'Builder' },
   reviewer: { icon: Eye, label: 'Review lens' },
   risk_assessor: { icon: ShieldAlert, label: 'Risk assessor' },
+  planner: { icon: Lightbulb, label: 'Planner · proposes, never approves' },
 } as const;
 
 function median(values: number[]) {
@@ -16,6 +17,33 @@ function median(values: number[]) {
   const v = [...values].sort((a, b) => a - b);
   const m = Math.floor(v.length / 2);
   return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+}
+
+/** The planner works per goal, not per ticket: its runs come from the goal ledger events. */
+function PlannerRuns({ agent }: { agent: AgentRoute }) {
+  const runs = agent.runs ?? [];
+  const failed = runs.filter((r) => r.outcome === 'failed').length;
+  return (
+    <>
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+        <dt className="text-faint">Runs</dt><dd className="text-muted">{runs.length}{failed ? <span className="text-fail"> · {failed} failed</span> : null}</dd>
+        <dt className="text-faint">Goals</dt><dd className="truncate text-muted">{agent.assigned.join(', ') || '—'}</dd>
+      </dl>
+      {runs.length > 0 && (
+        <ol className="space-y-1 border-t border-line pt-2">
+          {runs.slice(-4).reverse().map((r) => (
+            <li key={`${r.goal}:${r.run}`} className="flex items-baseline gap-2 text-[11px]" title={r.error ?? undefined}>
+              <span className="shrink-0 font-mono text-ink">{r.goal} #{r.run}</span>
+              <span className={cn('min-w-0 flex-1 truncate', r.outcome === 'failed' ? 'text-fail' : 'text-muted')}>
+                {r.outcome === 'failed' ? (r.error ?? 'failed') : r.proposals.length ? `proposed ${r.proposals.join(', ')}` : 'proposed nothing'}
+              </span>
+              <span className="shrink-0 font-mono text-[10px] text-faint">{relativeTime(r.at)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
 }
 
 function AgentCard({ agent, runs }: { agent: AgentRoute; runs: AgentRun[] }) {
@@ -44,6 +72,7 @@ function AgentCard({ agent, runs }: { agent: AgentRoute; runs: AgentRun[] }) {
       <div className="truncate font-mono text-[11px] text-muted" title={`${agent.provider} ${agent.model ?? ''} ${agent.effort ?? ''}`}>
         {agent.provider}{agent.model ? ` · ${agent.model}` : ''}{agent.effort ? ` · ${agent.effort}` : ''}
       </div>
+      {agent.kind === 'planner' ? <PlannerRuns agent={agent} /> : (
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
         <dt className="text-faint">Now on</dt>
         <dd className={current.length || agent.active.length ? 'text-live' : 'text-faint'}>{[...new Set([...current, ...agent.active])].join(', ') || 'nothing'}</dd>
@@ -51,6 +80,7 @@ function AgentCard({ agent, runs }: { agent: AgentRoute; runs: AgentRun[] }) {
         <dt className="text-faint">Tickets</dt><dd className="truncate text-muted">{agent.assigned.join(', ') || '—'}</dd>
         <dt className="text-faint">Last run</dt><dd className="text-muted">{last ? `${last.ticket} · ${relativeTime(last.finished ?? last.started)}` : '—'}</dd>
       </dl>
+      )}
       {Object.keys(verdicts).length > 0 && (
         <div className="flex flex-wrap gap-1.5 font-mono text-[10px] text-faint">
           {Object.entries(verdicts).map(([v, n]) => <span key={v} className="rounded bg-canvas px-1.5 py-0.5">{v} ×{n}</span>)}

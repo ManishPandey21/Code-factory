@@ -43,7 +43,7 @@ def snapshot(home, after=0, limit=100, *, repo=None):
                             'human_reviewer': review.get('human_approval', {}).get('reviewer'),
                             'error': r['error'], 'pr_url': r['pr_url'], **control(con, r['id'])})
         events = []
-        for r in con.execute('SELECT * FROM events WHERE sequence>? ORDER BY sequence LIMIT ?', (after, limit + 1)):
+        for r in con.execute("SELECT * FROM events WHERE sequence>? AND ticket_id NOT LIKE '%:%' ORDER BY sequence LIMIT ?", (after, limit + 1)):
             d = json.loads(r['details'])
             events.append({'sequence': r['sequence'], 'ticket': r['ticket_id'], 'state': r['state'],
                            'at': r['at'], 'action': d.get('action', 'transition'),
@@ -104,13 +104,17 @@ def server(home, port=8765, *, repo=None):
                     self.send(200, json.dumps(data).encode(encoding='utf-8'))
                 except (ValueError, KeyError, TypeError, sqlite3.Error, OSError):
                     self.send(400, b'{"error":"Invalid cursor/limit or ledger unavailable"}')
-            elif url.path in ('/api/agents', '/api/queue', '/api/ticket', '/api/graph', '/api/floor', '/api/audit', '/api/worktrees', '/api/runs', '/api/run-log'):
+            elif url.path in ('/api/agents', '/api/queue', '/api/ticket', '/api/goal', '/api/goals', '/api/graph', '/api/floor', '/api/audit', '/api/worktrees', '/api/runs', '/api/run-log'):
                 import control_plane_api as api
                 try:
                     if url.path == '/api/agents':
                         data = api.roster(home, repo)
                     elif url.path == '/api/queue':
                         data = api.queue(home, repo)
+                    elif url.path == '/api/goals':
+                        data = api.goals(home, repo)
+                    elif url.path == '/api/goal':
+                        data = api.goal_detail(home, repo, parse_qs(url.query).get('id', [''])[0])
                     elif url.path == '/api/graph':
                         data = api.graph(home, repo)
                     elif url.path == '/api/audit' and 'sequence' in parse_qs(url.query):
@@ -133,7 +137,7 @@ def server(home, port=8765, *, repo=None):
                         data = api.ticket_detail(home, repo, parse_qs(url.query).get('id', [''])[0])
                     self.send(200, json.dumps(data).encode(encoding='utf-8'))
                 except KeyError:
-                    self.send(404, b'{"error":"Unknown ticket"}')
+                    self.send(404, b'{"error":"Unknown ticket or goal"}')
                 except (ValueError, TypeError, sqlite3.Error, OSError, subprocess.SubprocessError):
                     self.send(400, b'{"error":"Ledger unavailable"}')
             else:

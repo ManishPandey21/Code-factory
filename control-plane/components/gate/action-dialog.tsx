@@ -28,7 +28,7 @@ const COPY: Record<GateAction, { title: string; body: string; confirm: string }>
   },
 };
 
-function CopyBlock({ command }: { command: string }) {
+export function CopyBlock({ command }: { command: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="rounded-md border border-line bg-canvas">

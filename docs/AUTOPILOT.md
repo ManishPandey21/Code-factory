@@ -23,7 +23,9 @@ python factory.py inbox --repo /path/to/project                 # what needs a p
 4. **Retries** any other BLOCKED ticket once per distinct failure.
 5. **Runs** whatever `run` would select (dependencies merged, no path overlap,
    at most `max_parallel`).
-6. Repeats until a round changes nothing (`quiescent`), or a budget stops it.
+6. **Plans**: runs the planner once for each OPEN goal whose records changed since
+   its last run (see [Goals and the planner](#goals-and-the-planner)).
+7. Repeats until a round changes nothing (`quiescent`), or a budget stops it.
 
 Every step is an ordinary `factory.py` subcommand in a child process, so the
 coordinator lock, attempt budget, holds, evidence revalidation and ledger events
@@ -40,6 +42,86 @@ apply exactly as if you had typed it. The autopilot holds only `autopilot.lock`.
   SHAs, paths and numbers) are escalated, like ARTEX's fail-loop detector.
 - Retry errors that say to inspect first (partial publication, recovered stale work).
 - Spend beyond the attempt budget shared by `retry`/`repair` (at most three attempts).
+- Approve or reject a planner proposal, or close, reopen, replan or abandon a goal. Only
+  `factory.py proposal approve|reject` and `factory.py goal close|reopen|replan|abandon`,
+  with `--reviewer` and `--note`, do that; `policy-approve` cannot.
+
+## Goals and the planner
+
+A goal is a broad objective the planner turns into tickets. You add it once:
+
+```bash
+python factory.py goal add --repo /path/to/project --file goal.json
+```
+
+```json
+{"id": "PRICE", "objective": "Checkout pricing with discounts and receipts",
+ "acceptance": ["..."], "paths": ["pricing", "tests"], "max_tickets": 8, "max_planner_runs": 8}
+```
+
+Each round, autopilot computes a digest of the goal's records (ticket ids and
+states, assets, exploration rows, proposal ids and states). It runs the planner
+(`commands.planner`, a read-only clone of base, Read/Grep only, no shell) only when
+that digest changed since the last run, the goal has no pending proposals, no
+approved work that can still run (a PENDING goal ticket that is not held and does
+not wait on a BLOCKED or REJECTED ticket), and `planner_runs < max_planner_runs`.
+Each run counts against `--max-steps` and the goal's budget, whether it succeeds or
+fails. `factory.py plan --goal G --execute` runs it by hand under the same checks.
+
+Expect about two runs per ticket at most: one that proposes it and one after the
+approved work it belongs to has settled (merged, blocked or rejected, or verified
+with nothing else approved waiting). A chain of three tickets approved at once
+costs about four runs. The default `max_planner_runs` is 8; raise it per goal in
+goal.json, or later with `goal replan --extra-runs N`.
+
+The planner only proposes. Each proposal waits in `inbox` and in the console's
+Human Gate as **approve plan**, until you decide:
+
+```bash
+python factory.py proposal approve --repo /path/to/project --id P --reviewer "NAME" --note "..."
+python factory.py proposal reject  --repo /path/to/project --id P --reviewer "NAME" --note "..."
+```
+
+An approved proposal becomes a normal PENDING ticket, linked to its goal; autopilot
+builds it on the next round. A rejection note is shown to the planner on its next
+run, and proposals that depend on a rejected one become INVALID. When the planner
+says every acceptance criterion is met, the goal moves to COMPLETE_PROPOSED and the
+inbox asks you to **confirm goal complete**:
+
+```bash
+python factory.py goal close  --repo /path/to/project --goal G --reviewer "NAME" --note "..."
+python factory.py goal reopen --repo /path/to/project --goal G --reviewer "NAME" --note "..."
+```
+
+Closing or abandoning a goal (`goal abandon`, from OPEN or COMPLETE_PROPOSED) marks
+its pending proposals INVALID with the reason "goal closed" or "goal abandoned", so
+they no longer ask for a decision. Its tickets stay as they are.
+
+A planner run that fails (timeout, crash, output that is not JSON or exceeds 64 KB,
+an unreadable planner skill) shows in the inbox as **planner failed** and is not
+retried until the goal changes. A goal can also stall after a run that worked: every
+proposal was INVALID, nothing was proposed, a `complete` claim was ignored (no
+rationale, or valid proposals came with it), or the planner budget is spent. When
+nothing approved or in flight will change such a goal, the inbox lists it as
+**planner idle** with the last run's outcome. Either way, wake the planner with a
+note it will read, granting more runs when the budget is spent:
+
+```bash
+python factory.py goal replan --repo /path/to/project --goal G --reviewer "NAME" --note "..."
+python factory.py goal replan --repo /path/to/project --goal G --extra-runs 2 --reviewer "NAME" --note "..."
+```
+
+`replan` works on an OPEN goal only. It never resets `planner_runs`; `--extra-runs`
+raises the goal's `max_planner_runs` (at most 50).
+
+`commands.planner` is optional. Without it (or with a planner skill that cannot be
+read), autopilot skips the planner step, keeps building the goal's tickets, and
+lists each OPEN goal in the inbox as **planner unavailable**.
+
+When a ticket runs, its builder also gets, fenced as data: the handoff, changed files
+and new tests of each ticket it depends on, and the approaches already tried in its
+goal that failed. Builders write their handoff to `.factory-handoff.json`; the
+controller records it and removes it before the commit.
 
 ## Standing approval policy (optional)
 
@@ -71,7 +153,7 @@ place; the policy only applies to gates that do.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--max-steps` | 6 | `run`/`repair` invocations (the steps that start agents) |
+| `--max-steps` | 6 | `run`/`repair`/`plan` invocations (the steps that start agents) |
 | `--max-minutes` | 240 | wall clock; a step starts only if one full `timeout_seconds` still fits |
 | `--max-rounds` | 12 | planning rounds |
 
@@ -91,11 +173,12 @@ Under the Git common directory's `infra-factory/autopilot/`:
 
 ## Typical minimum-intervention day
 
-1. Coordinator session writes tickets and `add`s them.
+1. Coordinator session writes tickets and `add`s them, or you add a goal and approve
+   the planner's proposals.
 2. `autopilot --execute --publish` builds, verifies, repairs and opens draft PRs for
    every independent ticket.
 3. You read the inbox: merge the drafts you accept, answer risk gates with
-   `approve`, diagnose escalations.
+   `approve`, approve or reject proposals, diagnose escalations.
 4. `autopilot --execute --publish` again: dependents of what you merged now run.
 
 Merging stays human on purpose: [AUDIT.md](AUDIT.md#production-release-blockers-and-required-acceptance)

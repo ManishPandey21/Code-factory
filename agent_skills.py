@@ -23,6 +23,7 @@ ROLE_SKILLS = {
 }
 BUILDER_ROLE_SKILLS = ('backend', 'frontend', 'tester')
 REVIEWER_ROLE_SKILLS = ('reviewer',)
+PLANNER_ROLE_SKILLS = ('planner',)
 MAX_SKILL_BYTES = 64 * 1024
 # Read-only Git inspection every builder may run; nothing here writes.
 GIT_READ_COMMANDS = ('git status', 'git diff', 'git log', 'git show')

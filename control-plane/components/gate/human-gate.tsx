@@ -13,6 +13,7 @@ import { GateQueue } from './gate-queue';
 import { JustificationPane } from './justification-pane';
 import { EvidencePane } from './evidence-pane';
 import { ActionDialog, type GateAction } from './action-dialog';
+import { GoalGateDetail } from './goal-detail';
 
 function Empty({ icon: Icon, title, body }: { icon: React.ElementType; title: string; body: string }) {
   return (
@@ -82,9 +83,10 @@ export function HumanGate() {
   useEffect(() => { setAction(null); }, [selected]);
 
   useEffect(() => {
+    if (!data) return; // keep a ?ticket= preselection until the queue has loaded
     if (!items.length) setSelected(null);
     else if (!selected || !items.some((i) => i.ticket === selected)) setSelected(items[0].ticket);
-  }, [items, selected]);
+  }, [data, items, selected]);
 
   const [action, setAction] = useState<GateAction | null>(null);
   const openAction = useCallback((a: GateAction) => setAction(a), []);
@@ -131,7 +133,9 @@ export function HumanGate() {
         </div>
       </aside>
       <main className="min-h-0 min-w-0">
-        {current ? <GateDetail key={current.ticket} item={current} action={action} setAction={setAction} />
+        {current ? (current.subject
+          ? <GoalGateDetail key={current.ticket} item={current} action={action} setAction={setAction} />
+          : <GateDetail key={current.ticket} item={current} action={action} setAction={setAction} />)
           : <Empty icon={Inbox} title="Select a ticket" body="Pick an item from the queue to see the AI's justification beside the evidence." />}
       </main>
     </div>

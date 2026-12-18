@@ -12,9 +12,36 @@ ticket = json.JSONDecoder().raw_decode(prompt[prompt.index('{'):])[0]
 tid = ticket['id']
 events = Path(event_dir)
 start = time.time()
-if mode == 'builder':
+if mode == 'planner':
+    gid, objective, root = ticket['id'], ticket['objective'], ticket['paths'][0]
+    marker = prompt.index('<<DATA GOAL_RECORDS ')
+    records = json.JSONDecoder().raw_decode(prompt[prompt.index('{', marker):])[0]
+    titles = {t['title'] for t in records['tickets']}
+    proposals = []
+    def planned(suffix, paths, depends_on=()):
+        spec = {'ui': {'not_applicable': 'Fixture'}, 'api': {'impact': 'Fixture', 'acceptance': ['Fixture holds']},
+                'data': {'not_applicable': 'Fixture'}, 'cross_cutting': {'not_applicable': 'Fixture'}}
+        return {'ticket': {'id': gid + '-' + suffix, 'title': gid + ' chain step ' + suffix + ' HANDOFF', 'description': 'Fixture step',
+                           'acceptance': ['Step works'], 'paths': paths, 'depends_on': list(depends_on),
+                           'role': 'backend', 'goal': gid, 'spec': spec},
+                'rationale': 'fixture plan', 'derived_from': []}
+    if 'PROPOSE_CHAIN' in objective and not any(str(t).startswith(gid + ' chain step ') for t in titles):
+        proposals += [planned('A', [root + '/step_a.py']), planned('B', [root + '/step_b.py'], [gid + '-A'])]
+    if 'PROPOSE_OUTSIDE' in objective:
+        proposals.append(planned('OUT', ['outside-goal/x.py']))
+    done = bool(records['tickets']) and all(t['state'] == 'MERGED' for t in records['tickets'])
+    complete = 'COMPLETE' in objective and done and not proposals
+    result = {'goal': gid, 'proposals': proposals, 'complete': complete,
+              'complete_rationale': 'All goal tickets are merged: ' + ', '.join(t['id'] for t in records['tickets']) if complete else None}
+    if 'BARE_CLAIM' in objective:  # claims completion without the rationale the controller requires
+        result.update(complete=True, complete_rationale=None)
+    Path(result_path).write_text('this is not JSON' if 'GARBAGE' in objective else json.dumps(result), encoding='utf-8')
+elif mode == 'builder':
     time.sleep(.35)
     (Path.cwd()/ticket['paths'][0]).write_text('value = 42\n', encoding='utf-8')
+    if 'HANDOFF' in ticket['title']:
+        Path('.factory-handoff.json').write_text(json.dumps({'schema': 1, 'summary': 'fixture handoff summary',
+            'interfaces': ['value: int'], 'caveats': []}), encoding='utf-8')
     if 'CONTAMINATE' in ticket['title']:
         Path('verification-ready.flag').write_text('only builder', encoding='utf-8')
     if 'EXTRA_TEST' in ticket['title']:

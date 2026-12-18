@@ -50,7 +50,9 @@ class AuditRegressions(_base.FactoryTests):
             con.close()
 
     def trail(self, ticket):
-        return [r[0] for r in self.ledger('SELECT state FROM events WHERE ticket_id=? ORDER BY sequence', ticket)]
+        """State transitions in ledger order; record events under an unchanged state (assets, exploration) collapse."""
+        states = [r[0] for r in self.ledger('SELECT state FROM events WHERE ticket_id=? ORDER BY sequence', ticket)]
+        return [s for i, s in enumerate(states) if i == 0 or s != states[i - 1]]
 
     def remote(self):
         bare = self.home / 'remote.git'

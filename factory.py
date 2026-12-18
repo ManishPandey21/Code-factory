@@ -22,6 +22,7 @@ from verification_policy import validate_policy
 from runtime import ACTIVE, CLI_SLOTS, COMPLEXITIES, FactoryError, GIT_LOCK, MAX_ATTEMPTS, STOP, TransientError, VERIFY_LOCK, alive, assert_committed_scope, attempt_limit, changed_entries, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, kill_tree, locations, lock, overlap, protected, reserved, run_agent, scoped, within
 from records import add_ticket, connect, inherited_attempts, initialize_db, record, reject_dependency_cycle, update, validate_ticket
 from dispatch import builder_key, execute_ticket, reviewer_spec_for, routing_evidence, select_tickets, strict_routing
+from knowledge import assets_merged, set_asset_status
 from evidence import MANIFESTS, TEST_DIRS, acceptance_items, check_evidence_files, cold_checks, guard_verification_inputs, refuse_links, sha_file, toolchain_identity, validate_review_evidence, verification_sensitive, verify_candidate
 
 
@@ -214,11 +215,102 @@ def main(argv=None):
             p.add_argument('--port', type=int, default=8765)
         if name == 'run':
             p.add_argument('--limit', type=int, default=2)
+    p = subs.add_parser('goal')
+    p.add_argument('goal_action', choices=('add', 'list', 'show', 'close', 'abandon', 'reopen', 'replan'))
+    p.add_argument('--repo', required=True)
+    p.add_argument('--file')
+    p.add_argument('--goal')
+    p.add_argument('--reviewer')
+    p.add_argument('--note')
+    p.add_argument('--extra-runs', type=int, default=0,
+                   help='replan only: raise max_planner_runs by this many runs')
+    p = subs.add_parser('proposal', help='list planner proposals, or approve or reject one as the owner')
+    p.add_argument('proposal_action', choices=('list', 'approve', 'reject'))
+    p.add_argument('--repo', required=True)
+    p.add_argument('--goal')
+    p.add_argument('--id')
+    p.add_argument('--reviewer')
+    p.add_argument('--note')
+    p = subs.add_parser('plan', help='preview or run the planner for one goal; proposals wait for a person')
+    p.add_argument('--repo', required=True)
+    p.add_argument('--goal', required=True)
+    p.add_argument('--execute', action='store_true')
     args = parser.parse_args(argv)
     require_git_version()
     repo, home = locations(args.repo)
     from usage_trace import traced
     return traced(home, args, lambda: dispatch_command(args, repo, home))
+
+
+def goal_command(args, home):
+    import goals
+    sub = args.goal_action
+    if sub in ('show', 'close', 'abandon', 'reopen', 'replan') and not args.goal:
+        raise FactoryError(f'goal {sub} requires --goal')
+    if sub == 'list':
+        with connect(home) as con:
+            if not goals.table_exists(con):
+                print(json.dumps({'goals': []}, indent=2))
+                return 0
+            print(json.dumps({'goals': [goals.goal_view(r) for r in con.execute('SELECT * FROM goals ORDER BY created, id')]}, indent=2))
+        return 0
+    if sub == 'show':
+        with connect(home) as con:
+            print(json.dumps(goals.goal_view(goals.get_goal(con, args.goal)), indent=2))
+        return 0
+    with lock(home):
+        initialize_db(home)
+        with connect(home) as con:
+            if sub == 'add':
+                if not args.file:
+                    raise FactoryError('goal add requires --file')
+                try:
+                    g = json.loads(Path(args.file).read_text(encoding='utf-8'))
+                except (OSError, ValueError) as exc:
+                    raise FactoryError(f'Cannot read goal file: {exc}') from exc
+                result = goals.add_goal(con, goals.validate_goal(g))
+            elif sub == 'replan':
+                result = goals.replan_goal(con, args.goal, args.reviewer, args.note, args.extra_runs)
+            else:
+                state = {'close': 'CLOSED', 'abandon': 'ABANDONED', 'reopen': 'OPEN'}[sub]
+                result = goals.set_goal_state(con, args.goal, state, args.reviewer, args.note)
+    print(json.dumps(result))
+    return 0
+
+
+def proposal_command(args, home, c):
+    import planner
+    sub = args.proposal_action
+    if sub == 'list':
+        with connect(home) as con:
+            print(json.dumps({'proposals': planner.proposal_views(con, args.goal)}, indent=2))
+        return 0
+    if not (args.id and args.reviewer and args.note):
+        raise FactoryError(f'proposal {sub} requires --id, --reviewer and --note')
+    with lock(home):
+        initialize_db(home)
+        with connect(home) as con:
+            if sub == 'approve':
+                result = planner.approve_proposal(con, c, args.id, args.reviewer, args.note)
+            else:
+                result = {'id': args.id, 'state': 'REJECTED',
+                          'invalidated': planner.reject_proposal(con, args.id, args.reviewer, args.note)}
+    print(json.dumps(result))
+    return 0
+
+
+def plan_command(args, repo, home, c):
+    import planner
+    if not args.execute:
+        with connect(home) as con:
+            reason = planner.eligible(con, args.goal)
+        print(json.dumps({'goal': args.goal, 'eligible': reason is None, 'reason': reason}, indent=2))
+        return 0
+    with lock(home):
+        initialize_db(home)
+        result = planner.run_planner(repo, home, c, args.goal)
+    print(json.dumps({'goal': args.goal, **result}, indent=2))
+    return 1 if result['error'] else 0
 
 
 def dispatch_command(args, repo, home):
@@ -240,6 +332,8 @@ def dispatch_command(args, repo, home):
     if (not (home / 'ledger.sqlite3').exists() or
             (not cfg.exists() and args.action not in ('status', 'hold', 'release', 'events', 'dashboard', 'ledger-verify'))):
         raise FactoryError('Run init --apply first')
+    if args.action == 'goal':
+        return goal_command(args, home)
     if args.action == 'ledger-verify':
         from ledger_chain import parse_anchor, verify_file
         try:
@@ -258,6 +352,7 @@ def dispatch_command(args, repo, home):
         return 0
     if args.action in ('hold', 'release'):
         with lock(home), connect(home) as con:
+            initialize_db(home)
             state, controls = change_control(con, args.ticket, args.hold_version, args.reason,
                                              release=args.action == 'release')
             record(con, args.ticket, state, {'action': args.action, 'reason': args.reason, **controls})
@@ -293,6 +388,10 @@ def dispatch_command(args, repo, home):
         print(json.dumps({'tickets': rows, 'coordinator_locked': (home / 'coordinator.lock').exists(),
                           'configuration_error': config_error}, indent=2))
         return 0
+    if args.action == 'proposal':
+        return proposal_command(args, home, c)
+    if args.action == 'plan':
+        return plan_command(args, repo, home, c)
     if args.action in ('autopilot', 'inbox'):
         # The supervisor holds only its own lock: every step it takes is a child
         # factory.py command that acquires the coordinator lock and validates itself.
@@ -343,11 +442,13 @@ def dispatch_command(args, repo, home):
                     raise FactoryError('Lock owner is alive or cannot be verified local; refusing recovery')
                 target.unlink()
             with lock(home), connect(home) as con:
+                initialize_db(home)
                 con.execute("UPDATE tickets SET state='BLOCKED', error=?, updated=? WHERE id=? AND state IN ('RUNNING','REVIEWING')", ('Recovered stale task; inspect retained worktree and logs manually. No process was killed.', time.time(), args.ticket))
                 record(con, args.ticket, 'BLOCKED', {'action': 'recover', 'from': row['state']})
         print('Recovered to BLOCKED; retained files and processes were not altered.')
         return 0
     with lock(home):
+        initialize_db(home)
         if args.action in ('intake', 'link-issue'):
             from issue_intake import intake
             print(json.dumps(intake(repo, home, c, args)))
@@ -442,11 +543,13 @@ def dispatch_command(args, repo, home):
                         if args.execute:
                             con.execute('UPDATE tickets SET state=?,updated=? WHERE id=?', ('MERGED', time.time(), row['id']))
                             record(con, row['id'], 'MERGED', {'action': 'ancestry', 'base': base})
+                            assets_merged(con, repo, row)
                     elif p.returncode == 1 and row['state'] == 'MERGED':
                         row['state'] = 'READY'
                         if args.execute:
                             con.execute('UPDATE tickets SET state=?,updated=? WHERE id=?', ('READY', time.time(), row['id']))
                             record(con, row['id'], 'READY', {'action': 'ancestry', 'base': base})
+                            set_asset_status(con, row['id'], 'candidate', head_sha=row['head_sha'])
         if any(r['state'] in ('RUNNING', 'REVIEWING') for r in rows):
             raise FactoryError('Stale running tasks require explicit recover before another run')
         # Fail before any agent is paid for, not after the builder has finished.
