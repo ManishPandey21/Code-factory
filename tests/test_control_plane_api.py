@@ -12,6 +12,7 @@ from runtime import locations
 import test_approval_policy
 import test_assurance
 import test_factory
+import test_planner
 
 
 class ControlPlaneApi(unittest.TestCase):
@@ -305,6 +306,67 @@ class ControlPlaneApi(unittest.TestCase):
         finally:
             httpd.shutdown(); httpd.server_close()
         self.assertEqual(self.states(), before)
+
+
+class GoalConsole(unittest.TestCase):
+    """Goals, proposals and the planner as the console sees them."""
+    setUp_factory = test_factory.FactoryTests.setUp
+    tearDown = test_factory.FactoryTests.tearDown
+    git = test_factory.FactoryTests.git
+    commit = test_factory.FactoryTests.commit
+    cli = test_factory.FactoryTests.cli
+    add = test_factory.FactoryTests.add
+    add_goal = test_planner.PlannerRunTests.add_goal
+
+    def setUp(self):
+        test_planner.PlannerRunTests.setUp(self)
+        self.home_dir = locations(self.repo)[1]
+
+    def test_graph_groups_by_goal_and_includes_proposals(self):
+        self.add('X')
+        self.add_goal('G')
+        self.cli('plan', '--goal', 'G', '--execute')
+        self.cli('proposal', 'approve', '--id', 'G-A', '--reviewer', 'ann', '--note', 'first step')
+        g = api.graph(self.home_dir, self.repo)
+        nodes = {n['id']: n for n in g['nodes']}
+        self.assertEqual(set(nodes), {'X', 'G-A'})  # proposals are not tickets
+        self.assertEqual((nodes['G-A']['goal'], nodes['X']['goal']), ('G', None))
+        [goal] = g['goals']
+        self.assertEqual((goal['id'], goal['state'], goal['objective'], goal['planner_runs']),
+                         ('G', 'OPEN', 'PROPOSE_CHAIN', 1))
+        self.assertEqual((goal['tickets'], goal['proposals']), (['G-A'], ['G-B']))
+        [pending] = g['proposals']  # only proposals still waiting on the owner
+        self.assertEqual((pending['id'], pending['goal'], pending['state'], pending['kind']),
+                         ('G-B', 'G', 'PROPOSED', 'proposal'))
+        self.assertEqual((pending['title'], pending['depends_on'], pending['layer']),
+                         ('G chain step B HANDOFF', ['G-A'], 1))
+        self.assertEqual(pending['rationale'], 'fixture plan')
+        self.assertIn({'from': 'G-A', 'to': 'G-B', 'met': False, 'known': True, 'proposed': True}, g['edges'])
+        # The proposal's detail names the exact owner commands.
+        detail = api.goal_detail(self.home_dir, self.repo, 'G')
+        p = {x['id']: x for x in detail['proposals']}['G-B']
+        self.assertEqual(p['commands']['approve'], ['python', 'factory.py', 'proposal', 'approve', '--repo', str(self.repo),
+                                                    '--id', 'G-B', '--reviewer', '{reviewer}', '--note', '{note}'])
+        self.assertEqual(p['commands']['reject'][2:4], ['proposal', 'reject'])
+        self.assertNotIn('approve', {x['id']: x for x in detail['proposals']}['G-A']['commands'])
+        self.assertEqual(list(detail['commands']), ['abandon'])  # an OPEN goal can only be abandoned by a person
+        self.assertEqual(detail['commands']['abandon'][2:4], ['goal', 'abandon'])
+
+    def test_roster_lists_planner_runs(self):
+        self.add_goal('G')
+        self.add_goal('BAD', objective='GARBAGE', paths=['bad'])
+        self.cli('plan', '--goal', 'G', '--execute')
+        self.cli('plan', '--goal', 'BAD', '--execute', code=1)
+        agents = {a['key']: a for a in api.roster(self.home_dir, self.repo)['agents']}
+        planner = agents['planner']
+        self.assertEqual((planner['kind'], planner['model'], planner['status']), ('planner', 'fixture', 'idle'))
+        self.assertEqual(planner['assigned'], ['BAD', 'G'])
+        runs = {r['goal']: r for r in planner['runs']}
+        self.assertEqual((runs['G']['run'], runs['G']['outcome'], runs['G']['error']), (1, 'ran', None))
+        self.assertEqual(runs['G']['proposals'], ['G-A', 'G-B'])
+        self.assertEqual((runs['BAD']['run'], runs['BAD']['outcome']), (1, 'failed'))
+        self.assertIn('JSONDecodeError', runs['BAD']['error'])
+        self.assertNotIn('planner', {a['key'] for a in api.roster(self.home_dir, self.repo)['agents'] if a['kind'] == 'builder'})
 
 
 if __name__ == '__main__':

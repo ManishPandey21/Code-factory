@@ -6,6 +6,17 @@ at one `inbox` of decisions that need a person (risk approvals, merges,
 escalated failures). It never approves or merges. See [autopilot](docs/AUTOPILOT.md)
 and the [ARTEX review](docs/ARTEX_REVIEW.md) it is based on.
 
+Also unreleased: goals and a planner. `factory.py goal add` records an objective
+with acceptance criteria, paths and budgets. When a goal's records change, autopilot
+runs the read-only `planner` agent, which proposes tickets; each proposal waits in the
+inbox and the console's Human Gate until you run `factory.py proposal approve` or
+`proposal reject` with `--reviewer` and `--note`. Builders leave a handoff, the
+controller records what each ticket added (assets) and what each attempt tried
+(exploration), and a builder sees its dependencies' handoffs, files and tests as
+fenced data. Only a person closes a goal (`goal close`). See
+[autopilot](docs/AUTOPILOT.md#goals-and-the-planner) and the
+[control plane](docs/CONTROL_PLANE.md).
+
 0.5.0 adds diff-selected specialist reviews, independent risk and human-review gates,
 bounded repairs from pinned review/CI findings, and a live read-only ledger dashboard.
 See [assurance and operations](docs/ASSURANCE_OPERATIONS.md) for configuration and commands.

@@ -54,8 +54,8 @@ def _rows(con):
 
 
 def _kind(key):
-    if key == 'risk_assessor':
-        return 'risk_assessor'
+    if key in ('risk_assessor', 'planner'):
+        return key
     if key.startswith('reviewer'):
         return 'reviewer'
     return 'builder'
@@ -127,11 +127,32 @@ def _journal(home, ticket=None, limit=40):
     return events[-limit:]
 
 
+def _planner_runs(con):
+    """Each counted planner run, oldest first, from the goal events the planner records. A run that recorded
+    `planner_failed` failed; any other run ran (its proposals, if any, carry its run number)."""
+    if not _table(con, 'goals'):
+        return []
+    runs = {}
+    for e in con.execute("SELECT ticket_id, at, details FROM events WHERE ticket_id LIKE 'goal:%' ORDER BY sequence"):
+        details = json.loads(e['details'])
+        action, key = details.get('action'), (e['ticket_id'].split(':', 1)[1], details.get('run'))
+        if action == 'planner_run':
+            runs[key] = {'goal': key[0], 'run': key[1], 'at': e['at'], 'outcome': 'ran', 'error': None, 'proposals': []}
+        elif action == 'planner_failed' and key in runs:
+            runs[key].update(outcome='failed', error=details.get('error'))
+    if _table(con, 'proposals'):
+        for r in con.execute('SELECT id, goal_id, run FROM proposals ORDER BY id'):
+            if (r['goal_id'], r['run']) in runs:
+                runs[(r['goal_id'], r['run'])]['proposals'].append(r['id'])
+    return list(runs.values())
+
+
 def roster(home, repo=None):
     """Which agent role/route each ticket is assigned to, and what is active now."""
     c = _config(repo)
     with _ledger(home) as con:
         rows = _rows(con)
+        runs = _planner_runs(con)
     commands = (c or {}).get('commands', {})
     agents = {key: {'key': key, 'kind': _kind(key), **_route(spec), 'active': [], 'assigned': []}
               for key, spec in commands.items()}
@@ -159,6 +180,11 @@ def roster(home, repo=None):
             agents['risk_assessor']['active'].append(row['id'])
         if review.get('risk') and 'risk_assessor' in agents:
             agents['risk_assessor']['assigned'].append(row['id'])
+    if runs or 'planner' in agents:
+        planner = agents.setdefault('planner', {'key': 'planner', 'kind': 'planner', 'provider': 'not configured',
+                                                'model': None, 'effort': None, 'active': [], 'assigned': []})
+        planner['runs'] = runs
+        planner['assigned'] = [r['goal'] for r in runs]
     for agent in agents.values():
         agent['assigned'] = sorted(set(agent['assigned']))
         agent['status'] = 'active' if agent['active'] else 'idle'
@@ -302,17 +328,43 @@ def _goal_proposals(con, goal_id):
     return out
 
 
+GOAL_ACTIONS = {'OPEN': ('abandon',), 'COMPLETE_PROPOSED': ('close', 'reopen', 'abandon')}
+
+
+def _decision(kind, action, repo, flag, ident):
+    """A person's goal or proposal decision ({reviewer}/{note} are filled by the UI)."""
+    return ['python', 'factory.py', kind, action, '--repo', str(repo), flag, ident,
+            '--reviewer', '{reviewer}', '--note', '{note}']
+
+
+def _ticket_errors(con, ids):
+    """State and last error of the tickets a proposal supersedes, so the owner sees what it replaces."""
+    out = []
+    for tid in ids:
+        r = con.execute('SELECT id, ticket, state, error FROM tickets WHERE id=?', (tid,)).fetchone()
+        if r is not None:
+            out.append({'id': r['id'], 'title': json.loads(r['ticket']).get('title'), 'state': r['state'], 'error': r['error']})
+    return out
+
+
 def goal_detail(home, repo, goal_id):
     with _ledger(home) as con:
         row = con.execute('SELECT * FROM goals WHERE id=?', (goal_id,)).fetchone() if _table(con, 'goals') else None
         if row is None:
             raise KeyError(goal_id)
+        proposals = _goal_proposals(con, goal_id)
+        for p in proposals:
+            p['commands'] = ({a: _decision('proposal', a, repo, '--id', p['id']) for a in ('approve', 'reject')}
+                             if p['state'] == 'PROPOSED' else {})
+            old = p['ticket'].get('supersedes') if isinstance(p['ticket'], dict) else None
+            p['supersedes'] = _ticket_errors(con, [t for t in old if isinstance(t, str)] if isinstance(old, list) else [])
         return {'id': row['id'], 'goal': json.loads(row['goal_json']), 'state': row['state'],
                 'planner_runs': row['planner_runs'], 'last_digest': row['last_digest'],
                 'tickets': _goal_tickets(con, goal_id),
                 'assets': _records(con, 'assets', 'goal_id', goal_id),
                 'exploration': _records(con, 'exploration', 'goal_id', goal_id),
-                'proposals': _goal_proposals(con, goal_id)}
+                'proposals': proposals,
+                'commands': {a: _decision('goal', a, repo, '--goal', goal_id) for a in GOAL_ACTIONS.get(row['state'], ())}}
 
 
 def goals(home, repo=None):
@@ -420,6 +472,8 @@ def graph(home, repo=None):
     commands = (c or {}).get('commands', {})
     with _ledger(home) as con:
         rows = _rows(con)
+        goal_rows = [dict(r) for r in con.execute('SELECT * FROM goals ORDER BY created, id')] if _table(con, 'goals') else []
+        pending = [p for g in goal_rows for p in _goal_proposals(con, g['id']) if p['state'] == 'PROPOSED']
     waiting_on_human = {i['ticket']: i for i in queue(home, repo)['items']}
     states = {r['id']: r['state'] for r in rows}
     try:
@@ -460,15 +514,32 @@ def graph(home, repo=None):
             'head': row['head_sha'], 'risk': (review.get('risk') or {}).get('level'), 'verdicts': verdicts,
             'held': row.get('hold_reason') is not None, 'hold_reason': row.get('hold_reason'), 'pr_url': row['pr_url'], 'error': row['error'], 'updated': row['updated'],
             'holder': holder, 'agents': touched, 'needs_human': row['id'] in waiting_on_human,
+            'goal': t.get('goal'),
         }
-    depth = _layers(nodes)
-    for tid, node in nodes.items():
+    # Pending proposals are drawn beside their goal's tickets; they are not tickets until the owner approves.
+    proposals = {}
+    for p in pending:
+        t = p['ticket'] if isinstance(p['ticket'], dict) else {}
+        deps = [d for d in t.get('depends_on', []) if isinstance(d, str)]
+        proposals[p['id']] = {'id': p['id'], 'kind': 'proposal', 'goal': p['goal_id'], 'state': p['state'],
+                              'title': t.get('title'), 'role': t.get('role'), 'depends_on': deps,
+                              'rationale': p['rationale'], 'run': p['run'], 'created': p['created']}
+    depth = _layers({**proposals, **nodes})
+    for tid, node in [*nodes.items(), *proposals.items()]:
         node['layer'] = depth[tid]
     edges = [{'from': d, 'to': tid, 'met': states.get(d) == 'MERGED', 'known': d in nodes}
              for tid, node in nodes.items() for d in node['depends_on']]
+    edges += [{'from': d, 'to': pid, 'met': states.get(d) == 'MERGED', 'known': d in nodes or d in proposals,
+               'proposed': True} for pid, p in proposals.items() for d in p['depends_on']]
+    goal_list = [{'id': g['id'], 'state': g['state'], 'objective': json.loads(g['goal_json']).get('objective'),
+                  'planner_runs': g['planner_runs'],
+                  'tickets': sorted(tid for tid, n in nodes.items() if n['goal'] == g['id']),
+                  'proposals': sorted(pid for pid, p in proposals.items() if p['goal'] == g['id'])}
+                 for g in goal_rows]
     ordered = sorted(nodes.values(), key=lambda n: (n['layer'], n['id']))
-    return {'nodes': ordered, 'edges': edges, 'configuration_loaded': c is not None,
-            'not_instrumented': NOT_INSTRUMENTED}
+    return {'nodes': ordered, 'edges': edges, 'goals': goal_list,
+            'proposals': sorted(proposals.values(), key=lambda n: (n['layer'], n['id'])),
+            'configuration_loaded': c is not None, 'not_instrumented': NOT_INSTRUMENTED}
 
 
 SUCCESS, TO_HUMAN, FAILURE = ('READY', 'MERGED'), ('AWAITING_HUMAN',), ('BLOCKED', 'REJECTED')

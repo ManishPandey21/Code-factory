@@ -42,7 +42,7 @@ Every arrow into or out of the ledger is a recorded event with a sequence number
 | Role in the common model | In Code Factory | Agent or code? | Skill |
 |---|---|---|---|
 | **Orchestrator (Foreman)** | The coordinator session runs the human conversation. `autopilot` runs the loop. The controller (`factory.py`) owns state transitions, locks and the ledger. | Session (LLM) + deterministic Python | `factory-orchestrator` |
-| **Planner / Architect** | The coordinator session uses the grill, spec and tickets skills (see `docs/EGM_WORKFLOW.md`). Its output is tickets with acceptance criteria, paths and `depends_on`, which together form the task graph. | LLM session | `factory-planner` |
+| **Planner / Architect** | The coordinator session uses the grill, spec and tickets skills (see `docs/EGM_WORKFLOW.md`). Its output is tickets with acceptance criteria, paths and `depends_on`, which together form the task graph. For a goal, the `planner` command proposes tickets instead; each proposal waits for the owner in the Human Gate (see `docs/AUTOPILOT.md`). | LLM session; `planner` LLM CLI agent (read-only, no shell) | `factory-planner` |
 | **Developer (Builder)** | The configured `builder` command, run in a dedicated git worktree per ticket. At most two tickets run concurrently. | LLM CLI agent | `factory-builder-backend` or `factory-builder-frontend` by ticket role (critical: both), plus the primary TDD skill |
 | **QA / Reviewer** | Independent review lenses (`standards`, `spec`, plus diff-selected specialists such as `security`) and a separate risk assessor. A `CHANGES_REQUIRED` verdict returns findings to the builder as data, never as instructions. | LLM CLI agents, each with a different prompt | `factory-reviewer` |
 | **Tester** | The controller itself. It runs the declared checks in a cold checkout, then runs them again with a planted defect (a negative control) to prove the tests can detect it. Builders get the Tester skill so the tests they write count as evidence. | Deterministic, not an LLM | `factory-tester` (in every builder run) |
@@ -93,6 +93,10 @@ app/layout.tsx
    ├─ StatusBar (controller + autopilot heartbeat, API-unreachable state)
    └─ HumanGate (selection, J/K/A/R/E keys, dialog state)
       ├─ GateQueue → GateQueueItem (priority bar P0–P3, category icon, risk/role/attempt badges)
+      ├─ GoalGateDetail (proposal:<id> and goal:<id> items, useGoal → /api/goal)
+      │  ├─ why it waits · goal (objective, AC, paths, planner runs, tickets) · exact commands
+      │  ├─ proposal: proposed ticket · rationale + derived_from links · tickets it replaces · ticket JSON
+      │  └─ action bar: Approve plan · Reject with note | Close goal · Reopen · Abandon → DecisionDialog
       └─ GateDetail (per ticket, useTicket)
          ├─ header (id, title, state, head, draft PR link)
          ├─ JustificationPane (left: why it waits, intent + AC, review lenses + findings,
@@ -196,12 +200,14 @@ app/ledger/page.tsx
 
 ### Assembly Line
 
-`/api/graph` returns every ticket with:
+`/api/graph` returns every ticket with its `goal` (or null), plus `goals` (state, objective, planner runs, ticket and proposal ids) and `proposals` (the proposals still waiting on the owner, with their own layer and `depends_on`). Edges into a proposal are marked `proposed`. For each ticket the graph gives:
 
 - its longest-path **layer**;
 - its `depends_on` edges, marked `met` only when the upstream ticket is **MERGED** (the same rule `dispatch.py` uses);
 - its review verdicts;
 - its **holder**: who has the ticket right now. That is You (in the Human Gate queue or held), Builder (RUNNING), Reviewers (REVIEWING), Controller (PENDING, waiting to dispatch or on a merge) or Autopilot (BLOCKED with a retry or repair left, or READY to publish).
+
+When the ledger has goals, the view draws one lane per goal: a header with the goal's id, state, objective, ticket and proposal counts and planner runs, then that goal's tickets and pending proposals. Tickets without a goal follow in their own lane. Proposals are drawn as **dashed amber cards** joined by dotted amber edges; they are not tickets until approved, and clicking one opens it in the Human Gate (`/gate?ticket=proposal:ID`). A goal waiting for confirmation links to the Human Gate the same way.
 
 The view lays the graph out left to right with one barycentre pass to reduce crossings. Edges that skip a layer route through the gap between rows instead of through the nodes in between.
 
@@ -227,10 +233,24 @@ When the ticket is waiting on you, the panel links to the Human Gate (`/gate?tic
 ```
 app/line/page.tsx
 └─ AssemblyLine (useGraph; phase filter, search, selection, lineage)
-   ├─ DagCanvas (layout.ts; SVG edges, NodeCard × n)
-   │  └─ NodeCard (phase colour, state, holder avatar, verdict dots, attempts)
+   ├─ GoalHeader × goal (one lane per goal, then tickets without a goal)
+   ├─ DagCanvas (layout.ts; relayer per lane; SVG edges, NodeCard × n, ProposalCard × n)
+   │  ├─ NodeCard (phase colour, state, holder avatar, verdict dots, attempts)
+   │  └─ ProposalCard (dashed; links to the proposal in the Human Gate)
    └─ TicketDrawer (useTicket; holder, dependencies, Ledger / Prompt & output / Logs / Agents tabs)
 ```
+
+### Goals and proposals in the Human Gate
+
+The queue also lists decisions that are not tickets. Their `subject` is `proposal:<id>` or `goal:<id>`, and the detail view reads `/api/goal` instead of `/api/ticket`:
+
+| Category | Priority | Detail view shows | Commands |
+|---|---|---|---|
+| Plan approval | high (P1) | the proposed ticket, the planner's rationale, links to its `derived_from` records (assets and exploration rows open inline, tickets in Ledger & Audit), any BLOCKED or REJECTED ticket it supersedes with that ticket's last error, and the ticket JSON | `factory.py proposal approve --id P --reviewer "NAME" --note "..."`, `factory.py proposal reject --id P --reviewer "NAME" --note "..."` |
+| Confirm goal complete | normal (P3) | the planner's completion rationale, the goal's acceptance criteria and its tickets | `factory.py goal close --goal G --reviewer "NAME" --note "..."`, `goal reopen`, `goal abandon` |
+| Planner failure | high (P1) | the failed run and its error; the planner runs again only after the goal changes | `factory.py goal abandon --goal G --reviewer "NAME" --note "..."` |
+
+Every command shown includes `--repo`. The dialog fills in the reviewer and note; nothing in the console, autopilot or `policy-approve` can make these decisions.
 
 ### What each button does
 
@@ -254,6 +274,7 @@ The factory has no long-lived agent processes to watch. Each builder, risk asses
 
 The page shows:
 
+- **Planner:** when `commands.planner` is configured or the ledger has planner runs, the roster shows a planner card. Its runs come from the `planner_run` and `planner_failed` goal events (`/api/agents` → `runs`: goal, run number, time, outcome, error, proposals made), not from log directories: the card lists the run count, failures, the goals it served and the latest runs.
 - **Agent roster:** one card per configured builder, review lens and the risk assessor, with its command and model, what it works on now, run count and median duration, tickets served, last run and a verdict tally. A strip below shows the controller and autopilot (deterministic, not LLMs) and the subagent budget of 0.
 - **Agent runs:** a Gantt-style timeline with one lane per agent, coloured by outcome (passed, waiting on a human, failed or changes required, running, no result), with a **Table** toggle.
 - **Sandbox console:** the selected run's output log, prompt and result. It polls every 1.5 s while the run is live and follows the tail.
@@ -273,7 +294,7 @@ Sandbox CPU/RAM and per-tool-call traces are still not recorded, and the page sa
 ### State management
 
 - **Polling with TanStack Query, not WebSockets.** The factory API is a stdlib Python server bound to loopback, and the ledger changes only when a command runs, a few times a minute at most. Polling every 3 s (queue and snapshot) and every 6 s (ticket detail) is cheap, survives server restarts, and keeps the Python side dependency-free. Server-sent events from the ledger cursor would be the next step if latency ever matters.
-- **A BFF proxy** (`app/api/factory/[...path]/route.ts`) is GET-only and allowlists `snapshot`, `agents`, `queue`, `ticket`, `graph`, `floor`, `audit`, `worktrees`, `runs` and `run-log`. The browser never reaches the factory port directly, and the factory's Host and Origin checks stay intact.
+- **A BFF proxy** (`app/api/factory/[...path]/route.ts`) is GET-only and allowlists `snapshot`, `agents`, `queue`, `ticket`, `goal`, `goals`, `graph`, `floor`, `audit`, `worktrees`, `runs` and `run-log`. The browser never reaches the factory port directly, and the factory's Host and Origin checks stay intact.
 - **When the API is unreachable,** the last good data stays on screen and the status bar turns rose with "showing last data".
 - **Local state** covers only the selection, the open dialog, and the reviewer name (saved in `localStorage`).
 

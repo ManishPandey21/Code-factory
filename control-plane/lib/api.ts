@@ -1,7 +1,7 @@
 'use client';
 
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import type { AgentsResponse, RunLog, RunsResponse, AuditEvent, AuditFilters, AuditResponse, WorktreesResponse, FloorResponse, FloorWindow, GraphResponse, QueueResponse, Snapshot, TicketDetail } from './types';
+import type { AgentsResponse, RunLog, RunsResponse, AuditEvent, AuditFilters, AuditResponse, WorktreesResponse, FloorResponse, FloorWindow, GoalDetail, GraphResponse, QueueResponse, Snapshot, TicketDetail } from './types';
 
 // All requests go to this app's own server route, which proxies to the
 // factory's loopback API. The browser never talks to the factory directly.
@@ -26,6 +26,15 @@ export function useTicket(id: string | null) {
   return useQuery({
     queryKey: ['ticket', id],
     queryFn: () => get<TicketDetail>(`ticket?id=${encodeURIComponent(id ?? '')}`),
+    enabled: Boolean(id),
+    refetchInterval: POLL_MS * 2,
+  });
+}
+
+export function useGoal(id: string | null) {
+  return useQuery({
+    queryKey: ['goal', id],
+    queryFn: () => get<GoalDetail>(`goal?id=${encodeURIComponent(id ?? '')}`),
     enabled: Boolean(id),
     refetchInterval: POLL_MS * 2,
   });
