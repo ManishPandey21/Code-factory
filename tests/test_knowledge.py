@@ -1,7 +1,6 @@
 """Asset and exploration records: what each ticket produced and what each attempt ended as."""
 import json
 from pathlib import Path
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -19,9 +18,8 @@ import test_negative_control  # noqa: E402
 
 
 def ledger(home):
-    con = sqlite3.connect(home / 'ledger.sqlite3')
-    con.row_factory = sqlite3.Row
-    return con
+    # records.connect commits and closes; Windows cannot delete a ledger that is still open.
+    return records.connect(home)
 
 
 class KnowledgeIntegration(unittest.TestCase):

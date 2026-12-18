@@ -2,7 +2,6 @@
 import json
 from pathlib import Path
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -367,9 +366,8 @@ class PlannerRunTests(unittest.TestCase):
         self.cli('add', '--ticket', str(f))
 
     def db(self):
-        con = sqlite3.connect(locations(self.repo)[1] / 'ledger.sqlite3')
-        con.row_factory = sqlite3.Row
-        return con
+        # records.connect commits and closes; Windows cannot delete a ledger that is still open.
+        return records.connect(locations(self.repo)[1])
 
     def proposals(self, gid='G'):
         with self.db() as con:

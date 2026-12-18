@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-import sqlite3
 import sys
 import unittest
 
@@ -36,7 +35,12 @@ class GoalTests(unittest.TestCase):
         return self.goal(action, '--goal', goal, '--reviewer', 'Ann', '--note', note)
 
     def db(self):
-        return sqlite3.connect(locations(self.repo)[1] / 'ledger.sqlite3')
+        # records.connect commits and closes; Windows cannot delete a ledger that is still open.
+        return records.connect(locations(self.repo)[1])
+
+    def one(self, sql):
+        with self.db() as con:
+            return con.execute(sql).fetchall()
 
     def force_state(self, state, goal='G1'):
         with self.db() as con:
@@ -66,8 +70,8 @@ class GoalTests(unittest.TestCase):
 
     def test_goal_transitions_and_reopen_keeps_runs(self):
         self.add_goal()
-        con = self.db()
-        con.execute('UPDATE goals SET planner_runs=3'); con.commit(); con.close()
+        with self.db() as con:
+            con.execute('UPDATE goals SET planner_runs=3')
         self.goal('close', '--goal', 'G1', '--reviewer', 'Ann', '--note', 'x', code=2)  # OPEN cannot close
         self.force_state('COMPLETE_PROPOSED')
         self.person('reopen', note='more to do')
@@ -98,7 +102,7 @@ class GoalTests(unittest.TestCase):
         t(id='T6', goal=7, paths=['src/a.py'], code=2)
         self.force_state('COMPLETE_PROPOSED')
         t(id='T7', goal='G1', paths=['src/b.py'], code=2)
-        self.assertEqual(self.db().execute('SELECT COUNT(*) FROM tickets').fetchone()[0], 3)
+        self.assertEqual(self.one('SELECT COUNT(*) FROM tickets')[0][0], 3)
 
     def add_with_goal(self, id, goal, paths, code=0):
         t = {'id': id, 'title': 'x', 'description': 'd', 'acceptance': ['a'], 'paths': paths, 'depends_on': [],
@@ -111,7 +115,7 @@ class GoalTests(unittest.TestCase):
         self.add_goal()
         self.force_state('COMPLETE_PROPOSED')
         self.person('close', note='done')
-        rows = self.db().execute("SELECT ticket_id,state,details FROM events WHERE ticket_id LIKE 'goal:%' ORDER BY sequence").fetchall()
+        rows = self.one("SELECT ticket_id,state,details FROM events WHERE ticket_id LIKE 'goal:%' ORDER BY sequence")
         self.assertEqual([(r[0], r[1]) for r in rows], [('goal:G1', 'OPEN'), ('goal:G1', 'CLOSED')])
         self.assertEqual(json.loads(rows[1][2]), {'action': 'close', 'reviewer': 'Ann', 'note': 'done'})
         self.assertEqual(json.loads(rows[0][2])['action'], 'add')
@@ -123,20 +127,20 @@ class GoalTests(unittest.TestCase):
             con.execute('ALTER TABLE tickets DROP COLUMN handoff_json')
 
     def columns(self):
-        return {r[1] for r in self.db().execute('PRAGMA table_info(tickets)')}
+        return {r[1] for r in self.one('PRAGMA table_info(tickets)')}
 
     def test_old_ledger_upgrades_on_next_locked_command(self):
         self.make_old_ledger()
         self.assertNotIn('handoff_json', self.columns())
         self.add('T1')
         self.assertIn('handoff_json', self.columns())
-        self.assertTrue(self.db().execute("SELECT 1 FROM sqlite_master WHERE name='goals'").fetchone())
+        self.assertTrue(self.one("SELECT 1 FROM sqlite_master WHERE name='goals'"))
 
     def test_goal_list_on_old_ledger_is_empty(self):
         self.make_old_ledger()
         self.assertEqual(json.loads(self.goal('list').stdout)['goals'], [])
         self.goal('show', '--goal', 'G1', code=2)
-        self.assertFalse(self.db().execute("SELECT 1 FROM sqlite_master WHERE name='goals'").fetchone())
+        self.assertFalse(self.one("SELECT 1 FROM sqlite_master WHERE name='goals'"))
 
     def test_complete_proposed_transition_is_exposed(self):
         self.add_goal()
