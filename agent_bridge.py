@@ -295,8 +295,9 @@ def main():
         raise ValueError('Routing evidence path already exists; stale evidence cannot be reused')
     evidence = {'schema': 1, 'provider': a.provider, 'mode': a.mode, 'requested_model': a.model,
                 'requested_effort': a.effort, 'started_at': time.time(), 'outcome': 'error',
-                'tool_grants': {'read_dirs': [str(d) for d in a.read_dir], 'commands': list(a.allow_command),
-                                'memory_tools': list(MEMORY_TOOLS) if a.memory_snapshot is not None else []}}
+                'tool_grants': {'read_dirs': [str(d) for d in a.read_dir], 'commands': list(a.allow_command)}}
+    if a.memory_snapshot is not None:
+        evidence['tool_grants']['memory_tools'] = list(MEMORY_TOOLS)
     try:
         if a.effort is None:
             raise RoutingError('--strict-routing requires --effort')
