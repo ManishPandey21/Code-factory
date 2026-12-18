@@ -192,6 +192,43 @@ class PlannerUnitTests(unittest.TestCase):
         self.assertLess(len(prompt.encode('utf-8')), 70 * 1024)
 
 
+class ReadResultTests(unittest.TestCase):
+    """The 64 KB limit applies to the compact answer, not to the bridge's indented, ASCII-escaped copy."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / 'planner-result.json'
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    @staticmethod
+    def answer(compact_bytes, text='x'):
+        entries, result = [], {'goal': 'G', 'proposals': [], 'complete': False, 'complete_rationale': None}
+        while len(json.dumps(result, separators=(',', ':'), ensure_ascii=False).encode('utf-8')) < compact_bytes - 600:
+            entries.append(proposal(ticket(f'G-{len(entries)}', ['src/a.py'], title=text * 200), rationale=text * 100))
+            result['proposals'] = entries
+        return result
+
+    def test_bridge_rewritten_answer_within_64kb_is_read(self):
+        for text in ('x', 'é'):
+            with self.subTest(text=text):
+                result = self.answer(60 * 1024, text)
+                # agent_bridge.py writes the parsed answer back with indent=2 and ASCII escapes.
+                self.path.write_text(json.dumps(result, indent=2), encoding='utf-8')
+                self.assertGreater(self.path.stat().st_size, planner.MAX_RESULT_BYTES)
+                self.assertEqual(planner.read_result(self.path), result)
+
+    def test_compact_answer_over_64kb_is_refused(self):
+        result = self.answer(70 * 1024)
+        self.path.write_text(json.dumps(result, separators=(',', ':')), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'larger than 65536 bytes'):
+            planner.read_result(self.path)
+        self.path.write_text(' ' * (4 * planner.MAX_RESULT_BYTES) + '{}', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'file is larger'):
+            planner.read_result(self.path)
+
+
 class PlannerRunTests(unittest.TestCase):
     setUp_factory = test_factory.FactoryTests.setUp
     tearDown = test_factory.FactoryTests.tearDown

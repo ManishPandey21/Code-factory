@@ -178,16 +178,23 @@ def planner_prompt(goal: dict, context: dict, skill_path=None) -> str:
 
 
 def read_result(path: Path) -> dict:
-    """The planner's answer: a regular file of at most 64 KB holding one UTF-8 JSON object."""
+    """The planner's answer: a regular file holding one UTF-8 JSON object of at most 64 KB.
+
+    The bridge rewrites the answer indented and with ASCII escapes, so the 64 KB limit the prompt states
+    applies to the compact answer; the file itself may be up to four times that."""
     if path.is_symlink() or not path.is_file():
         raise ValueError('Planner wrote no regular result file')
+    raw_limit = 4 * MAX_RESULT_BYTES
     with open(path, 'rb') as f:
-        data = f.read(MAX_RESULT_BYTES + 1)
-    if len(data) > MAX_RESULT_BYTES:
-        raise ValueError(f'Planner result is larger than {MAX_RESULT_BYTES} bytes')
+        data = f.read(raw_limit + 1)
+    if len(data) > raw_limit:
+        raise ValueError(f'Planner result file is larger than {raw_limit} bytes')
     result = json.loads(data.decode('utf-8'))
     if not isinstance(result, dict):
         raise ValueError('Planner result must be a JSON object')
+    size = len(json.dumps(result, separators=(',', ':'), ensure_ascii=False).encode('utf-8'))
+    if size > MAX_RESULT_BYTES:
+        raise ValueError(f'Planner result is larger than {MAX_RESULT_BYTES} bytes ({size} bytes compact)')
     return result
 
 
