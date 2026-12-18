@@ -151,7 +151,7 @@ class PlannerUnitTests(unittest.TestCase):
             self.assertIn('changed', planner.eligible(con, 'G'))
             con.execute("UPDATE goals SET last_digest='old'")
             self.assertIsNone(planner.eligible(con, 'G'))
-            con.execute('UPDATE goals SET planner_runs=6')
+            con.execute('UPDATE goals SET planner_runs=?', (self.goal['max_planner_runs'],))
             self.assertIn('budget', planner.eligible(con, 'G'))
             con.execute('UPDATE goals SET planner_runs=0')
             self.assertIn('Unknown goal', planner.eligible(con, 'NOPE'))
@@ -162,6 +162,23 @@ class PlannerUnitTests(unittest.TestCase):
             self.assertIsNone(planner.eligible(con, 'G'))
             goals.set_goal_state(con, 'G', 'ABANDONED', 'Ann', 'stop')
             self.assertIn('ABANDONED', planner.eligible(con, 'G'))
+
+    def test_approved_work_that_can_still_run_keeps_planner_asleep(self):
+        self.add(ticket('G-1', ['src/one.py']))
+        self.add(ticket('G-2', ['src/two.py'], depends_on=['G-1']))
+        with records.connect(self.home) as con:
+            self.assertEqual(planner.eligible(con, 'G'), 'approved work not yet run: G-1, G-2')
+            con.execute("UPDATE tickets SET state='READY' WHERE id='G-1'")
+            # G-2 waits on G-1, which is verified and waits for a merge: a run now could only say "not yet".
+            self.assertEqual(planner.eligible(con, 'G'), 'approved work not yet run: G-2')
+            con.execute("UPDATE tickets SET state='BLOCKED' WHERE id='G-1'")
+            # G-2 is stuck behind a BLOCKED ticket: the planner may supersede it.
+            self.assertIsNone(planner.eligible(con, 'G'))
+            con.execute("UPDATE tickets SET state='MERGED' WHERE id='G-1'")
+            self.assertEqual(planner.eligible(con, 'G'), 'approved work not yet run: G-2')
+            import ticket_controls
+            ticket_controls.change_control(con, 'G-2', 0, 'owner hold')
+            self.assertIsNone(planner.eligible(con, 'G'))
 
     def test_work_in_flight_blocks_planner_and_does_not_change_digest(self):
         self.add(ticket('G-1', ['src/one.py']))
@@ -391,6 +408,8 @@ class PlannerRunTests(unittest.TestCase):
         self.add_goal(objective='PROPOSE_CHAIN COMPLETE')
         self.add_ticket(ticket('G-1', ['src/a.py'], title='G chain step A'))
         self.add_ticket(ticket('G-2', ['src/b.py'], title='G chain step B'))
+        with self.db() as con:  # verified, not yet merged
+            con.execute("UPDATE tickets SET state='READY'")
         result = json.loads(self.plan('G', '--execute').stdout)
         self.assertEqual((result['proposed'], result['complete']), ([], False))
         self.assertEqual(self.goal_row()['state'], 'OPEN')

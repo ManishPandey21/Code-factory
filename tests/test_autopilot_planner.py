@@ -173,6 +173,21 @@ class AutopilotPlannerTests(unittest.TestCase):
         self.assertEqual(self.goal_row()['planner_runs'], 1)
         self.assertIn('changed', json.loads(self.cli('plan', '--goal', 'G').stdout)['reason'])
 
+    def test_chain_approved_at_once_wakes_planner_only_when_no_approved_work_can_run(self):
+        self.add_goal()
+        self.pilot('--execute')
+        for pid in ('G-A', 'G-B'):
+            self.cli('proposal', 'approve', '--id', pid, '--reviewer', 'ann', '--note', 'both steps')
+        events = self.pilot('--execute')
+        # A is READY and B waits on it: nothing new for the planner yet.
+        self.assertEqual(events[-1]['states'], {'G-A': 'READY', 'G-B': 'PENDING'})
+        self.assertEqual(self.plan_steps(events), [])
+        self.git('merge', '--ff-only', '-q', self.states()['G-A']['head_sha'])
+        events = self.pilot('--execute')
+        self.assertEqual(events[-1]['states'], {'G-A': 'MERGED', 'G-B': 'READY'})
+        self.assertEqual(len(self.plan_steps(events)), 1)
+        self.assertEqual(self.goal_row()['planner_runs'], 2)
+
     def test_lateral_chain_end_to_end(self):
         self.add_goal()
         self.pilot('--execute')

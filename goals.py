@@ -15,6 +15,8 @@ ALLOWED_MOVES = {
     ('COMPLETE_PROPOSED', 'ABANDONED'): 'abandon',
 }
 PERSON_ACTIONS = ('close', 'abandon', 'reopen')
+# About two planner runs per ticket of the default max_tickets (8): one when it is proposed, one when it settles.
+DEFAULT_PLANNER_RUNS = 16
 
 
 def _budget(g, key, default):
@@ -34,7 +36,7 @@ def validate_goal(g):
             raise FactoryError(f'{key} must be a nonempty list of nonempty strings')
     g['paths'] = validate_paths(g['paths'])  # also refuses '.', which has no path parts
     g['max_tickets'] = _budget(g, 'max_tickets', 8)
-    g['max_planner_runs'] = _budget(g, 'max_planner_runs', 6)
+    g['max_planner_runs'] = _budget(g, 'max_planner_runs', DEFAULT_PLANNER_RUNS)
     return g
 
 

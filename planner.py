@@ -81,6 +81,23 @@ def goal_digest(con, goal_id) -> str:
                         'state': goal['state'] if goal else None, 'reopens': reopens})
 
 
+def waiting_work(con, goal_id) -> list[str]:
+    """PENDING goal tickets (approved work) that can still run: not held, and no dependency is missing,
+    BLOCKED, REJECTED or itself stuck. While any exists, a planner run could only answer "not yet"."""
+    from ticket_controls import control
+    states = {row['id']: row['state'] for row, _ in _ticket_rows(con)}
+    pending = {row['id']: t.get('depends_on') or [] for row, t in _goal_tickets(con, goal_id) if row['state'] == 'PENDING'}
+    stuck = {tid for tid in pending if control(con, tid)['hold_reason'] is not None}
+    changed = True
+    while changed:
+        changed = False
+        for tid, deps in pending.items():
+            if tid not in stuck and any(states.get(d) in (None, 'BLOCKED', 'REJECTED') or d in stuck for d in deps):
+                stuck.add(tid)
+                changed = True
+    return sorted(set(pending) - stuck)
+
+
 def eligible(con, goal_id) -> str | None:
     """None when the planner may run for this goal now; otherwise why not."""
     if not goals.table_exists(con):
@@ -93,7 +110,10 @@ def eligible(con, goal_id) -> str | None:
     flying = [r['id'] for r, _ in _goal_tickets(con, goal_id) if r['state'] in IN_FLIGHT]
     if flying:
         return 'goal work in flight: ' + ', '.join(flying)
-    limit = json.loads(row['goal_json']).get('max_planner_runs', 6)
+    waiting = waiting_work(con, goal_id)
+    if waiting:
+        return 'approved work not yet run: ' + ', '.join(waiting)
+    limit = json.loads(row['goal_json']).get('max_planner_runs', goals.DEFAULT_PLANNER_RUNS)
     if row['planner_runs'] >= limit:
         return f'Planner budget spent: {row["planner_runs"]} of {limit} runs used'
     if _has_table(con, 'proposals'):
