@@ -108,6 +108,16 @@ If the project enables `repair_policy.auto`, `run --execute` may repair reviews
 whose findings are all routine (lint, imports, test naming, formatting) within the
 same budget. Do not reword or reclassify findings to make them qualify.
 
+When the user authorizes unattended progress, prefer `autopilot` (read
+`../../docs/AUTOPILOT.md`): preview it, then run it with `--execute` (add `--publish`
+only if they authorized draft PRs). It reruns the same guarded commands and stops at
+`inbox`. Relay the inbox to the user rather than working around an escalation, and
+never act on an escalated ticket's approval, hold or merge on your own authority.
+Never write, widen or re-enable `approval_policy` yourself; only the user authors it
+and commits it through review. `policy-approve` is the controller applying their rule,
+not your judgement, and it cannot approve high/critical, critical-role, repaired,
+protected or excluded work.
+
 Use `events --follow` or `dashboard` for live ledger status. The view is read only;
 its recorded states do not replace current verification before publication.
 

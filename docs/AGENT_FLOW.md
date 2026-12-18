@@ -101,6 +101,26 @@ flowchart TD
 Which risk levels need a human is set by `human_review_levels` in the review
 policy; the chart shows the example policy's high/critical setting.
 
+## Autopilot and automatic repair
+
+Two features drive repairs without an operator typing each command:
+
+- **`autopilot`** ([AUTOPILOT.md](AUTOPILOT.md)) is a supervised loop around the
+  same `factory.py` subcommands. When `repair_policy` is configured it runs
+  `repair` on **any** BLOCKED candidate with a recorded CHANGES_REQUIRED review,
+  retries other failures once per distinct error, and can publish drafts. An
+  optional committed `approval_policy` lets the controller sign off low or
+  medium risk gates. It never merges.
+- **`repair_policy.auto`** works inside a plain `run --execute`, without
+  autopilot. It repairs only reviews whose findings a deterministic classifier
+  finds all routine, and uses a narrower fix-only prompt that starts from the
+  prior candidate.
+
+Both draw on the same attempt budget (at most three attempts per ticket), and
+every repaired candidate goes through every check, review and risk gate again.
+Repaired candidates are never published automatically or signed off by the
+approval policy.
+
 ## Ticket states
 
 PENDING → RUNNING → REVIEWING → BLOCKED, AWAITING_HUMAN or READY → draft PR →

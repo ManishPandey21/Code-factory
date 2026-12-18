@@ -41,8 +41,14 @@ def publish(repo, home, c, ticket_id, execute):
     checks = json.loads(row['checks_json'])
     head, base, branch = row['head_sha'], row['base_sha'], row['branch']
     work = Path(row['worktree'])
+    from ledger_chain import anchor_text, publication_anchor
+    try:
+        anchor = publication_anchor(home / 'ledger.sqlite3')
+    except ValueError as exc:
+        raise FactoryError(str(exc)) from exc
     print(json.dumps({'dry_run': not execute, 'ticket': ticket_id, 'head': head, 'base': base, 'branch': branch, 'draft': True,
-                      'source_issue': source_issue['url'] if source_issue else None}), flush=True)
+                      'source_issue': source_issue['url'] if source_issue else None,
+                      'ledger_anchor': f"{anchor['sequence']}:{anchor['hash']}" if anchor['hash'] else None}), flush=True)
     if not execute:
         return 0
     logs = home / 'logs' / ('publish-' + ticket_id + '-' + str(time.time_ns()))
@@ -94,7 +100,8 @@ def publish(repo, home, c, ticket_id, execute):
             body.write_text(f"Ticket: {ticket_id}\n\nCandidate: {head}\nBase: {base}\n\n"
                             'LOCAL verification only: independently executed policy-selected tests and every policy-selected cold review passed on this exact commit.\n\n'
                             'Evidence digests: ' + ', '.join(checks['cold'].values()) + '\n\n'
-                            'This draft requires human review and merge. No automatic merge is enabled.\n' +
+                            'This draft requires human review and merge. No automatic merge is enabled.\n\n' +
+                            anchor_text(anchor) +
                             ('\nRefs ' + source_issue['url'] + '\n' if source_issue else ''), encoding='utf-8')
             remote(['gh', 'pr', 'create', '--draft', '--base', c['base_ref'], '--head', branch,
                     '--title', (ticket_id + ': ' + t['title']).replace('\n', ' ')[:200], '--body-file', str(body), *gh_repository],
@@ -123,15 +130,52 @@ def publish(repo, home, c, ticket_id, execute):
         raise FactoryError(message)
 
 
+def policy_approve(repo, home, c, args):
+    """Sign off a risk gate under the committed approval_policy. Caller holds the lock."""
+    import approval_policy
+    with connect(home) as con:
+        require_unheld(con, args.ticket)
+        row = con.execute('SELECT * FROM tickets WHERE id=?', (args.ticket,)).fetchone()
+        table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='repair_requests'").fetchone()
+        repaired = bool(table and con.execute('SELECT 1 FROM repair_requests WHERE ticket_id=?', (args.ticket,)).fetchone())
+    if not row or row['state'] != 'AWAITING_HUMAN' or row['head_sha'] != args.head:
+        raise FactoryError('Policy approval requires the exact AWAITING_HUMAN candidate')
+    review = verify_candidate(repo, c, row, require_approval=False)
+    risk = review.get('risk') or {}
+    if risk.get('digest') != args.risk_digest:
+        raise FactoryError('Risk digest changed')
+    policy = c.get('approval_policy')
+    files = diff_paths(Path(row['worktree']), row['base_sha'], row['head_sha'])
+    def guarded(path):
+        return protected(path) or any(within(path, x) for x in c.get('protected_paths', []))
+    reasons = approval_policy.decide(policy, risk, files, json.loads(row['ticket']), repaired,
+                                     guarded, review_policy.matches)
+    decision = {'dry_run': not args.execute, 'ticket': args.ticket, 'head': args.head,
+                'risk_level': risk.get('level'), 'approve': not reasons, 'declined_because': reasons}
+    print(json.dumps(decision), flush=True)
+    if reasons:
+        raise FactoryError('Standing approval policy declined: ' + '; '.join(reasons))
+    if not args.execute:
+        return 0
+    review['human_approval'] = {
+        'head': args.head, 'risk_digest': args.risk_digest, 'policy': config_hash(c), 'decided_by': 'policy',
+        'reviewer': 'standing policy authored by ' + policy['author'].strip(),
+        'note': f"Risk {risk['level']} within policy maximum {policy['max_level']}. Policy intent: {policy['note'].strip()}",
+        'at': time.time()}
+    update(home, args.ticket, 'READY', review_json=json.dumps(review), error=None)
+    print(json.dumps({'id': args.ticket, 'head': args.head, 'state': 'READY', 'decided_by': 'policy'}))
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest='action', required=True)
-    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue'):
+    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue', 'autopilot', 'inbox', 'policy-approve', 'ledger-verify'):
         p = subs.add_parser(name)
         p.add_argument('--repo', required=True)
         if name == 'init':
             p.add_argument('--apply', action='store_true')
-        if name in ('add', 'recover', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'intake', 'link-issue'):
+        if name in ('add', 'recover', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'intake', 'link-issue', 'policy-approve'):
             p.add_argument('--ticket', required=True)
         if name in ('intake', 'link-issue'):
             p.add_argument('--issue', required=True, help='Canonical GitHub Issue URL')
@@ -140,12 +184,20 @@ def main(argv=None):
         if name in ('hold', 'release'):
             p.add_argument('--hold-version', type=int, required=True)
             p.add_argument('--reason', required=True)
-        if name in ('run', 'publish', 'repair', 'intake', 'link-issue'):
+        if name in ('run', 'publish', 'repair', 'intake', 'link-issue', 'autopilot', 'policy-approve'):
             p.add_argument('--execute', action='store_true')
-        if name in ('approve', 'repair'):
+        if name == 'autopilot':
+            p.add_argument('--publish', action='store_true',
+                           help='also publish verified READY candidates as draft PRs (never merges)')
+            p.add_argument('--max-rounds', type=int, default=12)
+            p.add_argument('--max-steps', type=int, default=6,
+                           help='maximum run/repair invocations that start agents')
+            p.add_argument('--max-minutes', type=float, default=240)
+        if name in ('approve', 'repair', 'policy-approve'):
             p.add_argument('--head', required=True)
-        if name == 'approve':
+        if name in ('approve', 'policy-approve'):
             p.add_argument('--risk-digest', required=True)
+        if name == 'approve':
             p.add_argument('--reviewer', required=True)
             p.add_argument('--note', required=True)
         if name == 'repair':
@@ -155,6 +207,9 @@ def main(argv=None):
             p.add_argument('--after', type=int, default=0)
             p.add_argument('--limit', type=int, default=100)
             p.add_argument('--follow', action='store_true')
+        if name == 'ledger-verify':
+            p.add_argument('--expect', metavar='SEQUENCE:HASH',
+                           help='a chain head saved earlier, outside the ledger; fails if it no longer matches')
         if name == 'dashboard':
             p.add_argument('--port', type=int, default=8765)
         if name == 'run':
@@ -183,8 +238,17 @@ def dispatch_command(args, repo, home):
         print('Initialized; configure nonempty checks and authenticated CLI commands before execution.')
         return 0
     if (not (home / 'ledger.sqlite3').exists() or
-            (not cfg.exists() and args.action not in ('status', 'hold', 'release', 'events', 'dashboard'))):
+            (not cfg.exists() and args.action not in ('status', 'hold', 'release', 'events', 'dashboard', 'ledger-verify'))):
         raise FactoryError('Run init --apply first')
+    if args.action == 'ledger-verify':
+        from ledger_chain import parse_anchor, verify_file
+        try:
+            expect = parse_anchor(args.expect) if args.expect is not None else None
+        except ValueError as exc:
+            raise FactoryError(str(exc)) from exc
+        result = verify_file(home / 'ledger.sqlite3', expect)
+        print(json.dumps(result, indent=2))
+        return 0 if result['ok'] else 1
     if args.action in ('events', 'dashboard'):
         from ledger_view import serve, events
         if args.action == 'dashboard':
@@ -229,6 +293,18 @@ def dispatch_command(args, repo, home):
         print(json.dumps({'tickets': rows, 'coordinator_locked': (home / 'coordinator.lock').exists(),
                           'configuration_error': config_error}, indent=2))
         return 0
+    if args.action in ('autopilot', 'inbox'):
+        # The supervisor holds only its own lock: every step it takes is a child
+        # factory.py command that acquires the coordinator lock and validates itself.
+        from autopilot import Autopilot, show_inbox
+        if args.action == 'inbox':
+            return show_inbox(repo, home, c)
+        if args.max_rounds < 1 or args.max_steps < 0 or args.max_minutes <= 0:
+            raise FactoryError('autopilot budgets must be positive')
+        with lock(home, 'autopilot.lock'):
+            return Autopilot(repo, home, c, execute=args.execute, publish=args.publish,
+                             max_rounds=args.max_rounds, max_steps=args.max_steps,
+                             max_minutes=args.max_minutes).loop()
     if args.action == 'unlock':
         # A killed controller can leave coordinator.lock behind with no RUNNING ticket
         # (for example during add/retry/publish); recover cannot clear that case.
@@ -292,6 +368,8 @@ def dispatch_command(args, repo, home):
             update(home, args.ticket, 'READY', review_json=json.dumps(review), error=None)
             print(json.dumps({'id': args.ticket, 'head': args.head, 'state': 'READY'}))
             return 0
+        if args.action == 'policy-approve':
+            return policy_approve(repo, home, c, args)
         if args.action == 'repair':
             from repair import repair_candidate
             return repair_candidate(sys.modules[__name__], repo, home, c, args)

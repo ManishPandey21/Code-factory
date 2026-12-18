@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 import re
 import sqlite3
 import time
+from ledger_chain import SCHEMA as CHAIN_SCHEMA, seal
 from ticket_controls import require_unheld
 from verification_policy import validate_spec
 
@@ -25,8 +26,9 @@ def connect(home):
 
 
 def record(con, ticket_id, state, details):
-    con.execute('INSERT INTO events(ticket_id,state,at,details) VALUES(?,?,?,?)',
-                (ticket_id, state, time.time(), json.dumps(details, sort_keys=True)))
+    cursor = con.execute('INSERT INTO events(ticket_id,state,at,details) VALUES(?,?,?,?)',
+                         (ticket_id, state, time.time(), json.dumps(details, sort_keys=True)))
+    seal(con, cursor.lastrowid)
 
 
 def reject_dependency_cycle(con, ticket):
@@ -57,6 +59,7 @@ def initialize_db(home):
             review_json TEXT, error TEXT, owner_pid INTEGER, owner_host TEXT,
             updated REAL NOT NULL)''')
         con.execute('CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id TEXT NOT NULL, state TEXT NOT NULL, at REAL NOT NULL, details TEXT NOT NULL)')
+        con.execute(CHAIN_SCHEMA)
         existing = {r[1] for r in con.execute('PRAGMA table_info(tickets)')}
         for column in ('config_hash', 'checks_json', 'pr_url'):
             if column not in existing:
