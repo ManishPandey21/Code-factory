@@ -74,7 +74,7 @@ export interface GoalDetail {
   assets: GoalAsset[];
   exploration: GoalExploration[];
   proposals: Proposal[];
-  commands: Partial<Record<'close' | 'reopen' | 'abandon', DecisionCommand>>;
+  commands: Partial<Record<'close' | 'reopen' | 'replan' | 'abandon', DecisionCommand>>;
 }
 
 export interface QueueResponse { items: GateItem[] }

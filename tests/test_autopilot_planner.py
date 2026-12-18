@@ -118,11 +118,15 @@ class AutopilotPlannerTests(unittest.TestCase):
         # Goal and proposal items are not tickets: the graph still builds and has no node for them.
         nodes = {n['id'] for n in control_plane_api.graph(self.home_dir, self.repo)['nodes']}
         self.assertEqual(nodes, {'DONE-1'})
-        # A later successful run clears the planner failure.
+        self.assertIn('factory.py goal replan --goal BAD --reviewer "NAME" --note "..."', failed['command'])
+        # A later successful run clears the planner failure; its empty answer leaves the goal idle.
         with records.connect(self.home_dir) as con:
             records.record(con, records.subject('goal', 'BAD'), 'OPEN', {'action': 'planner_run', 'run': 2})
+            records.record(con, records.subject('goal', 'BAD'), 'OPEN',
+                           {'action': 'planner_result', 'run': 2, 'proposed': 0, 'invalid': 0, 'first_invalid': None,
+                            'complete': False, 'complete_ignored': None})
         items = control_plane_api.queue(self.home_dir, self.repo)['items']
-        self.assertNotIn('goal:BAD', {i.get('subject') for i in items})
+        self.assertEqual([i['need'] for i in items if i.get('subject') == 'goal:BAD'], ['planner idle'])
         # A closed goal asks for nothing.
         with records.connect(self.home_dir) as con:
             goals.set_goal_state(con, 'DONE', 'CLOSED', reviewer='ann', note='done')
@@ -187,6 +191,60 @@ class AutopilotPlannerTests(unittest.TestCase):
         self.assertEqual(events[-1]['states'], {'G-A': 'MERGED', 'G-B': 'READY'})
         self.assertEqual(len(self.plan_steps(events)), 1)
         self.assertEqual(self.goal_row()['planner_runs'], 2)
+
+    def item(self, items, gid):
+        [found] = [i for i in items if i.get('subject') == 'goal:' + gid]
+        return found
+
+    def test_stalled_goal_is_listed_with_a_command_that_unblocks_it(self):
+        cases = {'INV': 'PROPOSE_OUTSIDE', 'EMPTY': 'NOTHING TO DO', 'IGN': 'BARE_CLAIM', 'FAIL': 'GARBAGE'}
+        for gid, objective in cases.items():
+            self.add_goal(gid, objective=objective)
+        stop = self.pilot('--execute')[-1]
+        self.assertTrue(stop['reason'].startswith('quiescent'), stop)
+        items = stop['inbox']
+        self.assertEqual({gid: self.item(items, gid)['need'] for gid in cases},
+                         {'INV': 'planner idle', 'EMPTY': 'planner idle', 'IGN': 'planner idle', 'FAIL': 'planner failed'})
+        self.assertIn('proposed 0, 1 invalid (first: Paths outside goal INV', self.item(items, 'INV')['detail'])
+        self.assertIn('proposed 0, 0 invalid', self.item(items, 'EMPTY')['detail'])
+        self.assertIn('complete ignored: complete without a complete_rationale', self.item(items, 'IGN')['detail'])
+        for gid in cases:
+            self.assertIn(f'factory.py goal replan --goal {gid} --reviewer "NAME" --note "..."', self.item(items, gid)['command'])
+            self.assertNotIn('--repo', self.item(items, gid)['command'])
+        queued = {i.get('subject'): i for i in control_plane_api.queue(self.home_dir, self.repo)['items']}
+        self.assertEqual((queued['goal:EMPTY']['category'], queued['goal:EMPTY']['priority']), ('Planner idle', 'normal'))
+        # The command shown wakes the planner, which reads the owner's note.
+        for gid in cases:
+            self.cli('goal', 'replan', '--goal', gid, '--reviewer', 'ann', '--note', 'REPLAN-NOTE ' + gid)
+            self.assertTrue(json.loads(self.cli('plan', '--goal', gid).stdout)['eligible'])
+        listed = json.loads(self.cli('inbox').stdout)['inbox']
+        self.assertFalse([i for i in listed if i.get('subject', '').startswith('goal:')])
+        self.pilot('--execute')
+        prompts = sorted((self.home_dir / 'logs').glob('planner-INV-*/planner-prompt.txt'))
+        self.assertEqual(len(prompts), 2)
+        self.assertIn('REPLAN-NOTE INV', prompts[-1].read_text(encoding='utf-8'))
+        self.assertTrue(json.loads(self.cli('ledger-verify').stdout)['ok'])
+
+    def test_spent_planner_budget_is_listed_and_more_runs_can_be_granted(self):
+        self.add_goal(objective='NOTHING TO DO', max_planner_runs=1)
+        self.pilot('--execute')
+        item = self.item(json.loads(self.cli('inbox').stdout)['inbox'], 'G')
+        self.assertEqual(item['need'], 'planner idle')
+        self.assertIn('planner budget spent: 1 of 1 runs', item['detail'])
+        self.assertIn('factory.py goal replan --goal G --extra-runs 2 --reviewer "NAME" --note "..."', item['command'])
+        # A replan without more runs leaves the budget spent; the item stays.
+        self.cli('goal', 'replan', '--goal', 'G', '--reviewer', 'ann', '--note', 'try again')
+        self.assertIn('budget', json.loads(self.cli('plan', '--goal', 'G').stdout)['reason'])
+        self.assertEqual(self.item(json.loads(self.cli('inbox').stdout)['inbox'], 'G')['need'], 'planner idle')
+        reply = json.loads(self.cli('goal', 'replan', '--goal', 'G', '--extra-runs', '2', '--reviewer', 'ann',
+                                    '--note', 'two more').stdout)
+        self.assertEqual((reply['planner_runs'], reply['max_planner_runs']), (1, 3))
+        self.assertTrue(json.loads(self.cli('plan', '--goal', 'G').stdout)['eligible'])
+        self.cli('goal', 'replan', '--goal', 'G', '--extra-runs', '48', '--reviewer', 'ann', '--note', 'n', code=2)
+        self.cli('goal', 'replan', '--goal', 'G', '--reviewer', 'ann', code=2)
+        with records.connect(self.home_dir) as con:
+            goals.set_goal_state(con, 'G', 'ABANDONED', reviewer='ann', note='stop')
+        self.cli('goal', 'replan', '--goal', 'G', '--reviewer', 'ann', '--note', 'n', code=2)
 
     def test_lateral_chain_end_to_end(self):
         self.add_goal()

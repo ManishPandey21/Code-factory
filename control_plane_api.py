@@ -212,10 +212,12 @@ CATEGORY = {'diagnose': 'Escalated failure', 'human risk review': 'Risk approval
             'release hold': 'Held by operator', 'review and merge draft PR': 'Merge',
             'publish or merge': 'Publish or merge', 'review repaired candidate, then publish': 'Repaired code review',
             'approve plan': 'Plan approval', 'confirm goal complete': 'Confirm goal complete',
-            'planner failed': 'Planner failure', 'planner unavailable': 'Planner failure'}
+            'planner failed': 'Planner failure', 'planner unavailable': 'Planner failure',
+            'planner idle': 'Planner idle'}
 PRIORITY = {'Escalated failure': 'critical', 'Risk approval': 'high', 'Repaired code review': 'high',
             'Held by operator': 'medium', 'Publish or merge': 'normal', 'Merge': 'normal',
-            'Plan approval': 'high', 'Confirm goal complete': 'normal', 'Planner failure': 'high'}
+            'Plan approval': 'high', 'Confirm goal complete': 'normal', 'Planner failure': 'high',
+            'Planner idle': 'normal'}
 
 
 def queue(home, repo=None):
@@ -328,7 +330,7 @@ def _goal_proposals(con, goal_id):
     return out
 
 
-GOAL_ACTIONS = {'OPEN': ('abandon',), 'COMPLETE_PROPOSED': ('close', 'reopen', 'abandon')}
+GOAL_ACTIONS = {'OPEN': ('replan', 'abandon'), 'COMPLETE_PROPOSED': ('close', 'reopen', 'abandon')}
 
 
 def _decision(kind, action, repo, flag, ident):

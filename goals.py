@@ -87,6 +87,29 @@ def set_goal_state(con, goal_id, state, reviewer=None, note=None):
     return {'id': goal_id, 'state': state}
 
 
+def replan_goal(con, goal_id, reviewer, note, extra_runs=0):
+    """Owner's request to plan an OPEN goal again: the note is shown to the planner and the event changes the
+    goal digest, as a reopen does. extra_runs raises max_planner_runs; planner_runs is never reset."""
+    row = get_goal(con, goal_id)
+    if row['state'] != 'OPEN':
+        raise FactoryError(f'Goal {goal_id} is {row["state"]}; only an OPEN goal can be replanned')
+    reviewer = (reviewer or '').strip() or None
+    note = (note or '').strip() or None
+    if not (reviewer and note):
+        raise FactoryError('replan requires a nonempty reviewer and note')
+    if isinstance(extra_runs, bool) or not isinstance(extra_runs, int) or not 0 <= extra_runs <= 50:
+        raise FactoryError('extra-runs must be an integer from 0 to 50')
+    g = json.loads(row['goal_json'])
+    limit = g.get('max_planner_runs', DEFAULT_PLANNER_RUNS) + extra_runs
+    if limit > 50:
+        raise FactoryError(f'max_planner_runs would be {limit}; it must stay at most 50')
+    g['max_planner_runs'] = limit
+    con.execute('UPDATE goals SET goal_json=?,updated=? WHERE id=?', (json.dumps(g, sort_keys=True), time.time(), goal_id))
+    record(con, subject('goal', goal_id), 'OPEN', {'action': 'replan', 'reviewer': reviewer, 'note': note,
+                                                   'extra_runs': extra_runs, 'max_planner_runs': limit})
+    return {'id': goal_id, 'state': 'OPEN', 'planner_runs': row['planner_runs'], 'max_planner_runs': limit}
+
+
 def goal_view(row):
     return {'id': row['id'], 'state': row['state'], 'goal': json.loads(row['goal_json']),
             'planner_runs': row['planner_runs'], 'last_digest': row['last_digest']}

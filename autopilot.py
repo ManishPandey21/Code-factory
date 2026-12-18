@@ -150,19 +150,51 @@ def planning_items(con, c=None):
                  'configure.py --route planner=PROVIDER:MODEL:EFFORT (then autopilot plans the goal), '
                  f'or goal abandon --goal {gid} --reviewer "NAME" --note "..."', g['updated'])
             continue
-        last = None
+        reason = planner.eligible(con, gid)
+        limit = json.loads(g['goal_json']).get('max_planner_runs', goals.DEFAULT_PLANNER_RUNS)
+        spent = g['planner_runs'] >= limit
+        replan = (f'factory.py goal replan --goal {gid}' + (' --extra-runs 2' if spent else '')
+                  + ' --reviewer "NAME" --note "..."')
+        last = None  # the latest planner outcome, unless the owner has asked for a new plan since
         for e in con.execute('SELECT details, at FROM events WHERE ticket_id=? ORDER BY sequence DESC',
                              (subject('goal', gid),)):
             details = json.loads(e['details'])
-            if details.get('action') in ('planner_run', 'planner_failed'):
+            if details.get('action') in ('planner_failed', 'planner_result', 'planner_run', *planner.OWNER_REPLANS):
                 last = (details, e['at'])
                 break
-        if last and last[0].get('action') == 'planner_failed':
-            details, at = last
+        if last is None or (last[0]['action'] in planner.OWNER_REPLANS and not spent):
+            continue
+        details, at = last
+        if details['action'] == 'planner_failed':
             item(0, 'goal', gid, gid, g['state'], 'planner failed', objective,
-                 f'planner run {details.get("run")} failed: {details.get("error")}',
-                 f'factory.py goal show --goal {gid} (the planner waits until the goal changes; '
-                 f'goal abandon --goal {gid} --reviewer "NAME" --note "..." to stop)', at)
+                 f'planner run {details.get("run")} failed: {details.get("error")}'
+                 + (f'; planner budget spent: {g["planner_runs"]} of {limit} runs' if spent else ''),
+                 f'{replan} (the planner waits until the goal changes; or goal abandon --goal {gid} '
+                 '--reviewer "NAME" --note "..." to stop)', at)
+            continue
+        # A stall: the planner cannot run, and nothing approved or in flight will change the goal by itself.
+        busy = any(r['state'] in ('PENDING', 'RUNNING', 'REVIEWING', 'READY', 'AWAITING_HUMAN')
+                   for r, _ in planner._goal_tickets(con, gid))
+        if not spent and (reason is None or not reason.startswith('Nothing changed') or busy):
+            continue
+        if details['action'] == 'planner_result':
+            outcome = f'planner run {details.get("run")} proposed {details.get("proposed")}, {details.get("invalid")} invalid'
+            if details.get('first_invalid'):
+                outcome += f' (first: {details["first_invalid"]})'
+            if details.get('complete_ignored'):
+                outcome += f'; complete ignored: {details["complete_ignored"]}'
+        elif details['action'] == 'planner_run':
+            outcome = f'planner run {details.get("run")}: no outcome recorded'
+        else:
+            outcome = f'the owner asked for a new plan ({details["action"]})'
+        if spent:
+            outcome += (f'; planner budget spent: {g["planner_runs"]} of {limit} runs. The planner will not run '
+                        'again for this goal until you grant more runs.')
+        else:
+            outcome += '. The goal is OPEN and nothing approved or in flight will change it, so the planner waits.'
+        item(2, 'goal', gid, gid, g['state'], 'planner idle', objective, outcome,
+             f'{replan} (or add a ticket for goal {gid}, or goal abandon --goal {gid} --reviewer "NAME" --note "...")',
+             at)
     return items
 
 

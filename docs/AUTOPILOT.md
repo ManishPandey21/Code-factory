@@ -42,8 +42,8 @@ apply exactly as if you had typed it. The autopilot holds only `autopilot.lock`.
   SHAs, paths and numbers) are escalated, like ARTEX's fail-loop detector.
 - Retry errors that say to inspect first (partial publication, recovered stale work).
 - Spend beyond the attempt budget shared by `retry`/`repair` (at most three attempts).
-- Approve or reject a planner proposal, or close, reopen or abandon a goal. Only
-  `factory.py proposal approve|reject` and `factory.py goal close|reopen|abandon`,
+- Approve or reject a planner proposal, or close, reopen, replan or abandon a goal. Only
+  `factory.py proposal approve|reject` and `factory.py goal close|reopen|replan|abandon`,
   with `--reviewer` and `--note`, do that; `policy-approve` cannot.
 
 ## Goals and the planner
@@ -95,7 +95,20 @@ python factory.py goal reopen --repo /path/to/project --goal G --reviewer "NAME"
 
 A planner run that fails (timeout, crash, output that is not JSON or exceeds 64 KB,
 an unreadable planner skill) shows in the inbox as **planner failed** and is not
-retried until the goal changes.
+retried until the goal changes. A goal can also stall after a run that worked: every
+proposal was INVALID, nothing was proposed, a `complete` claim was ignored (no
+rationale, or valid proposals came with it), or the planner budget is spent. When
+nothing approved or in flight will change such a goal, the inbox lists it as
+**planner idle** with the last run's outcome. Either way, wake the planner with a
+note it will read, granting more runs when the budget is spent:
+
+```bash
+python factory.py goal replan --repo /path/to/project --goal G --reviewer "NAME" --note "..."
+python factory.py goal replan --repo /path/to/project --goal G --extra-runs 2 --reviewer "NAME" --note "..."
+```
+
+`replan` works on an OPEN goal only. It never resets `planner_runs`; `--extra-runs`
+raises the goal's `max_planner_runs` (at most 50).
 
 `commands.planner` is optional. Without it (or with a planner skill that cannot be
 read), autopilot skips the planner step, keeps building the goal's tickets, and

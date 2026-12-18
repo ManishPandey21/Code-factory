@@ -216,12 +216,14 @@ def main(argv=None):
         if name == 'run':
             p.add_argument('--limit', type=int, default=2)
     p = subs.add_parser('goal')
-    p.add_argument('goal_action', choices=('add', 'list', 'show', 'close', 'abandon', 'reopen'))
+    p.add_argument('goal_action', choices=('add', 'list', 'show', 'close', 'abandon', 'reopen', 'replan'))
     p.add_argument('--repo', required=True)
     p.add_argument('--file')
     p.add_argument('--goal')
     p.add_argument('--reviewer')
     p.add_argument('--note')
+    p.add_argument('--extra-runs', type=int, default=0,
+                   help='replan only: raise max_planner_runs by this many runs')
     p = subs.add_parser('proposal', help='list planner proposals, or approve or reject one as the owner')
     p.add_argument('proposal_action', choices=('list', 'approve', 'reject'))
     p.add_argument('--repo', required=True)
@@ -243,7 +245,7 @@ def main(argv=None):
 def goal_command(args, home):
     import goals
     sub = args.goal_action
-    if sub in ('show', 'close', 'abandon', 'reopen') and not args.goal:
+    if sub in ('show', 'close', 'abandon', 'reopen', 'replan') and not args.goal:
         raise FactoryError(f'goal {sub} requires --goal')
     if sub == 'list':
         with connect(home) as con:
@@ -267,6 +269,8 @@ def goal_command(args, home):
                 except (OSError, ValueError) as exc:
                     raise FactoryError(f'Cannot read goal file: {exc}') from exc
                 result = goals.add_goal(con, goals.validate_goal(g))
+            elif sub == 'replan':
+                result = goals.replan_goal(con, args.goal, args.reviewer, args.note, args.extra_runs)
             else:
                 state = {'close': 'CLOSED', 'abandon': 'ABANDONED', 'reopen': 'OPEN'}[sub]
                 result = goals.set_goal_state(con, args.goal, state, args.reviewer, args.note)

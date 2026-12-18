@@ -32,6 +32,7 @@ MAX_ERROR_CHARS = 500
 TICKET_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
 CLOSED_TICKET_STATES = ('MERGED', 'REJECTED')
 IN_FLIGHT = ('RUNNING', 'REVIEWING')
+OWNER_REPLANS = ('reopen', 'replan')  # owner goal events that wake the planner with a note
 
 
 def _has_table(con, name):
@@ -61,7 +62,7 @@ def _fingerprint(title, paths):
 def goal_digest(con, goal_id) -> str:
     """What the planner has seen: goal tickets and states, assets and status, exploration ids,
     proposals other than INVALID ones (an invalid answer must not wake the planner again), and the
-    goal's state and number of reopens (a reopened goal wakes the planner with the owner's note)."""
+    goal's state and number of reopens and replans (either wakes the planner with the owner's note)."""
     # Work in flight reads as PENDING: only settled outcomes change what the planner would see.
     tickets = sorted([row['id'], 'PENDING' if row['state'] in IN_FLIGHT else row['state']]
                      for row, _ in _goal_tickets(con, goal_id))
@@ -76,7 +77,7 @@ def goal_digest(con, goal_id) -> str:
             "SELECT id, state FROM proposals WHERE goal_id=? AND state!='INVALID'", (goal_id,)))
     goal = con.execute('SELECT state FROM goals WHERE id=?', (goal_id,)).fetchone()
     reopens = sum(1 for r in con.execute('SELECT details FROM events WHERE ticket_id=?', (subject('goal', goal_id),))
-                  if json.loads(r['details']).get('action') == 'reopen')
+                  if json.loads(r['details']).get('action') in OWNER_REPLANS)
     return config_hash({'tickets': tickets, 'assets': assets, 'exploration': exploration, 'proposals': proposals,
                         'state': goal['state'] if goal else None, 'reopens': reopens})
 
@@ -150,13 +151,13 @@ def planner_context(con, goal_id) -> dict:
             proposals.append({'id': r['id'], 'run': r['run'], 'state': r['state'], 'title': t.get('title'),
                               'paths': t.get('paths'), 'depends_on': t.get('depends_on'), 'reason': r['reason'],
                               'decided_by': r['decided_by'], 'note': r['note']})
-    reopen_notes = []
+    owner_notes = []
     for r in con.execute('SELECT details FROM events WHERE ticket_id=? ORDER BY sequence', (subject('goal', goal_id),)):
         details = json.loads(r['details'])
-        if details.get('action') == 'reopen':
-            reopen_notes.append({'reviewer': details.get('reviewer'), 'note': details.get('note')})
+        if details.get('action') in OWNER_REPLANS:
+            owner_notes.append({'action': details['action'], 'reviewer': details.get('reviewer'), 'note': details.get('note')})
     return {'tickets': tickets, 'assets': assets, 'exploration': exploration, 'proposals': proposals,
-            'reopen_notes': reopen_notes}
+            'owner_notes': owner_notes}
 
 
 def _capped(text, limit):
@@ -167,8 +168,8 @@ def _capped(text, limit):
 
 
 # The records, most important first, each part with its own share of MAX_CONTEXT_BYTES: ticket states,
-# then the owner's notes and the proposal decisions and invalid reasons, then what was tried, then assets.
-RECORD_PARTS = (('tickets', 12 * 1024), ('reopen_notes', 4 * 1024), ('proposals', 12 * 1024),
+# then the owner's reopen and replan notes and the proposal decisions and invalid reasons, then what was tried, then assets.
+RECORD_PARTS = (('tickets', 12 * 1024), ('owner_notes', 4 * 1024), ('proposals', 12 * 1024),
                 ('exploration', 8 * 1024), ('assets', 12 * 1024))
 
 
@@ -501,8 +502,18 @@ def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
     with connect(home) as con:
         valid, invalid = check_proposals(con, goal, result)
         rationale = result.get('complete_rationale')
-        complete = (result.get('complete') is True and isinstance(rationale, str) and bool(rationale.strip())
-                    and not valid)
+        ignored = None
+        if result.get('complete') is True:
+            if not isinstance(rationale, str) or not rationale.strip():
+                ignored = 'complete without a complete_rationale'
+            elif valid:
+                ignored = 'complete together with valid proposals'
+        complete = result.get('complete') is True and ignored is None
+        # The outcome, so a goal that stalls on it can be explained in the inbox.
+        record(con, subject('goal', goal_id), 'OPEN',
+               {'action': 'planner_result', 'run': run, 'proposed': len(valid), 'invalid': len(invalid),
+                'first_invalid': invalid[0]['reason'][:MAX_ERROR_CHARS] if invalid else None,
+                'complete': complete, 'complete_ignored': ignored})
         if complete:
             goals.set_goal_state(con, goal_id, 'COMPLETE_PROPOSED', note=rationale[:MAX_GOAL_TEXT])
     return {'run': run, 'proposed': [p['id'] for p in valid],

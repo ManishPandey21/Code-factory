@@ -20,6 +20,7 @@ function CategoryIcon({ category }: { category: string }) {
   if (category.startsWith('Repaired')) return <Wrench className={cn(cls, 'text-gate')} />;
   if (category === 'Plan approval') return <ClipboardList className={cn(cls, 'text-gate')} />;
   if (category === 'Planner failure') return <AlertOctagon className={cn(cls, 'text-gate')} />;
+  if (category === 'Planner idle') return <ClipboardList className={cn(cls, 'text-faint')} />;
   if (category === 'Confirm goal complete') return <Flag className={cn(cls, 'text-ok')} />;
   return <GitPullRequest className={cn(cls, 'text-ok')} />;
 }

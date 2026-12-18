@@ -12,7 +12,7 @@ import { Input, Kbd, Label, Textarea } from '@/components/ui/field';
 import { relativeTime, renderCommand, shellQuote } from '@/lib/utils';
 import { CopyBlock, type GateAction } from './action-dialog';
 
-type Decision = 'approve' | 'reject' | 'close' | 'reopen' | 'abandon';
+type Decision = 'approve' | 'reject' | 'close' | 'reopen' | 'replan' | 'abandon';
 
 const DECISION: Record<Decision, { title: string; body: string; note: string }> = {
   approve: {
@@ -34,6 +34,11 @@ const DECISION: Record<Decision, { title: string; body: string; note: string }> 
     title: 'Reopen goal',
     body: 'Sends the goal back to OPEN. The planner wakes again on the next autopilot round.',
     note: 'What is still missing? (the planner reads this)',
+  },
+  replan: {
+    title: 'Replan goal',
+    body: 'Asks the planner to plan this OPEN goal again on the next autopilot round, with your note. It does not reset the planner\'s run count: when the budget is spent, add --extra-runs N to the command to grant more runs.',
+    note: 'What should the planner do differently? (the planner reads this)',
   },
   abandon: {
     title: 'Abandon goal',
@@ -246,7 +251,7 @@ export function GoalGateDetail({ item, action, setAction }: { item: GateItem; ac
   const proposal = kind === 'proposal' ? goal.proposals.find((p) => p.id === ident) ?? null : null;
   if (kind === 'proposal' && !proposal) return <Empty icon={Inbox} title="Proposal not found" body={`Goal ${goal.id} has no proposal ${ident}.`} />;
   const commands: Partial<Record<Decision, DecisionCommand>> = proposal ? proposal.commands : goal.commands;
-  const order: Decision[] = proposal ? ['approve', 'reject'] : ['close', 'reopen', 'abandon'];
+  const order: Decision[] = proposal ? ['approve', 'reject'] : ['close', 'reopen', 'replan', 'abandon'];
   const available = order.filter((d) => commands[d]);
 
   return (
@@ -265,7 +270,10 @@ export function GoalGateDetail({ item, action, setAction }: { item: GateItem; ac
             <p className="text-sm font-medium text-ink">{item.need}</p>
             <p className="mt-1 whitespace-pre-wrap text-[13px] leading-relaxed text-muted">{item.detail}</p>
             {item.need === 'planner failed' && (
-              <p className="mt-2 text-xs leading-relaxed text-faint">The run counted against the goal&apos;s budget. The planner runs again only after the goal changes.</p>
+              <p className="mt-2 text-xs leading-relaxed text-faint">The run counted against the goal&apos;s budget. The planner runs again only after the goal changes; Replan changes it.</p>
+            )}
+            {item.need === 'planner idle' && (
+              <p className="mt-2 text-xs leading-relaxed text-faint">The goal is OPEN but the planner will not run again by itself. Replan it with a note, add a ticket for it, or abandon it.</p>
             )}
           </div>
           <GoalSection goal={goal} />
@@ -312,6 +320,7 @@ export function GoalGateDetail({ item, action, setAction }: { item: GateItem; ac
           <>
             <Button variant="approve" disabled={!commands.close} onClick={() => setDecision('close')}><CheckCheck className="size-4" /> Close goal <Kbd>A</Kbd></Button>
             <Button variant="reject" disabled={!commands.reopen} onClick={() => setDecision('reopen')}><RotateCcw className="size-4" /> Reopen <Kbd>R</Kbd></Button>
+            <Button variant="reject" disabled={!commands.replan} onClick={() => setDecision('replan')}><RotateCcw className="size-4" /> Replan</Button>
             <Button variant="escalate" disabled={!commands.abandon} onClick={() => setDecision('abandon')}><Ban className="size-4" /> Abandon <Kbd>E</Kbd></Button>
           </>
         )}

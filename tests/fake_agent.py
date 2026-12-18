@@ -33,6 +33,8 @@ if mode == 'planner':
     complete = 'COMPLETE' in objective and done and not proposals
     result = {'goal': gid, 'proposals': proposals, 'complete': complete,
               'complete_rationale': 'All goal tickets are merged: ' + ', '.join(t['id'] for t in records['tickets']) if complete else None}
+    if 'BARE_CLAIM' in objective:  # claims completion without the rationale the controller requires
+        result.update(complete=True, complete_rationale=None)
     Path(result_path).write_text('this is not JSON' if 'GARBAGE' in objective else json.dumps(result), encoding='utf-8')
 elif mode == 'builder':
     time.sleep(.35)

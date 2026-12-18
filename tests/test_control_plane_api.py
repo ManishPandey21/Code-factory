@@ -349,8 +349,9 @@ class GoalConsole(unittest.TestCase):
                                                     '--id', 'G-B', '--reviewer', '{reviewer}', '--note', '{note}'])
         self.assertEqual(p['commands']['reject'][2:4], ['proposal', 'reject'])
         self.assertNotIn('approve', {x['id']: x for x in detail['proposals']}['G-A']['commands'])
-        self.assertEqual(list(detail['commands']), ['abandon'])  # an OPEN goal can only be abandoned by a person
+        self.assertEqual(list(detail['commands']), ['replan', 'abandon'])  # a person replans or abandons an OPEN goal
         self.assertEqual(detail['commands']['abandon'][2:4], ['goal', 'abandon'])
+        self.assertEqual(detail['commands']['replan'][2:4], ['goal', 'replan'])
 
     def test_roster_lists_planner_runs(self):
         self.add_goal('G')
