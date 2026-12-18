@@ -114,10 +114,10 @@ def planner_context(con, goal_id) -> dict:
                for row, t in _goal_tickets(con, goal_id)]
     assets = [dict(r) for r in con.execute(
         "SELECT id, ticket_id, kind, name, path, source, status FROM assets WHERE goal_id=? AND status IN ('merged','candidate') "
-        'ORDER BY id', (goal_id,))]
+        "ORDER BY status='candidate', id", (goal_id,))]  # merged first
     exploration = [dict(r) for r in con.execute(
-        'SELECT id, ticket_id, attempt, outcome, verdict, fingerprint, summary FROM exploration WHERE goal_id=? ORDER BY id',
-        (goal_id,))]
+        'SELECT id, ticket_id, attempt, outcome, verdict, fingerprint, summary FROM exploration WHERE goal_id=? '
+        'ORDER BY id DESC', (goal_id,))]  # newest first
     proposals = []
     if _has_table(con, 'proposals'):
         for r in con.execute("SELECT * FROM proposals WHERE goal_id=? AND state IN ('PROPOSED','REJECTED','INVALID') "
@@ -146,6 +146,55 @@ def _capped(text, limit):
     return data[:limit].decode('utf-8', 'ignore') + '\n[truncated]'
 
 
+# The records, most important first, each part with its own share of MAX_CONTEXT_BYTES: ticket states,
+# then the owner's notes and the proposal decisions and invalid reasons, then what was tried, then assets.
+RECORD_PARTS = (('tickets', 12 * 1024), ('reopen_notes', 4 * 1024), ('proposals', 12 * 1024),
+                ('exploration', 8 * 1024), ('assets', 12 * 1024))
+
+
+def _row(row):
+    return json.dumps(row, ensure_ascii=False)
+
+
+def _fit(rows, cap):
+    """The leading rows whose JSON lines fit in cap bytes, and the rows left out."""
+    used = 0
+    for i, row in enumerate(rows):
+        used += len(_row(row).encode('utf-8')) + 4
+        if used > cap:
+            return rows[:i], rows[i:]
+    return rows, []
+
+
+def _asset_summary(rows):
+    counts = {}
+    for r in rows:
+        tally = counts.setdefault(r.get('ticket_id'), {'ticket_id': r.get('ticket_id'), 'merged': 0, 'candidate': 0})
+        tally['merged' if r.get('status') == 'merged' else 'candidate'] += 1
+    return list(counts.values())
+
+
+def records_text(context: dict) -> str:
+    """The planner's records as one JSON object, one row per line, in priority order. A part past its share
+    keeps whole rows; what it leaves out is counted under "truncated" (assets also as counts per ticket)."""
+    shown, truncated = {}, {}
+    for key, cap in RECORD_PARTS:
+        rows = list(context.get(key) or [])
+        kept, rest = _fit(rows, cap)
+        if key == 'assets' and rest:
+            # A quarter of the share goes to counts per ticket of the rows left out.
+            kept, rest = _fit(rows, cap - cap // 4)
+            shown['assets_not_shown'], _ = _fit(_asset_summary(rest), cap // 4)
+        shown[key] = kept
+        if rest:
+            truncated[key] = f'[truncated] {len(rest)} of {len(rows)} {key} not shown'
+    parts = [' "truncated": ' + _row(truncated)] if truncated else []
+    for key, rows in shown.items():
+        body = ',\n'.join('  ' + _row(r) for r in rows)
+        parts.append(f' "{key}": [' + ('\n' + body + '\n ]' if rows else ']'))
+    return _capped('{\n' + ',\n'.join(parts) + '\n}', MAX_CONTEXT_BYTES)
+
+
 def planner_prompt(goal: dict, context: dict, skill_path=None) -> str:
     shown = dict(goal)
     shown['objective'] = str(goal.get('objective', ''))[:MAX_GOAL_TEXT]
@@ -172,8 +221,7 @@ def planner_prompt(goal: dict, context: dict, skill_path=None) -> str:
             prompt += skill_block(ROLE_SKILLS['planner'], skill_path)
         except (OSError, ValueError) as exc:
             raise FactoryError('Planner skill unavailable: ' + str(exc)) from exc
-    records_text = _capped(json.dumps(context, indent=1, sort_keys=True), MAX_CONTEXT_BYTES)
-    prompt += '\nRecords of this goal, written by the controller:\n' + fenced('GOAL_RECORDS', records_text)
+    prompt += '\nRecords of this goal, written by the controller:\n' + fenced('GOAL_RECORDS', records_text(context))
     return prompt
 
 

@@ -177,6 +177,35 @@ class PlannerUnitTests(unittest.TestCase):
             self.assertNotEqual(planner.goal_digest(con, 'G'), pending)
             self.assertIsNone(planner.eligible(con, 'G'))
 
+    def test_many_assets_never_push_out_tickets_notes_or_decisions(self):
+        for i in range(4):
+            self.add(ticket(f'G-{i}', [f'src/t{i}.py'], title=f'Ticket number {i}'), state='MERGED')
+        with records.connect(self.home) as con:
+            con.executemany("INSERT INTO assets(goal_id,ticket_id,head_sha,kind,name,path,source,status,at) "
+                            "VALUES('G',?,?,'symbol',?,?,'controller',?,0)",
+                            [(f'G-{i % 4}', 'a' * 40, f'function_with_a_long_name_{i}', f'src/package/module_{i}.py',
+                              'merged' if i % 2 else 'candidate') for i in range(300)])
+            for i in range(40):
+                con.execute("INSERT INTO exploration(goal_id,ticket_id,attempt,outcome,fingerprint,summary,at) "
+                            "VALUES('G','G-0',?,'BLOCKED','f',?,0)", (i, 'failure summary ' * 18))
+            con.execute("INSERT INTO proposals(id,goal_id,run,ticket_json,rationale,derived_from,state,decided_by,note,created) "
+                        "VALUES('G-OLD','G',1,?,'r','[]','REJECTED','human:ann','OWNER-REJECTION-NOTE',0)",
+                        (json.dumps(ticket('G-OLD', ['src/old.py'])),))
+            con.execute("INSERT INTO proposals(id,goal_id,run,ticket_json,rationale,derived_from,state,reason,created) "
+                        "VALUES('G-BAD','G',1,'{}','r','[]','INVALID','INVALID-REASON-TEXT',0)")
+            records.record(con, records.subject('goal', 'G'), 'OPEN',
+                           {'action': 'reopen', 'reviewer': 'ann', 'note': 'OWNER-REOPEN-NOTE'})
+            prompt = planner.planner_prompt(self.goal, planner.planner_context(con, 'G'))
+        for text in ('G-0', 'G-1', 'G-2', 'G-3', 'Ticket number 3', 'OWNER-REJECTION-NOTE', 'INVALID-REASON-TEXT',
+                     'OWNER-REOPEN-NOTE', '[truncated] ', 'of 300 assets not shown', '"assets_not_shown"'):
+            self.assertIn(text, prompt)
+        records_text = prompt[prompt.index('{', prompt.index('<<DATA GOAL_RECORDS ')):]
+        shown = json.JSONDecoder().raw_decode(records_text)[0]
+        self.assertEqual([t['id'] for t in shown['tickets']], ['G-0', 'G-1', 'G-2', 'G-3'])
+        self.assertEqual(shown['assets'][0]['status'], 'merged')  # merged rows before candidates
+        self.assertEqual(shown['exploration'][0]['attempt'], 39)  # newest first
+        self.assertLess(len(prompt.encode('utf-8')), planner.MAX_CONTEXT_BYTES + 8 * 1024)
+
     def test_prompt_puts_goal_json_first_and_fences_and_caps_text(self):
         goal = dict(self.goal, objective='O' * 5000 + ' END-OF-OBJECTIVE', acceptance=['A' * 3000])
         context = {'tickets': [{'id': 'X', 'title': 'x' * 60000, 'state': 'PENDING'}]}
