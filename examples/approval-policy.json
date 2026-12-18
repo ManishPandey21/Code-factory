@@ -1,0 +1,8 @@
+{
+  "approval_policy": {
+    "author": "Your name (the person accountable for this rule)",
+    "max_level": "medium",
+    "exclude_paths": ["**/auth/**", "auth/**", "**/migrations/**", "migrations/**", "**/payments/**"],
+    "note": "Routine medium-risk changes outside auth, migrations and payments may be signed off without me."
+  }
+}

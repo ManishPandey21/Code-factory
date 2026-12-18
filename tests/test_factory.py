@@ -1,4 +1,5 @@
 import json
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -212,6 +213,7 @@ if sys.argv[1:3]==['pr','list']:
 elif sys.argv[1:3]==['pr','create']:
     assert '--draft' in sys.argv
     assert not state.exists(), 'Duplicate PR creation'
+    Path('.git/fake-gh-body.md').write_text(Path(sys.argv[sys.argv.index('--body-file')+1]).read_text(encoding='utf-8'), encoding='utf-8')
     branch=sys.argv[sys.argv.index('--head')+1]
     head=subprocess.check_output(['git','rev-parse',branch],text=True).strip()
     state.write_text(json.dumps([{'url':'https://example.invalid/pull/1','isDraft':True,'headRefOid':head}]))
@@ -223,5 +225,20 @@ else:
             self.cli('publish','--ticket','A','--execute')
             self.cli('publish','--ticket','A','--execute')
         self.assertEqual(self.states()['A']['pr_url'],'https://example.invalid/pull/1')
+        body=(self.repo/'.git'/'fake-gh-body.md').read_text(encoding='utf-8')
+        anchor=re.search(r'--expect ([0-9]+:[0-9a-f]{64})',body).group(1)  # the chain head travels with the draft
+        self.assertIn('Ledger anchor',body)
+        self.assertTrue(json.loads(self.cli('ledger-verify','--expect',anchor).stdout)['anchor']['matched'])
+    def test_publish_refuses_a_broken_ledger_chain(self):
+        self.add('A');self.cli('run','--execute')
+        self.assertRegex(json.loads(self.cli('publish','--ticket','A').stdout.splitlines()[0])['ledger_anchor'],r'^[0-9]+:[0-9a-f]{64}$')
+        import sqlite3
+        ledger=sqlite3.connect(self.repo/'.git/infra-factory/ledger.sqlite3')
+        with ledger:
+            ledger.execute("UPDATE events SET details='{}' WHERE sequence=1")
+        ledger.close()
+        p=self.cli('publish','--ticket','A','--execute',code=2)
+        self.assertIn('hash chain is broken',p.stderr)
+        self.assertIn('#1 was edited',p.stderr)
 
 if __name__=='__main__': unittest.main()

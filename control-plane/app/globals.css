@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+/* Industrial dark palette: zinc surfaces, semantic status hues reserved for state. */
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, monospace;
+
+  --color-canvas: #09090b;      /* app background */
+  --color-panel: #111114;       /* primary surfaces */
+  --color-raised: #18181c;      /* hover / selected rows */
+  --color-line: #27272a;        /* hairlines */
+  --color-line-strong: #3f3f46;
+  --color-ink: #e4e4e7;         /* primary text */
+  --color-muted: #a1a1aa;       /* secondary text */
+  --color-faint: #71717a;       /* tertiary text */
+
+  --color-gate: #f59e0b;        /* waiting on a human */
+  --color-ok: #10b981;          /* passed / approved */
+  --color-fail: #f43f5e;        /* failed / rejected */
+  --color-live: #38bdf8;        /* in progress */
+
+  /* Chart marks on the panel surface (#111114). Validated with the dataviz
+     palette checker: lightness band, chroma, normal-vision and contrast pass;
+     amber/rose CVD separation is 7.7 (floor band), so charts pair it with
+     2px gaps, a legend, labels and a table view. Text never uses these. */
+  --color-chart-progress: #1fa3dc;
+  --color-chart-pass: #10b981;
+  --color-chart-human: #d98508;
+  --color-chart-fail: #f43f5e;
+  --color-chart-context: #52525b;
+  --color-chart-grid: #27272a;
+  --color-chart-axis: #3f3f46;
+}
+
+html { color-scheme: dark; }
+body { background: var(--color-canvas); color: var(--color-ink); font-family: var(--font-sans); }
+
+/* Thin scrollbars for dense panes. */
+* { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
+
+@keyframes heartbeat { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+.animate-heartbeat { animation: heartbeat 1.6s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) { .animate-heartbeat { animation: none; } }
+
+/* In-progress DAG nodes: a slow sky-blue glow, off for reduced motion (applied via motion-safe:). */
+@keyframes nodepulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(56 189 248 / 0); }
+  50% { box-shadow: 0 0 0 4px rgb(56 189 248 / 0.18); }
+}

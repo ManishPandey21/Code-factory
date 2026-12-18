@@ -142,6 +142,8 @@ def config(repo):
             raise FactoryError('Missing required review command: ' + role)
     from repair import validate_policy as validate_repair_policy
     validate_repair_policy(c.get('repair_policy'))
+    from approval_policy import validate as validate_approval_policy
+    validate_approval_policy(c.get('approval_policy'), policy)
     return c
 
 

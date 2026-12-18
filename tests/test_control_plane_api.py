@@ -1,0 +1,271 @@
+import http.client
+import json
+from pathlib import Path
+import sys
+import threading
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import control_plane_api as api
+from ledger_view import server
+from runtime import locations
+import test_approval_policy
+import test_assurance
+import test_factory
+
+
+class ControlPlaneApi(unittest.TestCase):
+    setUp = test_factory.FactoryTests.setUp
+    tearDown = test_factory.FactoryTests.tearDown
+    git = test_factory.FactoryTests.git
+    commit = test_factory.FactoryTests.commit
+    cli = test_factory.FactoryTests.cli
+    add = test_factory.FactoryTests.add
+    states = test_factory.FactoryTests.states
+    configure = test_assurance.AssuranceTests.configure
+    configure_policy = test_approval_policy.PolicyIntegration.configure_policy
+
+    def build(self):
+        """A, high risk: waits for a person. B, medium: approved by policy. C: escalated failure. D waits on B."""
+        self.configure_policy()
+        self.add('A'); self.add('B'); self.add('C', title='REPAIR ALWAYS'); self.add('D', depends=['B'])
+        self.cli('autopilot', '--execute')
+        self.home_dir = locations(self.repo)[1]
+
+    def test_queue_roster_and_detail_reflect_the_ledger(self):
+        self.build()
+        states = {t: r['state'] for t, r in self.states().items()}
+        self.assertEqual(states, {'A': 'AWAITING_HUMAN', 'B': 'READY', 'C': 'BLOCKED', 'D': 'PENDING'})
+
+        items = {i['ticket']: i for i in api.queue(self.home_dir, self.repo)['items']}
+        self.assertEqual(items['C']['category'], 'Escalated failure')
+        self.assertEqual(items['C']['priority'], 'critical')
+        self.assertEqual(items['A']['category'], 'Risk approval')
+        self.assertIn('exceeds policy maximum', items['A']['detail'])
+        self.assertEqual(items['B']['category'], 'Publish or merge')
+        self.assertNotIn('D', items)  # waiting on a merge is not a human decision
+        self.assertEqual(api.queue(self.home_dir, self.repo)['items'][0]['ticket'], 'C')
+
+        roster = api.roster(self.home_dir, self.repo)
+        agents = {a['key']: a for a in roster['agents']}
+        self.assertEqual(agents['backend']['kind'], 'builder')
+        self.assertEqual(agents['backend']['assigned'], ['A', 'B', 'C', 'D'])
+        self.assertEqual(agents['reviewer_security']['assigned'], ['A'])
+        self.assertIn('B', agents['risk_assessor']['assigned'])
+        self.assertTrue(all(a['status'] == 'idle' for a in roster['agents']))
+        self.assertEqual(roster['subagent_budget'], 0)
+        self.assertEqual(roster['controller'][1]['last_event']['event'], 'stop')
+
+        a = api.ticket_detail(self.home_dir, self.repo, 'A')
+        self.assertEqual(a['risk']['level'], 'high')
+        self.assertIn('A.py', a['diff']['patch'])
+        self.assertEqual(set(a['review']['lenses']), {'standards', 'spec', 'security'})
+        self.assertTrue(a['review']['lenses']['spec']['checks'])
+        self.assertIn('builder.log', a['logs']['tails'])
+        approve = a['commands']['approve']
+        self.assertEqual(approve[2:4], ['approve', '--repo'])
+        self.assertIn(a['head'], approve); self.assertIn(a['risk']['digest'], approve)
+        self.assertIn('{reviewer}', approve)
+        b = api.ticket_detail(self.home_dir, self.repo, 'B')
+        self.assertEqual(b['approval']['decided_by'], 'policy')
+        self.assertNotIn('approve', b['commands'])
+        self.assertIn('retry', api.ticket_detail(self.home_dir, self.repo, 'C')['commands'])
+        with self.assertRaises(KeyError):
+            api.ticket_detail(self.home_dir, self.repo, 'NOPE')
+
+    def test_graph_layers_dependencies_and_names_who_holds_each_ticket(self):
+        self.build()
+        self.cli('hold', '--ticket', 'D', '--hold-version', '0', '--reason', 'compliance')
+        g = api.graph(self.home_dir, self.repo)
+        nodes = {n['id']: n for n in g['nodes']}
+        self.assertEqual({k: n['layer'] for k, n in nodes.items()}, {'A': 0, 'B': 0, 'C': 0, 'D': 1})
+        self.assertEqual(g['edges'], [{'from': 'B', 'to': 'D', 'met': False, 'known': True}])
+        self.assertEqual(nodes['D']['unmet'], ['B'])  # READY is not merged: the dispatcher's rule
+        self.assertEqual({k: n['phase'] for k, n in nodes.items()},
+                         {'A': 'blocked', 'B': 'done', 'C': 'blocked', 'D': 'blocked'})  # a hold is blocked on a human
+        self.assertEqual(nodes['A']['holder']['kind'], 'human')
+        self.assertEqual(nodes['C']['holder']['reason'], 'diagnose')
+        self.assertEqual((nodes['D']['holder']['kind'], nodes['D']['hold_reason']), ('human', 'compliance'))
+        self.assertIn('reviewer_security', nodes['A']['agents'])
+        self.assertEqual(nodes['B']['verdicts']['spec'], 'PASS')
+
+    def test_floor_counts_state_changes_inside_the_window_only(self):
+        self.build()
+        self.cli('hold', '--ticket', 'D', '--hold-version', '0', '--reason', 'compliance')
+        f = api.floor(self.home_dir, self.repo, window=3600)
+        t = f['throughput']
+        self.assertEqual((t['ready'], t['merged'], t['first_pass']), (1, 0, 1))  # B, policy-approved, never blocked
+        self.assertEqual(t['failed'], 1)  # C
+        self.assertEqual(t['human_wait_samples'], 1)  # B left AWAITING_HUMAN; A is still waiting
+        self.assertIsNone(t['median_merge_wait_seconds'])  # nothing merged: no number, not zero
+        self.assertGreaterEqual(t['median_lead_seconds'], 0)
+        self.assertEqual(len(f['series']), 12)
+        self.assertEqual(sum(b['passed'] for b in f['series']), 1)
+        self.assertEqual(sum(b['to_human'] for b in f['series']), 2)  # A and B
+        self.assertEqual(f['wip'], {'AWAITING_HUMAN': 1, 'READY': 1, 'BLOCKED': 1, 'HELD': 1})
+        self.assertEqual(f['waiting_on_human']['count'], 4)
+        self.assertGreaterEqual(f['waiting_on_human']['oldest_seconds'], 0)
+        self.assertNotIn(('D', 'PENDING'), [(e['ticket'], e['state']) for e in f['recent'] if e['previous'] == 'PENDING'])
+        self.assertEqual(f['heartbeat']['autopilot_last']['event'], 'stop')
+
+        later = api.floor(self.home_dir, self.repo, now=f['now'] + 7200, window=3600)
+        self.assertEqual(later['throughput']['ready'], 0)
+        self.assertEqual(sum(b['passed'] + b['failed'] + b['to_human'] for b in later['series']), 0)
+        self.assertGreater(later['waiting_on_human']['oldest_seconds'], 7000)  # A has waited over two hours
+        with self.assertRaises(ValueError):
+            api.floor(self.home_dir, self.repo, window=60)
+
+    def test_audit_attributes_filters_pages_and_checks_integrity(self):
+        import shutil, sqlite3
+        self.build()
+        self.cli('hold', '--ticket', 'D', '--hold-version', '0', '--reason', 'compliance')
+        full = api.audit(self.home_dir, self.repo)
+        self.assertEqual(full['matched'], full['total'])
+        self.assertEqual([e['sequence'] for e in full['events']], sorted((e['sequence'] for e in full['events']), reverse=True))
+        approve = [e for e in full['events'] if e['type'] == 'approve']
+        self.assertEqual([(e['ticket'], e['actor']) for e in approve], [('B', 'policy')])
+        hold = [e for e in full['events'] if e['type'] == 'hold'][0]
+        self.assertEqual((hold['ticket'], hold['actor'], hold['summary']), ('D', 'operator', 'hold: compliance'))
+        self.assertTrue(any(e['actor'].startswith('reviewers:') and 'security' in e['actor'] for e in full['events']))
+        self.assertEqual({e['ticket'] for e in api.audit(self.home_dir, self.repo, ticket='C')['events']}, {'C'})
+        self.assertEqual(api.audit(self.home_dir, self.repo, q='compliance')['matched'], 1)
+        self.assertTrue(all(e['actor'].startswith('reviewers') for e in api.audit(self.home_dir, self.repo, actor='reviewers')['events']))
+        first = api.audit(self.home_dir, self.repo, limit=3)
+        second = api.audit(self.home_dir, self.repo, limit=3, before=first['next_before'])
+        self.assertEqual(len(first['events']), 3)
+        self.assertLess(second['events'][0]['sequence'], first['events'][-1]['sequence'])
+        self.assertTrue(all(c['ok'] for c in full['integrity']['checks']))
+        self.assertTrue(full['integrity']['tamper_evident'])
+        head = full['integrity']['digest_through'], full['integrity']['digest']
+        self.assertEqual(head[0], full['total'])
+        verified = self.cli('ledger-verify', '--expect', f'{head[0]}:{head[1]}')
+        self.assertTrue(json.loads(verified.stdout)['anchor']['matched'])
+        listed = [e for e in full['events'] if e['type'] == 'approve'][0]
+        self.assertIn('expand the event', listed['details']['review_json'])  # pages stay small
+        one = api.audit_event(self.home_dir, listed['sequence'])
+        self.assertEqual(one['details']['review_json']['human_approval']['decided_by'], 'policy')
+        with self.assertRaises(KeyError):
+            api.audit_event(self.home_dir, 10_000)
+
+        ledger = sqlite3.connect(self.home_dir / 'ledger.sqlite3')
+        with ledger:  # an edited row passes the consistency checks; the hash chain catches it
+            ledger.execute("UPDATE events SET details=? WHERE sequence=1", (json.dumps({'action': 'add', 'supersedes': ['X']}),))
+        edited = api.audit(self.home_dir, self.repo)['integrity']
+        chain = {c['id']: c for c in edited['checks']}['hash_chain']
+        self.assertFalse(chain['ok'])
+        self.assertIn('#1 was edited', chain['detail'])
+        self.assertFalse(edited['tamper_evident'])
+        self.assertTrue(all(c['ok'] for c in edited['checks'] if c['id'] != 'hash_chain'))
+        failed = self.cli('ledger-verify', code=1)
+        self.assertIn('#1 was edited', failed.stdout)
+        with ledger:
+            ledger.execute('DELETE FROM events WHERE sequence=2')
+            ledger.execute("UPDATE tickets SET state='MERGED' WHERE id='A'")
+        checks = {c['id']: c for c in api.audit(self.home_dir, self.repo)['integrity']['checks']}
+        ledger.close()
+        self.assertFalse(checks['sequence_contiguous']['ok'])
+        self.assertIn('[2]', checks['sequence_contiguous']['detail'])
+        self.assertFalse(checks['states_match_events']['ok'])
+        self.assertFalse(checks['tickets_have_add_event']['ok'])  # B's add event was the one deleted
+
+    def test_worktrees_report_dirty_missing_and_earlier_attempts(self):
+        import shutil
+        self.build()
+        w = api.worktrees(self.home_dir, self.repo)
+        status = {x['ticket']: x['status'] for x in w['worktrees']}
+        self.assertEqual(status, {'A': 'retained', 'B': 'retained', 'C': 'retained'})
+        self.assertEqual([e['ticket'] for e in w['earlier_attempts']], ['C'])  # the first attempt, before repair
+        self.assertEqual(w['orphans'], [])
+        paths = {x['ticket']: Path(x['path']) for x in w['worktrees']}
+        (paths['A'] / 'stray.txt').write_text('left behind\n')
+        shutil.rmtree(paths['B'])
+        status = {x['ticket']: (x['status'], x['dirty_files']) for x in api.worktrees(self.home_dir, self.repo)['worktrees']}
+        self.assertEqual(status['A'], ('dirty', 1))
+        self.assertEqual(status['B'][0], 'missing')
+
+    def test_runs_rebuild_agent_runs_from_retained_logs(self):
+        import os
+        self.build()
+        data = api.runs(self.home_dir, self.repo)
+        by = {}
+        for r in data['runs']:
+            by.setdefault((r['ticket'], r['role'], r['lens']), []).append(r)
+        self.assertEqual(len(by[('C', 'builder', None)]), 2)  # first attempt, then the repair attempt
+        self.assertEqual({r['verdict'] for r in by[('C', 'review', 'spec')]}, {'CHANGES_REQUIRED'})
+        self.assertEqual(by[('A', 'review', 'security')][0]['agent'], 'reviewer_security')
+        self.assertEqual(by[('A', 'builder', None)][0]['agent'], 'backend')
+        self.assertTrue(all(r['status'] == 'finished' and r['seconds'] >= 0 for r in data['runs']))
+        self.assertNotIn(('D', 'builder', None), by)  # never dispatched
+        commands = {i['command'] for i in data['invocations']}
+        self.assertTrue({'add', 'autopilot', 'run'} <= commands)
+        self.assertTrue(all(i['outcome'] in ('ok', 'failed', 'error', 'interrupted', 'running', 'no_finish') for i in data['invocations']))
+
+        run = by[('C', 'builder', None)][-1]
+        tail = api.run_log(self.home_dir, run['directory'], 'builder', 'prompt')
+        self.assertIn('REPAIR ALWAYS', tail['text'])
+        directory = self.home_dir / 'logs' / run['directory']
+        (directory / 'builder-result.json').unlink()  # C is BLOCKED, so a missing result is not "running"
+        status = {r['id']: r['status'] for r in api.runs(self.home_dir, self.repo)['runs']}
+        self.assertEqual(status[run['id']], 'no_result')
+
+        (directory / 'risk.log').unlink()
+        os.symlink('/etc/hostname', directory / 'risk.log')
+        (directory / 'risk-result.json').unlink()
+        os.symlink('/etc/hostname', directory / 'risk-result.json')
+        risk = [r for r in api.runs(self.home_dir, self.repo)['runs'] if r['directory'] == run['directory'] and r['role'] == 'risk']
+        self.assertEqual((risk[0]['status'], set(risk[0]['files'])), ('no_result', {'prompt'}))  # links ignored
+        for bad in [('..', 'risk', 'log'), (run['directory'], '../../ledger', 'log'), (run['directory'], 'risk', 'db')]:
+            with self.assertRaises(ValueError):
+                api.run_log(self.home_dir, *bad)
+        with self.assertRaises(KeyError):  # a symlink out of the log directory is not followed
+            api.run_log(self.home_dir, run['directory'], 'risk', 'log')
+        detail_logs = api.ticket_detail(self.home_dir, self.repo, 'C')['logs']
+        self.assertIn('builder-prompt.txt', detail_logs['tails'])
+        self.assertNotIn('risk.log', detail_logs['tails'])  # the ticket view does not follow it either
+        self.assertNotIn('risk.log', {f['name'] for f in detail_logs['files']})
+
+        earlier = by[('C', 'builder', None)][0]['directory']
+        self.assertNotEqual(earlier, run['directory'])
+        moved = self.home_dir / 'moved-attempt'
+        (self.home_dir / 'logs' / earlier).rename(moved)
+        os.symlink(moved, self.home_dir / 'logs' / earlier, target_is_directory=True)
+        builders = [r for r in api.runs(self.home_dir, self.repo)['runs'] if (r['ticket'], r['role']) == ('C', 'builder')]
+        self.assertEqual([r['directory'] for r in builders], [run['directory']])  # linked directory skipped
+
+    def test_http_routes_are_loopback_only_and_read_only(self):
+        self.build()
+        before = self.states()
+        httpd = server(self.home_dir, 0, repo=self.repo)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            port = httpd.server_port
+            def get(path, host=None):
+                con = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+                con.request('GET', path, headers={'Host': host or f'127.0.0.1:{port}'})
+                response = con.getresponse()
+                return response.status, json.loads(response.read())
+            self.assertEqual(get('/api/agents')[0], 200)
+            status, data = get('/api/queue')
+            self.assertEqual((status, data['items'][0]['ticket']), (200, 'C'))
+            self.assertEqual(get('/api/ticket?id=A')[1]['id'], 'A')
+            self.assertEqual(len(get('/api/graph')[1]['nodes']), 4)
+            self.assertEqual(len(get('/api/floor?window=604800')[1]['series']), 28)
+            self.assertEqual(get('/api/floor?window=5')[0], 400)
+            self.assertEqual(get('/api/audit?limit=2&type=add')[1]['events'][0]['type'], 'add')
+            self.assertEqual(get('/api/audit?before=x')[0], 400)
+            self.assertEqual(get('/api/audit?sequence=1')[1]['type'], 'add')
+            self.assertEqual(get('/api/audit?sequence=99999')[0], 404)
+            self.assertIn('worktrees', get('/api/worktrees')[1])
+            runs = get('/api/runs')[1]['runs']
+            self.assertTrue(runs)
+            self.assertEqual(get(f"/api/run-log?dir={runs[0]['directory']}&run={runs[0]['prefix']}&kind=prompt")[0], 200)
+            self.assertEqual(get('/api/run-log?dir=..&run=risk&kind=log')[0], 400)
+            self.assertEqual(get('/api/ticket?id=NOPE')[0], 404)
+            self.assertEqual(get('/api/queue', host='evil.example:80')[0], 403)
+        finally:
+            httpd.shutdown(); httpd.server_close()
+        self.assertEqual(self.states(), before)
+
+
+if __name__ == '__main__':
+    unittest.main()

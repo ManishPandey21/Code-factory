@@ -1,0 +1,294 @@
+// Shapes returned by the factory's read-only loopback API (ledger_view.py /
+// control_plane_api.py). Field names mirror the Python payloads exactly.
+
+export type TicketState =
+  | 'PENDING' | 'RUNNING' | 'REVIEWING' | 'READY' | 'AWAITING_HUMAN'
+  | 'BLOCKED' | 'MERGED' | 'REJECTED';
+
+export type Priority = 'critical' | 'high' | 'medium' | 'normal';
+
+export interface GateItem {
+  ticket: string;
+  state: TicketState;
+  need: string;
+  detail: string;
+  command: string | null;
+  category: string;
+  priority: Priority;
+  title: string;
+  role: 'backend' | 'frontend' | 'critical';
+  risk: string | null;
+  head: string | null;
+  attempts: number;
+  updated: number;
+}
+
+export interface QueueResponse { items: GateItem[] }
+
+export interface CheckCounts {
+  status: string;
+  total: number;
+  passed: number;
+  failed: number;
+  skipped: number;
+  tests?: { id: string; status: string }[];
+}
+
+export interface LensCheck {
+  id: string;
+  counts: CheckCounts | null;
+  negative_control: CheckCounts | null;
+}
+
+export interface Lens {
+  verdict: 'PASS' | 'CHANGES_REQUIRED' | 'INCONCLUSIVE' | null;
+  findings: unknown[];
+  reviewed_head: string | null;
+  checks: LensCheck[];
+  acceptance_tests: { acceptance: number; tests: { check: string; test: string }[] }[] | null;
+}
+
+export interface Approval {
+  head: string;
+  risk_digest: string;
+  reviewer: string;
+  note: string;
+  at: number;
+  decided_by?: 'policy';
+}
+
+export interface LedgerEvent {
+  sequence: number;
+  state: TicketState;
+  at: number;
+  details: Record<string, unknown>;
+}
+
+export interface JournalEvent {
+  at: number;
+  event: 'plan' | 'step' | 'stop';
+  action?: string;
+  ticket?: string;
+  returncode?: number;
+  detail?: string | null;
+  reason?: string;
+  round?: number;
+}
+
+export interface TicketSpec {
+  id: string;
+  title: string;
+  description: string;
+  acceptance: string[];
+  paths: string[];
+  depends_on: string[];
+  role: string;
+  spec?: Record<string, { impact?: string; acceptance?: string[]; not_applicable?: string }>;
+}
+
+export interface TicketDetail {
+  id: string;
+  state: TicketState;
+  ticket: TicketSpec;
+  attempts: number;
+  head: string | null;
+  base: string | null;
+  branch: string | null;
+  worktree: string | null;
+  error: string | null;
+  pr_url: string | null;
+  hold_reason: string | null;
+  hold_version: number;
+  review: { verdict: string | null; lenses: Record<string, Lens> };
+  risk: {
+    level: string | null;
+    requires_human: boolean | null;
+    assessor_requested_human: boolean | null;
+    rationale: string | null;
+    digest: string | null;
+  } | null;
+  approval: Approval | null;
+  diff: { files: string[]; stat: string; patch: string; truncated: boolean };
+  logs: { directory: string | null; files: { name: string; bytes: number }[]; tails: Record<string, string | null> };
+  events: LedgerEvent[];
+  autopilot: JournalEvent[];
+  commands: Partial<Record<'approve' | 'reject' | 'hold' | 'release' | 'retry' | 'publish', string[]>>;
+  not_instrumented: string[];
+}
+
+export interface Snapshot {
+  coordinator_locked: boolean;
+  recorded_at: number;
+  tickets: { id: string; state: TicketState; title: string }[];
+}
+
+export type Phase = 'pending' | 'in_progress' | 'blocked' | 'done' | 'failed';
+
+export interface Holder {
+  kind: 'human' | 'builder' | 'reviewer' | 'controller' | 'autopilot';
+  key: string;
+  reason: string;
+}
+
+export interface GraphNode {
+  id: string;
+  title: string;
+  role: string | null;
+  state: TicketState;
+  phase: Phase;
+  depends_on: string[];
+  unmet: string[];
+  attempts: number;
+  head: string | null;
+  risk: string | null;
+  verdicts: Record<string, string | null>;
+  held: boolean;
+  hold_reason: string | null;
+  pr_url: string | null;
+  error: string | null;
+  updated: number;
+  holder: Holder | null;
+  agents: string[];
+  needs_human: boolean;
+  layer: number;
+}
+
+export interface GraphEdge { from: string; to: string; met: boolean; known: boolean }
+
+export interface GraphResponse { nodes: GraphNode[]; edges: GraphEdge[]; configuration_loaded: boolean; not_instrumented: string[] }
+
+export type FloorWindow = 3600 | 86400 | 604800;
+
+export interface FloorBucket { start: number; passed: number; to_human: number; failed: number }
+
+export interface FloorResponse {
+  now: number;
+  window_seconds: FloorWindow;
+  bucket_seconds: number;
+  heartbeat: {
+    last_event_at: number | null;
+    controller_active: boolean;
+    autopilot_active: boolean;
+    autopilot_last: { at: number; event: string; reason?: string | null; rounds?: number | null; action?: string | null; ticket?: string | null } | null;
+  };
+  throughput: {
+    ready: number; merged: number; failed: number; first_pass: number;
+    median_lead_seconds: number | null; lead_samples: number;
+    median_merge_wait_seconds: number | null; merge_samples: number;
+    median_human_wait_seconds: number | null; human_wait_samples: number;
+  };
+  waiting_on_human: { count: number; oldest_seconds: number | null };
+  wip: Partial<Record<TicketState | 'HELD', number>>;
+  total_tickets: number;
+  series: FloorBucket[];
+  recent: { sequence: number; ticket: string; title: string | null; state: TicketState; previous: TicketState | null; at: number }[];
+  not_instrumented: string[];
+}
+
+export interface AuditEvent {
+  sequence: number;
+  ticket: string;
+  title: string | null;
+  state: TicketState;
+  previous: TicketState | null;
+  at: number;
+  type: string;
+  actor: string;
+  summary: string;
+  details: Record<string, unknown>;
+}
+
+export interface IntegrityCheck { id: string; ok: boolean; pending?: boolean; detail: string }
+
+export interface AuditResponse {
+  events: AuditEvent[];
+  matched: number;
+  total: number;
+  next_before: number | null;
+  facets: { type: Record<string, number>; actor: Record<string, number>; ticket: Record<string, number> };
+  integrity: {
+    checks: IntegrityCheck[];
+    events: number;
+    high_water: number;
+    digest: string;
+    digest_through: number;
+    tamper_evident: boolean;
+    chain: { status: 'sealed' | 'broken' | 'empty' | 'unsealed'; sealed: number; backfilled: number; problems: string[] };
+    note: string;
+  };
+}
+
+export interface AuditFilters { q: string; ticket: string; type: string; actor: string }
+
+export interface WorktreeStatus {
+  ticket: string;
+  title: string;
+  state: TicketState;
+  path: string;
+  branch: string | null;
+  recorded_head: string | null;
+  worktree_head: string | null;
+  exists: boolean;
+  registered: boolean;
+  dirty_files: number | null;
+  status: 'active' | 'retained' | 'dirty' | 'drifted' | 'missing' | 'prunable';
+}
+
+export interface WorktreesResponse {
+  worktrees: WorktreeStatus[];
+  earlier_attempts: { path: string; branch: string | null; head: string | null; ticket: string }[];
+  orphans: { path: string; branch: string | null; head: string | null }[];
+}
+
+export interface AgentRoute {
+  key: string;
+  kind: 'builder' | 'reviewer' | 'risk_assessor';
+  provider: string;
+  model: string | null;
+  effort: string | null;
+  active: string[];
+  assigned: string[];
+  status: 'active' | 'idle';
+}
+
+export interface AgentsResponse {
+  agents: AgentRoute[];
+  controller: { key: string; kind: string; status: 'active' | 'idle'; detail: string; last_event?: { at: number; event: string; reason?: string } | null }[];
+  subagent_budget: number;
+  configuration_loaded: boolean;
+  not_instrumented: string[];
+}
+
+export interface AgentRun {
+  id: string;
+  directory: string;
+  prefix: string;
+  ticket: string;
+  title: string | null;
+  current_attempt: boolean;
+  role: 'builder' | 'review' | 'risk';
+  lens: string | null;
+  agent: string;
+  started: number;
+  finished: number | null;
+  seconds: number | null;
+  status: 'finished' | 'running' | 'no_result';
+  verdict: string | null;
+  summary: string | null;
+  files: Partial<Record<'log' | 'prompt' | 'result', number>>;
+}
+
+export interface Invocation {
+  invocation: string;
+  command: string;
+  preview: boolean;
+  started?: number;
+  finished?: number;
+  seconds?: number;
+  exit_code?: number;
+  outcome: 'ok' | 'failed' | 'error' | 'interrupted' | 'running' | 'no_finish';
+}
+
+export interface RunsResponse { runs: AgentRun[]; invocations: Invocation[]; not_instrumented: string[]; timing_source: string }
+
+export interface RunLog { directory: string; prefix: string; kind: 'log' | 'prompt' | 'result'; bytes: number; truncated: boolean; modified: number; text: string }
