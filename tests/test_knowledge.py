@@ -132,6 +132,67 @@ class KnowledgeIntegration(unittest.TestCase):
         self.assertEqual(outcomes[0], 'READY')
         self.assertEqual(outcomes[-1], 'REJECTED')
 
+    def test_asset_status_follows_the_merged_head(self):
+        """READY at h1, a new attempt ends BLOCKED at h2, then the owner merges h2 by hand."""
+        self.add('A')
+        self.cli('run', '--execute')
+        h1 = self.states()['A']['head_sha']
+        home = locations(self.repo)[1]
+        with records.connect(home) as con:  # the next attempt's reviewer asks for changes
+            t = json.loads(con.execute("SELECT ticket FROM tickets WHERE id='A'").fetchone()[0])
+            con.execute("UPDATE tickets SET state='PENDING', ticket=? WHERE id='A'",
+                        (json.dumps(dict(t, title='REJECT fixture')),))
+        self.cli('run', '--execute', code=1)
+        row = self.states()['A']
+        h2 = row['head_sha']
+        self.assertEqual(row['state'], 'BLOCKED')
+        self.assertNotEqual(h1, h2)
+        by_head = lambda: {(a['head_sha'], a['status']) for a in self.rows('assets', 'A')}  # noqa: E731
+        # The new attempt withdrew h1's rows: the planner no longer sees them as a candidate.
+        self.assertEqual(by_head(), {(h1, 'withdrawn')})
+        self.git('merge', '--ff-only', '-q', h2)
+        self.cli('run', '--execute')
+        self.assertEqual(self.states()['A']['state'], 'MERGED')
+        # h2's assets were recorded on the merge and marked merged; h1's stay withdrawn.
+        self.assertEqual(by_head(), {(h1, 'withdrawn'), (h2, 'merged')})
+        with ledger(home) as con:
+            details = [json.loads(r['details']) for r in con.execute("SELECT details FROM events WHERE ticket_id='A'")]
+        moves = [(d['status'], d.get('head')) for d in details if d.get('action') == 'assets_status']
+        self.assertEqual(moves, [('withdrawn', None), ('merged', h2)])
+        self.cli('ledger-verify')
+
+    def test_merge_with_unrecordable_head_logs_failure_and_keeps_merge(self):
+        self.add('A')
+        home = locations(self.repo)[1]
+        with records.connect(home) as con:
+            con.execute("UPDATE tickets SET state='MERGED', base_sha='0000000', head_sha='1111111' WHERE id='A'")
+            row = dict(con.execute("SELECT * FROM tickets WHERE id='A'").fetchone())
+            self.assertEqual(knowledge.assets_merged(con, self.repo, row), 0)
+        self.assertEqual(self.states()['A']['state'], 'MERGED')
+        self.assertFalse(self.rows('assets', 'A'))
+        with ledger(home) as con:
+            last = json.loads(con.execute('SELECT details FROM events ORDER BY sequence DESC LIMIT 1').fetchone()[0])
+        self.assertEqual(last['action'], 'assets_failed')
+        self.cli('ledger-verify')
+
+    def test_new_candidate_withdraws_earlier_head_with_event(self):
+        self.add('A')
+        home = locations(self.repo)[1]
+        base = self.git('rev-parse', 'HEAD')
+        (self.repo / 'A.py').write_text('value = 1\n', encoding='utf-8')
+        self.commit()
+        head = self.git('rev-parse', 'HEAD')
+        row = {'id': 'A', 'ticket': '{}', 'base_sha': base, 'head_sha': head, 'review_json': None, 'handoff_json': None}
+        with records.connect(home) as con:
+            con.execute("INSERT INTO assets(ticket_id,head_sha,kind,name,source,status,at) "
+                        "VALUES('A','old','file','A.py','controller','candidate',0)")
+            knowledge.record_assets(con, self.repo, row)
+        self.assertEqual({(a['head_sha'], a['status']) for a in self.rows('assets', 'A')},
+                         {('old', 'withdrawn'), (head, 'candidate')})
+        with ledger(home) as con:
+            details = [json.loads(r['details']) for r in con.execute("SELECT details FROM events WHERE ticket_id='A'")]
+        self.assertIn({'action': 'assets_status', 'status': 'withdrawn', 'count': 1, 'reason': 'new candidate'}, details)
+
     def test_superseded_ticket_assets_withdrawn_and_exploration_recorded(self):
         self.add('A', title='REJECT fixture')
         self.cli('run', '--execute', code=1)

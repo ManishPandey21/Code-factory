@@ -176,6 +176,9 @@ def update(home, ticket_id, state, repair_request=None, **kwargs):
         con.execute('UPDATE tickets SET ' + ','.join(f'{k}=?' for k in values) + ' WHERE id=?', [*values.values(), ticket_id])
         record(con, ticket_id, state, kwargs)
         import knowledge
+        if state == 'RUNNING':
+            # A new attempt replaces the ticket's candidate: its earlier rows no longer describe it.
+            knowledge.set_asset_status(con, ticket_id, 'withdrawn')
         if state in knowledge.OUTCOMES:
             row = con.execute('SELECT * FROM tickets WHERE id=?', (ticket_id,)).fetchone()
             if row is not None:

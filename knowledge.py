@@ -161,8 +161,10 @@ def record_assets(con, repo: Path, row: dict) -> int:
     if isinstance(handoff, dict) and isinstance(handoff.get('interfaces'), list):
         found.extend(('interface', i, None, 'builder', None) for i in handoff['interfaces'] if isinstance(i, str))
     # Rows of an earlier candidate of the same ticket no longer describe what it offers.
-    con.execute("UPDATE assets SET status='withdrawn' WHERE ticket_id=? AND head_sha!=? AND status='candidate'",
-                (tid, head))
+    withdrawn = con.execute("UPDATE assets SET status='withdrawn' WHERE ticket_id=? AND head_sha!=? AND status='candidate'",
+                            (tid, head)).rowcount
+    if withdrawn:
+        _event(con, tid, {'action': 'assets_status', 'status': 'withdrawn', 'count': withdrawn, 'reason': 'new candidate'})
     goal, now = _goal_id(row), time.time()
     con.executemany('INSERT INTO assets(goal_id,ticket_id,head_sha,kind,name,path,source,status,evidence_sha256,at) '
                     "VALUES(?,?,?,?,?,?,?,'candidate',?,?)",
@@ -234,14 +236,40 @@ def record_exploration(con, row: dict, outcome: str):
 STATUS_FROM = {'merged': ('candidate',), 'candidate': ('merged',), 'withdrawn': ('candidate',)}
 
 
-def set_asset_status(con, ticket_id: str, status: str) -> int:
-    """Move a ticket's asset rows to status; one ledger event when any row changed."""
+def set_asset_status(con, ticket_id: str, status: str, head_sha: str | None = None) -> int:
+    """Move a ticket's asset rows (only those of head_sha, when given) to status; one ledger event when any
+    row changed."""
     sources = STATUS_FROM[status]
-    changed = con.execute(f"UPDATE assets SET status=? WHERE ticket_id=? AND status IN ({','.join('?' * len(sources))})",
-                          (status, ticket_id, *sources)).rowcount
+    sql = f"UPDATE assets SET status=? WHERE ticket_id=? AND status IN ({','.join('?' * len(sources))})"
+    args = [status, ticket_id, *sources]
+    if head_sha is not None:
+        sql, args = sql + ' AND head_sha=?', args + [head_sha]
+    changed = con.execute(sql, args).rowcount
     if changed:
-        _event(con, ticket_id, {'action': 'assets_status', 'status': status, 'count': changed})
+        details = {'action': 'assets_status', 'status': status, 'count': changed}
+        if head_sha is not None:
+            details['head'] = head_sha
+        _event(con, ticket_id, details)
     return changed
+
+
+def assets_merged(con, repo: Path, row: dict) -> int:
+    """A ticket recorded MERGED at row['head_sha'] (in the caller's transaction): that head's rows become merged.
+
+    A head with no rows yet (its attempt ended BLOCKED, or extraction failed) is recorded first; a failure
+    there is logged as assets_failed and never undoes the merge."""
+    from records import record
+    row = dict(row)
+    tid, head = row['id'], row['head_sha']
+    if not con.execute('SELECT 1 FROM assets WHERE ticket_id=? AND head_sha=?', (tid, head)).fetchone():
+        con.execute('SAVEPOINT merged_assets')
+        try:
+            record_assets(con, repo, row)
+        except Exception as exc:  # noqa: BLE001 - asset extraction is a record, not a gate
+            con.execute('ROLLBACK TO merged_assets')
+            record(con, tid, 'MERGED', {'action': 'assets_failed', 'error': f'{type(exc).__name__}: {exc}'[:300]})
+        con.execute('RELEASE merged_assets')
+    return set_asset_status(con, tid, 'merged', head_sha=head)
 
 
 def failed_approaches(con, ticket: dict, limit=10) -> list:

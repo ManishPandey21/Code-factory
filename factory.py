@@ -22,7 +22,7 @@ from verification_policy import validate_policy
 from runtime import ACTIVE, CLI_SLOTS, COMPLEXITIES, FactoryError, GIT_LOCK, MAX_ATTEMPTS, STOP, TransientError, VERIFY_LOCK, alive, assert_committed_scope, attempt_limit, changed_entries, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, kill_tree, locations, lock, overlap, protected, reserved, run_agent, scoped, within
 from records import add_ticket, connect, inherited_attempts, initialize_db, record, reject_dependency_cycle, update, validate_ticket
 from dispatch import builder_key, execute_ticket, reviewer_spec_for, routing_evidence, select_tickets, strict_routing
-from knowledge import set_asset_status
+from knowledge import assets_merged, set_asset_status
 from evidence import MANIFESTS, TEST_DIRS, acceptance_items, check_evidence_files, cold_checks, guard_verification_inputs, refuse_links, sha_file, toolchain_identity, validate_review_evidence, verification_sensitive, verify_candidate
 
 
@@ -539,13 +539,13 @@ def dispatch_command(args, repo, home):
                         if args.execute:
                             con.execute('UPDATE tickets SET state=?,updated=? WHERE id=?', ('MERGED', time.time(), row['id']))
                             record(con, row['id'], 'MERGED', {'action': 'ancestry', 'base': base})
-                            set_asset_status(con, row['id'], 'merged')
+                            assets_merged(con, repo, row)
                     elif p.returncode == 1 and row['state'] == 'MERGED':
                         row['state'] = 'READY'
                         if args.execute:
                             con.execute('UPDATE tickets SET state=?,updated=? WHERE id=?', ('READY', time.time(), row['id']))
                             record(con, row['id'], 'READY', {'action': 'ancestry', 'base': base})
-                            set_asset_status(con, row['id'], 'candidate')
+                            set_asset_status(con, row['id'], 'candidate', head_sha=row['head_sha'])
         if any(r['state'] in ('RUNNING', 'REVIEWING') for r in rows):
             raise FactoryError('Stale running tasks require explicit recover before another run')
         # Fail before any agent is paid for, not after the builder has finished.
