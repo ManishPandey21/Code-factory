@@ -72,6 +72,45 @@ def _reviewer_key(commands, ticket, lens):
     return 'reviewer_' + lens if 'reviewer_' + lens in commands else 'reviewer'
 
 
+def _lock_live(home, name):
+    """A lock file whose recorded owner is a running process on this host."""
+    import socket
+    from runtime import alive
+    try:
+        owner = json.loads((Path(home) / name).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return (Path(home) / name).exists()  # present but unreadable: being written, so treat it as live
+    if not isinstance(owner, dict):
+        return True
+    if owner.get('host') not in (None, socket.gethostname()):
+        return True  # another host's process cannot be probed from here
+    return alive(owner.get('pid'))
+
+
+def _in_flight_owned(home):
+    """True while a live factory or autopilot process owns RUNNING/REVIEWING tickets."""
+    return _lock_live(home, 'coordinator.lock') or _lock_live(home, 'autopilot.lock')
+
+
+def _review_lenses(repo, c, row):
+    """Lenses that review (or reviewed) this ticket: recorded ones, else what the policy selects for its diff."""
+    recorded = (row['review_json'] or {}).get('lenses')
+    if recorded:
+        return list(recorded)
+    if row['state'] != 'REVIEWING' or c is None:
+        return []
+    import review_policy
+    head, files = row['head_sha'], []
+    if repo is not None and head and SHA.fullmatch(head):
+        files = _git(repo, 'diff', '--no-renames', '--name-only', head + '^', head).split()
+    if not files:
+        files = list(row['ticket'].get('paths', []))
+    try:
+        return review_policy.lenses(c.get('review_policy', {}), files)
+    except Exception:  # noqa: BLE001 - an invalid policy shows no lenses rather than failing the view
+        return []
+
+
 def _journal(home, ticket=None, limit=40):
     path = Path(home) / 'autopilot' / 'journal.jsonl'
     if not path.is_file():
@@ -107,14 +146,16 @@ def roster(home, repo=None):
                 agents[builder]['assigned'].append(row['id'])
                 if state == 'RUNNING':
                     agents[builder]['active'].append(row['id'])
-        for lens in (review.get('lenses') or {}):
+        lenses = _review_lenses(repo, c, row)
+        for lens in lenses:
             key = _reviewer_key(commands, t, lens)
             if key in agents:
                 agents[key]['assigned'].append(row['id'])
-        if state == 'REVIEWING':
-            for key, agent in agents.items():
-                if agent['kind'] in ('reviewer', 'risk_assessor'):
-                    agent['active'].append(row['id'])
+                if state == 'REVIEWING' and row['id'] not in agents[key]['active']:
+                    agents[key]['active'].append(row['id'])
+        if (state == 'REVIEWING' and 'risk_assessor' in agents
+                and ((c or {}).get('review_policy') or {}).get('risk') is not None):
+            agents['risk_assessor']['active'].append(row['id'])
         if review.get('risk') and 'risk_assessor' in agents:
             agents['risk_assessor']['assigned'].append(row['id'])
     for agent in agents.values():
@@ -161,6 +202,11 @@ def queue(home, repo=None):
     memory = _memory(home)
     _, escalations = plan_round(rows, json.loads(json.dumps(memory)), attempt_limit=attempt_limit(c),
                                 can_repair=c.get('repair_policy') is not None, publish=False)
+    if _in_flight_owned(home):
+        # plan_round assumes no live step; while one owns the lock, in-flight tickets are being worked on.
+        for row in rows:
+            if row['state'] in ('RUNNING', 'REVIEWING') and row.get('hold_reason') is None:
+                escalations.pop(row['id'], None)
     by_id = {r['id']: r for r in rows}
     items = []
     for item in inbox(rows, escalations, {}, policy_notes(rows, memory)):
@@ -315,7 +361,7 @@ def graph(home, repo=None):
                 builder = builder_key(c, t)
             except Exception:  # noqa: BLE001 - a ticket the current config cannot route still shows
                 builder = None
-        reviewers = sorted({_reviewer_key(commands, t, lens) for lens in (review.get('lenses') or {})})
+        reviewers = sorted({_reviewer_key(commands, t, lens) for lens in _review_lenses(repo, c, row)})
         touched = [k for k in [builder, *reviewers, 'risk_assessor' if review.get('risk') else None] if k]
         unmet = [d for d in t.get('depends_on', []) if states.get(d) != 'MERGED']
         gate = waiting_on_human.get(row['id'])
