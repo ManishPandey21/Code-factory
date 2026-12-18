@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertOctagon, GitPullRequest, Hand, ShieldAlert, Wrench } from 'lucide-react';
+import { AlertOctagon, ClipboardList, Flag, GitPullRequest, Hand, ShieldAlert, Wrench } from 'lucide-react';
 import type { GateItem, Priority } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { cn, relativeTime } from '@/lib/utils';
@@ -18,6 +18,10 @@ function CategoryIcon({ category }: { category: string }) {
   if (category.startsWith('Risk')) return <ShieldAlert className={cn(cls, 'text-gate')} />;
   if (category.startsWith('Held')) return <Hand className={cn(cls, 'text-gate')} />;
   if (category.startsWith('Repaired')) return <Wrench className={cn(cls, 'text-gate')} />;
+  if (category === 'Plan approval') return <ClipboardList className={cn(cls, 'text-gate')} />;
+  if (category === 'Planner failure') return <AlertOctagon className={cn(cls, 'text-gate')} />;
+  if (category === 'Planner idle') return <ClipboardList className={cn(cls, 'text-faint')} />;
+  if (category === 'Confirm goal complete') return <Flag className={cn(cls, 'text-ok')} />;
   return <GitPullRequest className={cn(cls, 'text-ok')} />;
 }
 
@@ -48,12 +52,13 @@ export function GateQueue({
               </span>
               <span className="flex items-baseline gap-2">
                 <span className="font-mono text-xs text-faint">{item.ticket}</span>
-                <span className={cn('truncate text-[13px]', active ? 'text-ink' : 'text-ink/90')}>{item.title}</span>
+                <span className={cn('truncate text-[13px]', active ? 'text-ink' : 'text-ink/90')}>{item.title ?? '(untitled)'}</span>
               </span>
               <span className="flex flex-wrap items-center gap-1.5">
                 {item.risk && <Badge tone={item.risk === 'low' ? 'neutral' : 'gate'}>risk {item.risk}</Badge>}
                 {item.role === 'critical' && <Badge tone="fail">critical role</Badge>}
-                {item.attempts > 0 && <Badge>attempt {item.attempts}</Badge>}
+                {(item.attempts ?? 0) > 0 && <Badge>attempt {item.attempts}</Badge>}
+                {item.goal && <Badge tone="live">goal {item.goal}</Badge>}
               </span>
               <span className="line-clamp-2 text-xs leading-snug text-faint">{item.detail}</span>
             </button>

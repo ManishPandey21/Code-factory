@@ -8,19 +8,73 @@ export type TicketState =
 export type Priority = 'critical' | 'high' | 'medium' | 'normal';
 
 export interface GateItem {
+  /** A ticket id, or for goal and proposal decisions the same string as `subject`. */
   ticket: string;
-  state: TicketState;
+  /** Set only on goal and proposal decisions: `proposal:<id>` or `goal:<id>`. */
+  subject?: string;
+  /** The goal a goal or proposal decision belongs to. */
+  goal?: string;
+  state: TicketState | GoalState | ProposalState;
   need: string;
   detail: string;
   command: string | null;
   category: string;
   priority: Priority;
-  title: string;
-  role: 'backend' | 'frontend' | 'critical';
+  title: string | null;
+  role: 'backend' | 'frontend' | 'critical' | null;
   risk: string | null;
   head: string | null;
-  attempts: number;
+  attempts: number | null;
   updated: number;
+}
+
+export type GoalState = 'OPEN' | 'COMPLETE_PROPOSED' | 'CLOSED' | 'ABANDONED';
+export type ProposalState = 'PROPOSED' | 'APPROVED' | 'REJECTED' | 'INVALID';
+
+/** A person's decision template; {reviewer} and {note} are filled in by the UI. */
+export type DecisionCommand = string[];
+
+export interface Proposal {
+  id: string;
+  goal_id: string;
+  run: number;
+  state: ProposalState;
+  ticket: (TicketSpec & { goal?: string; supersedes?: string[] }) | null;
+  rationale: string;
+  /** Record references: `asset:<n>`, `exploration:<n>` or `ticket:<id>`. */
+  derived_from: string[];
+  reason: string | null;
+  decided_by: string | null;
+  note: string | null;
+  created: number;
+  decided: number | null;
+  supersedes: { id: string; title: string | null; state: TicketState; error: string | null }[];
+  commands: Partial<Record<'approve' | 'reject', DecisionCommand>>;
+}
+
+/** What a merged or ready candidate added, recorded by the controller from evidence. */
+export interface GoalAsset {
+  id: number; goal_id: string | null; ticket_id: string; head_sha: string;
+  kind: string; name: string; path: string | null; source: string; status: string; at: number;
+}
+
+/** What an attempt tried and how it ended, recorded by the controller. */
+export interface GoalExploration {
+  id: number; goal_id: string | null; ticket_id: string; attempt: number; head_sha: string | null;
+  outcome: string; verdict: string | null; fingerprint: string; summary: string; at: number;
+}
+
+export interface GoalDetail {
+  id: string;
+  goal: { id: string; objective: string; acceptance: string[]; paths: string[]; [key: string]: unknown };
+  state: GoalState;
+  planner_runs: number;
+  last_digest: string | null;
+  tickets: { id: string; title: string | null; state: TicketState; attempts: number }[];
+  assets: GoalAsset[];
+  exploration: GoalExploration[];
+  proposals: Proposal[];
+  commands: Partial<Record<'close' | 'reopen' | 'replan' | 'abandon', DecisionCommand>>;
 }
 
 export interface QueueResponse { items: GateItem[] }
@@ -151,11 +205,43 @@ export interface GraphNode {
   agents: string[];
   needs_human: boolean;
   layer: number;
+  goal: string | null;
 }
 
-export interface GraphEdge { from: string; to: string; met: boolean; known: boolean }
+/** A planner proposal still waiting on the owner. Not a ticket until approved. */
+export interface ProposalNode {
+  id: string;
+  kind: 'proposal';
+  goal: string;
+  state: 'PROPOSED';
+  title: string | null;
+  role: string | null;
+  depends_on: string[];
+  rationale: string;
+  run: number;
+  created: number;
+  layer: number;
+}
 
-export interface GraphResponse { nodes: GraphNode[]; edges: GraphEdge[]; configuration_loaded: boolean; not_instrumented: string[] }
+export interface GraphGoal {
+  id: string;
+  state: GoalState;
+  objective: string | null;
+  planner_runs: number;
+  tickets: string[];
+  proposals: string[];
+}
+
+export interface GraphEdge { from: string; to: string; met: boolean; known: boolean; proposed?: boolean }
+
+export interface GraphResponse {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  goals: GraphGoal[];
+  proposals: ProposalNode[];
+  configuration_loaded: boolean;
+  not_instrumented: string[];
+}
 
 export type FloorWindow = 3600 | 86400 | 604800;
 
@@ -240,15 +326,26 @@ export interface WorktreesResponse {
   orphans: { path: string; branch: string | null; head: string | null }[];
 }
 
+export interface PlannerRun {
+  goal: string;
+  run: number;
+  at: number;
+  outcome: 'ran' | 'failed';
+  error: string | null;
+  proposals: string[];
+}
+
 export interface AgentRoute {
   key: string;
-  kind: 'builder' | 'reviewer' | 'risk_assessor';
+  kind: 'builder' | 'reviewer' | 'risk_assessor' | 'planner';
   provider: string;
   model: string | null;
   effort: string | null;
   active: string[];
   assigned: string[];
   status: 'active' | 'idle';
+  /** The planner only: its counted runs, from the goal ledger events. */
+  runs?: PlannerRun[];
 }
 
 export interface AgentsResponse {

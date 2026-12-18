@@ -13,9 +13,10 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ['3.10', '3.14']
     runs-on: ${{ matrix.os }}
-    # The suite runs real git worktrees and agent fixtures; a slow Windows runner
-    # needs ~45 min for it (27 min on a typical one), so 35 min cancelled green runs.
-    timeout-minutes: 60
+    # The suite runs real git worktrees and agent fixtures. With the goal, planner and
+    # knowledge tests a slow Windows runner needs ~58 min (3473 s measured), so 60 min
+    # cancelled green runs; 35 min did before that.
+    timeout-minutes: 90
     env:
       PYTHONUTF8: '1'
     steps:

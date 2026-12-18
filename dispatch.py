@@ -12,6 +12,8 @@ import review_policy
 from egm import validate_handoff
 from verification_policy import validate_policy, validate_spec
 from cold_workspace import clone_candidate
+from handoff import read_handoff
+from knowledge import record_assets
 
 from runtime import FactoryError, GIT_LOCK, VERIFY_LOCK, assert_committed_scope, attempt_limit, config, config_hash, diff_paths, dirty, git, overlap, reserved, run_agent, scoped, worktree_root
 from records import connect, record, update
@@ -85,11 +87,11 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
             raise FactoryError('Maximum attempt budget reached: ' + str(attempt_limit(c)))
         update(home, tid, 'RUNNING', repair_request=repair_request, branch=branch, worktree=str(work), base_sha=base,
                owner_pid=os.getpid(), owner_host=socket.gethostname(), error=None, config_hash=config_hash(c),
-               attempts=previous['attempts'] + 1, head_sha=None, review_json=None, checks_json=None, pr_url=None)
+               attempts=previous['attempts'] + 1, head_sha=None, review_json=None, checks_json=None, pr_url=None, handoff_json=None)
         with GIT_LOCK:
             git(repo, 'worktree', 'add', '-b', branch, str(work), base)
         builder_spec = c['commands'][builder_key(c, ticket)]
-        prompt = builder_prompt(c, ticket, previous, home, repair, builder_spec)
+        prompt = builder_prompt(c, ticket, previous, home, repair, builder_spec, repo=repo)
         run_agent(builder_spec, work, logs / 'builder-prompt.txt', logs / 'builder-result.json',
                   logs / 'builder.log', c['timeout_seconds'], prompt)
         builder_routing = routing_evidence(logs / 'builder-result.json', builder_spec)
@@ -97,6 +99,11 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
             with connect(home) as con:
                 record(con, tid, 'RUNNING', {'action': 'builder_routing', 'command': builder_key(c, ticket),
                                              'routing': builder_routing})
+        handoff, handoff_error = read_handoff(work)
+        if handoff is not None or handoff_error is not None:
+            with connect(home) as con:
+                record(con, tid, 'RUNNING', {'action': 'handoff', 'handoff': handoff} if handoff is not None
+                       else {'action': 'handoff_invalid', 'error': handoff_error})
         if not scoped(work, ticket, base):
             raise FactoryError('Builder produced no changes')
         with GIT_LOCK:
@@ -115,7 +122,8 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
         assert_committed_scope(work, ticket, base, head)
         guard_verification_inputs(work, ticket, base, head, c, source_repo=repo)
         validate_handoff(work, ticket, required=c.get('workflow') == 'egm')
-        update(home, tid, 'REVIEWING', head_sha=head)
+        update(home, tid, 'REVIEWING', head_sha=head,
+               handoff_json=json.dumps(handoff) if handoff is not None else None)
         files = diff_paths(work, base, head)
         policy = c.get('review_policy', {})
         selected_lenses = review_policy.lenses(policy, files)
@@ -184,8 +192,22 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
         else:
             state = 'READY' if review_policy.approved(review, head, config_hash(c)) else 'AWAITING_HUMAN'
             update(home, tid, state, review_json=json.dumps(review), checks_json=checks, error=None)
+            record_ticket_assets(repo, home, tid, state)
     except Exception as exc:
         update(home, tid, 'BLOCKED', error=f'{type(exc).__name__}: {exc}')
+
+
+def record_ticket_assets(repo, home, tid, state):
+    """Record a verified candidate's assets; a failure here is logged and never changes the ticket's state."""
+    try:
+        with connect(home) as con:
+            record_assets(con, repo, dict(con.execute('SELECT * FROM tickets WHERE id=?', (tid,)).fetchone()))
+    except Exception as exc:  # noqa: BLE001 - asset extraction is a record, not a gate
+        try:
+            with connect(home) as con:
+                record(con, tid, state, {'action': 'assets_failed', 'error': f'{type(exc).__name__}: {exc}'[:300]})
+        except Exception:  # noqa: BLE001 - the ledger itself is unavailable; the outcome stands
+            pass
 
 
 def select_tickets(rows, limit, waiting=None):

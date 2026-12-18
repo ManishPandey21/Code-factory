@@ -147,7 +147,7 @@ class ConfigureGrantTests(unittest.TestCase):
             else:
                 self.assertNotIn('--allow-command', argv, role)
                 self.assertNotIn('--read-dir', argv, role)
-                self.assertEqual(set(spec['role_skills']), {'reviewer'}, role)
+                self.assertEqual(set(spec['role_skills']), {'planner' if role == 'planner' else 'reviewer'}, role)
             for path in spec['role_skills'].values():
                 self.assertTrue(Path(path).is_relative_to(ROOT / 'skills'))
 
