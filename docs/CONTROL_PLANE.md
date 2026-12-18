@@ -95,7 +95,7 @@ app/layout.tsx
       ├─ GateQueue → GateQueueItem (priority bar P0–P3, category icon, risk/role/attempt badges)
       ├─ GoalGateDetail (proposal:<id> and goal:<id> items, useGoal → /api/goal)
       │  ├─ why it waits · goal (objective, AC, paths, planner runs, tickets) · exact commands
-      │  ├─ proposal: proposed ticket · rationale + derived_from links · tickets it replaces · ticket JSON
+      │  ├─ proposal: proposed ticket · rationale + expandable derived_from rows · tickets it replaces · ticket JSON
       │  └─ action bar: Approve plan · Reject with note | Close goal · Reopen · Replan · Abandon → DecisionDialog
       └─ GateDetail (per ticket, useTicket)
          ├─ header (id, title, state, head, draft PR link)
@@ -246,7 +246,7 @@ The queue also lists decisions that are not tickets. Their `subject` is `proposa
 
 | Category | Priority | Detail view shows | Commands |
 |---|---|---|---|
-| Plan approval | high (P1) | the proposed ticket, the planner's rationale, links to its `derived_from` records (assets and exploration rows open inline, tickets in Ledger & Audit), any BLOCKED or REJECTED ticket it supersedes with that ticket's last error, and the ticket JSON | `factory.py proposal approve --id P --reviewer "NAME" --note "..."`, `factory.py proposal reject --id P --reviewer "NAME" --note "..."` |
+| Plan approval | high (P1) | the proposed ticket, the planner's rationale, each `derived_from` reference, expandable to the exact row it names (an asset's kind, name, path, source, status and ticket; an exploration row's ticket, attempt, outcome, verdict, fingerprint and summary; a ticket's title, state and goal with a link to Ledger & Audit; "not found" for an id the ledger does not hold), resolved by `/api/goal` as `derived` on each proposal, any BLOCKED or REJECTED ticket it supersedes with that ticket's last error, and the ticket JSON | `factory.py proposal approve --id P --reviewer "NAME" --note "..."`, `factory.py proposal reject --id P --reviewer "NAME" --note "..."` |
 | Confirm goal complete | normal (P3) | the planner's completion rationale, the goal's acceptance criteria and its tickets | `factory.py goal close --goal G --reviewer "NAME" --note "..."`, `goal reopen`, `goal abandon` |
 | Planner failure | high (P1) | the failed run and its error; the planner runs again only after the goal changes | `factory.py goal replan --goal G --reviewer "NAME" --note "..."` (add `--extra-runs N` when the budget is spent), `goal abandon` |
 | Planner idle | normal (P3) | an OPEN goal the planner will not plan again by itself: the last run's outcome (proposed and invalid counts with the first reason, an ignored `complete`), or a spent budget | `factory.py goal replan --goal G --reviewer "NAME" --note "..."` (with `--extra-runs N` when the budget is spent), `goal abandon` |

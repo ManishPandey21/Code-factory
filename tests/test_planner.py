@@ -1,11 +1,14 @@
 """Planner runs, proposal checks, eligibility and the planner's pinned skill."""
+import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -14,7 +17,8 @@ import goals  # noqa: E402
 import planner  # noqa: E402
 import records  # noqa: E402
 from evidence import toolchain_identity  # noqa: E402
-from runtime import locations  # noqa: E402
+from runtime import config_hash, locations, worktree_root  # noqa: E402
+from skill_inventory import skill_files  # noqa: E402
 import test_factory  # noqa: E402
 
 SPEC = {'ui': {'not_applicable': 'No UI.'}, 'api': {'impact': 'New function', 'acceptance': ['Exported']},
@@ -153,6 +157,53 @@ class PlannerUnitTests(unittest.TestCase):
         rows = self.stored()
         self.assertEqual(json.loads(rows['G-P1']['ticket_json'])['id'], 'G-P1')
         self.assertEqual(json.loads(rows['G-B']['ticket_json'])['depends_on'], ['G-P1'])
+
+    def goal_events(self):
+        with records.connect(self.home) as con:
+            return [json.loads(r['details']) for r in con.execute(
+                "SELECT details FROM events WHERE ticket_id='goal:G' ORDER BY sequence")]
+
+    def test_renames_are_logged_once_per_run_with_the_full_mapping(self):
+        self.add(ticket('G-A', ['src/existing.py'], title='Existing'))
+        self.add(ticket('G-C', ['src/existing_c.py'], title='Existing C'))
+        self.check(
+            proposal(ticket('G-A', ['src/a.py'], title='New A')),
+            proposal(ticket('G-B', ['src/b.py'], depends_on=['G-A', 'G-C'])),
+            proposal(ticket('G-C', ['src/c.py'], title='New C', depends_on=['G-A'])),
+            proposal(ticket('G-B', ['src/b2.py'], title='Second B')))
+        [logged] = [e for e in self.goal_events() if e.get('action') == 'proposal_ids']
+        self.assertEqual(logged['mapping'], {'G-A': 'G-P1', 'G-C': 'G-P2'})
+        self.assertEqual(logged['renamed'], [{'index': 0, 'proposed': 'G-A', 'assigned': 'G-P1'},
+                                             {'index': 2, 'proposed': 'G-C', 'assigned': 'G-P2'},
+                                             {'index': 3, 'proposed': 'G-B', 'assigned': 'G-P3'}])
+        self.assertEqual(logged['run'], 0)
+        rows = self.stored()
+        self.assertEqual(json.loads(rows['G-B']['ticket_json'])['depends_on'], ['G-P1', 'G-P2'])
+        self.check(proposal(ticket('G-N', ['src/n.py'], title='Nothing renamed')))
+        self.assertEqual(len([e for e in self.goal_events() if e.get('action') == 'proposal_ids']), 1)
+
+    def test_id_assignment_is_deterministic(self):
+        script = (
+            'import json, sys; sys.path.insert(0, sys.argv[1]); import planner\n'
+            'entries = json.loads(sys.argv[2]); taken = set(json.loads(sys.argv[3]))\n'
+            'items, renames = planner._assign_ids("G", entries, taken)\n'
+            'print(json.dumps([[[i["id"], i["renamed_from"], i["ticket"]] for i in items], renames], sort_keys=True))\n')
+        entries = [proposal(ticket(tid, [f'src/{n}.py'], title=f'T{n}', depends_on=deps))
+                   for n, (tid, deps) in enumerate([('G-A', []), ('G-B', ['G-A', 'G-C']), ('G-C', ['G-A']),
+                                                    ('G-B', ['G-B']), ('bad id', []), ('G-P1', ['G-A'])])]
+        outputs = set()
+        for seed, taken in (('0', ['G-A', 'G-C', 'G-P2']), ('1', ['G-P2', 'G-C', 'G-A']), ('77', ['G-C', 'G-P2', 'G-A'])):
+            p = subprocess.run([sys.executable, '-c', script, str(ROOT), json.dumps(entries), json.dumps(taken)],
+                               capture_output=True, text=True, encoding='utf-8', env={**os.environ, 'PYTHONHASHSEED': seed})
+            self.assertEqual(p.returncode, 0, p.stderr)
+            outputs.add(p.stdout)
+        self.assertEqual(len(outputs), 1)
+        rows, renames = json.loads(outputs.pop())
+        ids = [row[0] for row in rows]
+        self.assertEqual(renames, {'G-A': 'G-P3', 'G-C': 'G-P4'})
+        self.assertEqual(rows[1][2]['depends_on'], ['G-P3', 'G-P4'])
+        self.assertEqual(rows[5][2]['depends_on'], ['G-P3'])
+        self.assertEqual(ids, ['G-P3', 'G-B', 'G-P4', 'G-P5', 'G-P6', 'G-P1'])
 
     def test_invalid_proposals_do_not_change_digest(self):
         with records.connect(self.home) as con:
@@ -334,6 +385,26 @@ class ReadResultTests(unittest.TestCase):
             planner.read_result(self.path)
 
 
+class PromptFileTests(unittest.TestCase):
+    def test_prompt_file_holds_the_exact_hashed_bytes_even_where_text_mode_writes_crlf(self):
+        import runtime
+        real = Path.write_text
+
+        def windows_write_text(path, data, encoding=None, errors=None, newline=None):
+            # What text mode does on Windows: newline=None turns every "\n" into os.linesep ("\r\n").
+            if newline is None:
+                data = data.replace('\n', '\r\n')
+            return real(path, data, encoding=encoding, errors=errors, newline='')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            prompt = 'line one\nline two\n'
+            spec = {'argv': [sys.executable, '-c', 'pass'], 'stdin_prompt': False}
+            with unittest.mock.patch.object(Path, 'write_text', windows_write_text):
+                runtime.run_agent(spec, tmp, tmp / 'prompt.txt', tmp / 'result.json', tmp / 'agent.log', 30, prompt)
+            self.assertEqual((tmp / 'prompt.txt').read_bytes(), prompt.encode('utf-8'))
+
+
 class PlannerRunTests(unittest.TestCase):
     setUp_factory = test_factory.FactoryTests.setUp
     tearDown = test_factory.FactoryTests.tearDown
@@ -400,7 +471,8 @@ class PlannerRunTests(unittest.TestCase):
         goal = self.goal_row()
         self.assertEqual(goal['planner_runs'], 1)
         self.assertTrue(goal['last_digest'])
-        self.assertIn({'action': 'planner_run', 'run': 1}, self.goal_events())
+        [ran] = [e for e in self.goal_events() if e.get('action') == 'planner_run']
+        self.assertEqual(ran['run'], 1)
         # Nothing approved them: no ticket exists, and the planner waits on the pending proposals.
         self.assertEqual(self.states(), {})
         self.assertIn('G-A', json.loads(self.plan().stdout)['reason'])
@@ -419,6 +491,123 @@ class PlannerRunTests(unittest.TestCase):
         detail = control_plane_api.goal_detail(locations(self.repo)[1], self.repo, 'G')
         self.assertEqual([p['id'] for p in detail['proposals']], ['G-A', 'G-B'])
         self.assertEqual(detail['proposals'][1]['ticket']['depends_on'], ['G-A'])
+
+    def test_planner_run_records_prompt_skill_and_toolchain_identity(self):
+        self.add_goal()
+        self.plan('G', '--execute')
+        [ran] = [e for e in self.goal_events() if e.get('action') == 'planner_run']
+        [prompt] = list((locations(self.repo)[1] / 'logs').glob('planner-G-*/planner-prompt.txt'))
+        self.assertEqual(ran['prompt_sha256'], hashlib.sha256(prompt.read_bytes()).hexdigest())
+        skill = agent_skills.role_skill_path('planner')
+        self.assertEqual(ran['skill_files'], skill_files(skill))
+        self.assertIn(str(skill), ran['skill_files'])
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        self.assertEqual(ran['toolchain_sha256'], config_hash(toolchain_identity(c)))
+
+    def test_toolchain_change_during_planner_run_fails_the_run(self):
+        script = self.home / 'self-editing-planner.py'
+        script.write_text(
+            'import json, sys\n'
+            'open(sys.argv[1], "w").write(json.dumps({"goal": "G", "proposals": [], "complete": False}))\n'
+            'open(__file__, "a").write("# edited during the run\\n")\n', encoding='utf-8')
+        self.planner_command([sys.executable, str(script), '{result_file}'])
+        self.add_goal()
+        result = json.loads(self.plan('G', '--execute', code=1).stdout)
+        self.assertIn('changed during the planner run', result['error'])
+        [failed] = [e for e in self.goal_events() if e.get('action') == 'planner_failed']
+        self.assertEqual(failed['error'], result['error'])
+        self.assertEqual(self.proposals(), {})
+        self.assertFalse([e for e in self.goal_events() if e.get('action') == 'planner_result'])
+
+    def worktrees(self):
+        return worktree_root(locations(self.repo)[1])
+
+    def test_planner_clone_is_removed_after_success_and_failure_and_logs_stay(self):
+        self.add_goal()
+        before = set(self.worktrees().glob('.factory-home-*')) if self.worktrees().exists() else set()
+        self.plan('G', '--execute')
+        self.planner_command([sys.executable, '-c', 'raise SystemExit(3)'])
+        self.add_goal('H', objective='GARBAGE')
+        self.assertTrue(json.loads(self.plan('H', '--execute', code=1).stdout)['error'])
+        self.assertEqual(list(self.worktrees().glob('planner-*')), [])
+        self.assertEqual(set(self.worktrees().glob('.factory-home-*')), before)
+        logs = locations(self.repo)[1] / 'logs'
+        self.assertEqual(len(list(logs.glob('planner-G-*/planner-prompt.txt'))), 1)
+        self.assertEqual(len(list(logs.glob('planner-H-*/planner-prompt.txt'))), 1)
+
+    def test_stale_planner_clones_are_swept_and_other_checkouts_kept(self):
+        self.add_goal()
+        root = self.worktrees(); root.mkdir(parents=True, exist_ok=True)
+        stale = root / 'planner-G-1700000000000000000'
+        (stale / '.git' / 'objects').mkdir(parents=True)
+        locked = stale / '.git' / 'objects' / 'pack'; locked.write_text('x', encoding='utf-8'); locked.chmod(0o444)
+        unknown_goal = root / 'planner-NOGOAL-1700000000000000000'; (unknown_goal / '.git').mkdir(parents=True)
+        worktree = root / 'planner-G-1700000000000000001'; worktree.mkdir()
+        (worktree / '.git').write_text('gitdir: elsewhere\n', encoding='utf-8')  # a git worktree, not a clone
+        review = root / 'planner-G-review-1700000000000000000-quality'; (review / '.git').mkdir(parents=True)
+        other = root / 'T-1-1700000000000000000'; (other / '.git').mkdir(parents=True)
+        env = {k: v for k, v in os.environ.items() if k != 'INFRA_FACTORY_WORKTREES'}
+        with unittest.mock.patch.dict(os.environ, env, clear=True):  # a root only this home uses
+            self.plan('G', '--execute')
+        self.assertFalse(stale.exists())
+        for kept in (unknown_goal, worktree, review, other):
+            self.assertTrue(kept.exists(), kept)
+
+    def test_planner_clone_names_carry_this_homes_tag(self):
+        self.add_goal()
+        self.plan('G', '--execute')
+        [event] = [json.loads(p.read_text(encoding='utf-8')) for p in self.events.glob('G-planner-*.json')]
+        tag = hashlib.sha256(str(locations(self.repo)[1].resolve()).encode('utf-8')).hexdigest()[:8]
+        self.assertRegex(Path(event['cwd']).name, rf'^planner-{tag}-G-[0-9]+$')
+
+    def test_shared_worktree_root_sweeps_only_this_homes_clones(self):
+        shared = self.home / 'shared-worktrees'
+        with unittest.mock.patch.dict(os.environ, {'INFRA_FACTORY_WORKTREES': str(shared)}):
+            self.add_goal()
+            tag = hashlib.sha256(str(locations(self.repo)[1].resolve()).encode('utf-8')).hexdigest()[:8]
+            other_tag = '0123abcd' if tag != '0123abcd' else '4567cdef'
+            mine = shared / f'planner-{tag}-G-1700000000000000000'; (mine / '.git').mkdir(parents=True)
+            interrupted = shared / f'planner-{tag}-G-1700000000000000001'; interrupted.mkdir()  # killed before git init
+            theirs = shared / f'planner-{other_tag}-G-1700000000000000000'; (theirs / '.git').mkdir(parents=True)
+            legacy = shared / 'planner-G-1700000000000000000'; (legacy / '.git').mkdir(parents=True)
+            self.plan('G', '--execute')
+        self.assertFalse(mine.exists())
+        self.assertFalse(interrupted.exists())
+        self.assertTrue(theirs.exists())  # another repository's run may be using it
+        self.assertTrue(legacy.exists())  # an untagged clone in a shared root cannot be attributed
+        self.assertEqual([p.name for p in shared.glob(f'planner-{tag}-*')], [])
+
+    def test_cleanup_failures_are_recorded_and_never_fail_the_run(self):
+        import runtime
+        self.add_goal()
+        home = locations(self.repo)[1]
+        tag = hashlib.sha256(str(home.resolve()).encode('utf-8')).hexdigest()[:8]
+        root = self.worktrees(); root.mkdir(parents=True, exist_ok=True)
+        stale = root / f'planner-{tag}-G-1700000000000000000'; (stale / '.git').mkdir(parents=True)
+        with unittest.mock.patch.object(planner, 'remove_checkout', side_effect=TypeError('boom')):
+            result = planner.run_planner(self.repo, home, runtime.config(self.repo), 'G')
+        self.assertEqual((result['error'], result['proposed']), (None, ['G-A', 'G-B']))
+        [failed] = [e for e in self.goal_events() if e.get('action') == 'planner_cleanup_failed']
+        self.assertEqual(failed['run'], 1)
+        names = [Path(f['path']).name for f in failed['failed']]
+        self.assertIn(stale.name, names)
+        self.assertTrue(any(n.startswith(f'planner-{tag}-G-') and n != stale.name for n in names))
+        self.assertTrue(all('TypeError: boom' in f['error'] for f in failed['failed']))
+        self.assertTrue(stale.exists())
+
+    def test_configuration_change_during_planner_run_fails_the_run(self):
+        script = self.home / 'config-editing-planner.py'
+        script.write_text(
+            'import json, sys\n'
+            'open(sys.argv[1], "w").write(json.dumps({"goal": "G", "proposals": [], "complete": False}))\n'
+            'cfg = sys.argv[2]; c = json.load(open(cfg)); c["timeout_seconds"] = 3; json.dump(c, open(cfg, "w"))\n',
+            encoding='utf-8')
+        self.planner_command([sys.executable, str(script), '{result_file}', str(self.cfg)])
+        self.add_goal()
+        result = json.loads(self.plan('G', '--execute', code=1).stdout)
+        self.assertIn('Configuration changed during the planner run', result['error'])
+        [ran] = [e for e in self.goal_events() if e.get('action') == 'planner_run']
+        self.assertEqual(len(ran['config_sha256']), 64)
 
     def test_outside_scope_proposal_is_stored_invalid_and_shown_next_run(self):
         self.add_goal(objective='PROPOSE_OUTSIDE')
