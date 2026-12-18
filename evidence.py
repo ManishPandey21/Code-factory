@@ -153,8 +153,11 @@ def negative_control(source, logs, c, base, head, check, passing, artifacts):
     argv = command(check, {'worktree': checkout, 'report': report, 'test_mode': 'fail'})
     invoke(argv, checkout, log, c['timeout_seconds'], env=env)
     failing = validate_evidence(report, check, expect_failure=True)
-    new_tests_caught = validate_negative_result(check, passing, failing,
-                             lambda: base_inventory(source, logs, c, base, check, artifacts))
+    base_run = {}
+    def base_ids():
+        base_run['report'] = base_inventory(source, logs, c, base, check, artifacts)
+        return retained_base_ids(base_run['report'], check, artifacts)
+    new_tests_caught = validate_negative_result(check, passing, failing, base_ids)
     if (git(checkout, 'rev-parse', 'HEAD') != head or set(dirty(checkout)) != set(paths) or
             mutation_files != {path: sha_file(checkout / path) if (checkout / path).is_file() else None for path in paths}):
         raise FactoryError('Negative test command changed the controlled mutation')
@@ -162,13 +165,14 @@ def negative_control(source, logs, c, base, head, check, passing, artifacts):
         artifacts[str(path)] = sha_file(path)
     return {'head': head, 'base': base, 'argv': argv, 'mutation_argv': mutation_argv,
             'mutation_files': mutation_files, 'diff': str(diff), 'report': str(report), 'counts': failing,
-            'new_tests_caught': new_tests_caught}
+            'new_tests_caught': new_tests_caught, 'base_report': base_run.get('report')}
 
 
 def base_inventory(source, logs, c, base, check, artifacts):
-    """Test IDs the check reports on the untouched base, in its own fresh clone.
+    """Run the check on the untouched base in its own fresh clone; return the report path.
 
-    Run only when the mutation also fails tests beyond the declared ones, to
+    The report is hashed into the evidence artifacts, so publication can re-read
+    the base inventory instead of rerunning it. Run only when the mutation also fails tests beyond the declared ones, to
     tell the candidate's own new tests apart from tests that already existed.
     """
     checkout = logs / ('base-' + check['id'])
@@ -189,6 +193,13 @@ def base_inventory(source, logs, c, base, check, artifacts):
         raise FactoryError('Base inventory run changed the base checkout')
     for path in (log, report):
         artifacts[str(path)] = sha_file(path)
+    return str(report)
+
+
+def retained_base_ids(report, check, artifacts):
+    """Base test IDs from a base-inventory report held, hashed, in the evidence artifacts."""
+    if not report or report not in artifacts or sha_file(report) != artifacts[report]:
+        raise FactoryError('Base test inventory is missing from the retained evidence')
     return {t['id'] for t in validate_evidence(report, check)['tests']}
 
 
@@ -370,7 +381,8 @@ def verify_candidate(repo, c, row, require_pass=True, require_approval=True):
                 report = result.get('report')
                 if report not in evidence['artifacts'] or validate_evidence(report, check, expect_failure) != result['counts']:
                     raise FactoryError('Retained named report differs from manifest')
-            validate_negative_result(check, receipt['counts'], negative['counts'])
+            validate_negative_result(check, receipt['counts'], negative['counts'],
+                                     lambda: retained_base_ids(negative.get('base_report'), check, evidence['artifacts']))
     expected = {'head': head, 'policy': config_hash(c), 'cold': {k: v['evidence']['digest'] for k, v in review['lenses'].items()}}
     if checks != expected:
         raise FactoryError('Missing or stale cold check evidence')

@@ -135,6 +135,8 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
                 raise FactoryError('Malformed review result')
             if review.get('reviewed_head') != head or review.get('base') != base:
                 raise FactoryError('Review identity does not match exact candidate/base')
+            if not isinstance(review.get('notes', []), list) or not all(isinstance(n, str) for n in review.get('notes', [])):
+                raise FactoryError('Review notes must be an array of strings')
             if review['verdict'] == 'PASS' and review['findings']:
                 raise FactoryError('PASS must have an empty findings array; unresolved findings require a non-PASS verdict')
             validate_review_evidence(review, evidence, ticket)

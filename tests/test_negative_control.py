@@ -77,6 +77,13 @@ class NegativeControlTests(unittest.TestCase):
         row = self.states()['A']; self.assertEqual(row['state'], 'READY', row['error'])
         check = row['review_json']['lenses']['spec']['evidence']['checks'][0]
         self.assertEqual(check['negative_control']['new_tests_caught'], ['["behavior","Added","test_added"]'])
+        self.assertTrue(row['verification_current'])
+        self.cli('publish', '--ticket', 'A')
+        base_report = Path(check['negative_control']['base_report'])
+        self.assertIn('base-reports', base_report.parts)
+        base_report.write_text(base_report.read_text(encoding='utf-8').replace('test_value', 'test_other'), encoding='utf-8')
+        self.assertFalse(self.states()['A']['verification_current'])
+        self.cli('publish', '--ticket', 'A', code=2)
 
     def test_extra_failure_in_a_test_that_existed_on_base_blocks(self):
         (self.repo / 'A.py').write_text('value = 42  # base\n', encoding='utf-8')

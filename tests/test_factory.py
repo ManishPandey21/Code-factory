@@ -68,6 +68,16 @@ class FactoryTests(unittest.TestCase):
         for title in ('NO_EVIDENCE','NO_FILE','NO_ACCEPTANCE'):
             self.add(title,title=title);self.cli('run','--execute',code=1)
             self.assertEqual(self.states()[title]['state'],'BLOCKED')
+    def test_pass_carries_notes_but_not_findings(self):
+        self.add('A',title='NOTES');self.cli('run','--execute')
+        row=self.states()['A'];self.assertEqual(row['state'],'READY',row['error'])
+        self.assertEqual(row['review_json']['lenses']['spec']['notes'],['nit: a zero-amount case would document the clamp'])
+        for title in ('BAD_NOTES','PASS_FINDINGS'):
+            self.add(title,title=title);self.cli('run','--execute',code=1)
+            self.assertEqual(self.states()[title]['state'],'BLOCKED')
+        prompt=next(self.home.glob('repo/.git/infra-factory/logs/A-*/review-spec-prompt.txt')).read_text(encoding='utf-8')
+        self.assertIn('PASS requires an empty findings array',prompt)
+        self.assertIn('notes array',prompt)
     def test_tampered_evidence_revokes_publish(self):
         self.add('A');self.cli('run','--execute');row=self.states()['A']
         artifact=next(iter(row['review_json']['lenses']['spec']['evidence']['artifacts']))

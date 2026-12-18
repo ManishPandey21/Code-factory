@@ -35,6 +35,9 @@ else:
               'tests_confirmed':True,'covered_files':evidence['files'],'acceptance_covered':list(range(len(evidence['acceptance'])))}
     result['acceptance_tests'] = [{'acceptance': i, 'tests': [{'check': evidence['checks'][0]['id'],
         'test': evidence['checks'][0]['counts']['tests'][0]['id']}]} for i in range(len(evidence['acceptance']))]
+    if 'NOTES' in ticket['title']: result['notes'] = ['nit: a zero-amount case would document the clamp']
+    if 'BAD_NOTES' in ticket['title']: result['notes'] = 'not an array'
+    if 'PASS_FINDINGS' in ticket['title']: result['findings'] = [{'severity': 'nit', 'summary': 'should be a note'}]
     if 'NO_EVIDENCE' in ticket['title']: result.pop('evidence_digest')
     if 'NO_FILE' in ticket['title']: result['covered_files']=[]
     if 'NO_ACCEPTANCE' in ticket['title']: result['acceptance_covered']=[]

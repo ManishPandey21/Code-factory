@@ -43,7 +43,8 @@ that fails must be one the candidate added: the controller then runs the same ch
 on a fresh clone of the base and refuses the candidate if an extra failing test
 already existed there, or if the base inventory cannot be produced. A new test that
 also catches the injected defect is extra coverage, recorded as `new_tests_caught`
-in the negative-control evidence; an older test failing outside the declaration
+in the negative-control evidence, with the base report kept as `base_report` so
+publication re-checks the same inventory; an older test failing outside the declaration
 still blocks. The
 adapter accepts known AssertionError/AssertionFailedError types and native pytest
 assertion-message prefixes. Unknown failure types (including runtime exceptions
