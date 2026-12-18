@@ -84,6 +84,8 @@ def initialize_db(home):
         from knowledge import ASSETS_SCHEMA, EXPLORATION_SCHEMA
         con.execute(ASSETS_SCHEMA)
         con.execute(EXPLORATION_SCHEMA)
+        from planner import PROPOSALS_SCHEMA
+        con.execute(PROPOSALS_SCHEMA)
 
 
 def inherited_attempts(con, t):

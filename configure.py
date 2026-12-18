@@ -19,13 +19,14 @@ from pathlib import Path
 import sys
 
 from skill_inventory import builder_skills
-from agent_skills import (BUILDER_ROLE_SKILLS, GIT_READ_COMMANDS, REVIEWER_ROLE_SKILLS, default_builder_commands,
-                          role_skills, safe_command)
+from agent_skills import (BUILDER_ROLE_SKILLS, GIT_READ_COMMANDS, PLANNER_ROLE_SKILLS, REVIEWER_ROLE_SKILLS,
+                          default_builder_commands, role_skills, safe_command)
 
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 CODEX_EFFORTS = ('low', 'medium', 'high')
 ROLES = ('builder_routine', 'builder_complex', 'builder_critical', 'reviewer_standards', 'reviewer_spec',
          'reviewer_standards_critical', 'reviewer_spec_critical')
+OPTIONAL_ROLES = ('planner',)  # read-only goal planner; configured with --provider or --route planner=...
 LEGACY_ALIASES = {'frontend': 'builder_routine', 'backend': 'builder_routine', 'critical': 'builder_critical'}
 
 
@@ -35,8 +36,8 @@ def parse_route(text):
         provider, model, effort = rest.split(':')
     except ValueError:
         raise argparse.ArgumentTypeError('--route takes ROLE=PROVIDER:MODEL:EFFORT') from None
-    if role not in ROLES and role != 'risk_assessor' and not re.fullmatch(r'reviewer_[a-z][a-z0-9_]{0,31}', role):
-        raise argparse.ArgumentTypeError(f'unknown role {role!r} (one of {", ".join(ROLES)})')
+    if role not in ROLES + OPTIONAL_ROLES and role != 'risk_assessor' and not re.fullmatch(r'reviewer_[a-z][a-z0-9_]{0,31}', role):
+        raise argparse.ArgumentTypeError(f'unknown role {role!r} (one of {", ".join(ROLES + OPTIONAL_ROLES)})')
     if provider not in ('claude', 'codex'):
         raise argparse.ArgumentTypeError('provider must be claude or codex')
     if not model.strip() or any(ch.isspace() for ch in model) or model.startswith('-'):
@@ -48,7 +49,8 @@ def parse_route(text):
 
 def mapping(bridge, skill, role, provider, model, effort, helpers=None, commands=()):
     """One agent command. Builders get the primary/helper/role skills, read-only access to those
-    skill folders and the granted shell commands; reviewers get the reviewer skill and no shell."""
+    skill folders and the granted shell commands; reviewers get the reviewer skill and no shell. The planner
+    runs like a reviewer (read-only, no shell, JSON answer) with the planner skill."""
     mode = 'builder' if role.startswith('builder') else 'reviewer'
     d = {'argv': [sys.executable, str(bridge), '--provider', provider, '--mode', mode, '--model', '{model}',
                   '--effort', effort, '--strict-routing', '--prompt-file', '{prompt_file}',
@@ -65,7 +67,7 @@ def mapping(bridge, skill, role, provider, model, effort, helpers=None, commands
         for prefix in commands:
             d['argv'] += ['--allow-command', prefix]
     else:
-        d['role_skills'] = role_skills(REVIEWER_ROLE_SKILLS)
+        d['role_skills'] = role_skills(PLANNER_ROLE_SKILLS if role == 'planner' else REVIEWER_ROLE_SKILLS)
     return d
 
 
@@ -118,15 +120,15 @@ def main(argv=None):
     roles = ROLES + tuple(review_policy.required_commands(c.get('review_policy', {})))
     routes = {}
     if a.provider:
-        for role in roles:
+        for role in roles + OPTIONAL_ROLES:
             try:
                 _, route = parse_route(f'{role}={a.provider}:{a.model}:{a.effort}')
             except argparse.ArgumentTypeError as exc:
                 p.error(str(exc))
             routes[role] = route
     routes.update(dict(a.route))
-    if set(routes) - set(roles):
-        p.error('Route is not selected by review policy: ' + ', '.join(sorted(set(routes) - set(roles))))
+    if set(routes) - set(roles + OPTIONAL_ROLES):
+        p.error('Route is not selected by review policy: ' + ', '.join(sorted(set(routes) - set(roles + OPTIONAL_ROLES))))
     missing = set(roles) - set(routes)
     if missing:
         p.error('Choose explicit --provider/--model or --route for every role; missing: ' + ', '.join(sorted(missing)))
@@ -136,7 +138,7 @@ def main(argv=None):
                                list(GIT_READ_COMMANDS)))
     try:
         commands = {role: mapping(bridge, skill, role, *routes[role], helpers=helpers, commands=shell)
-                    for role in roles}
+                    for role in roles + tuple(r for r in OPTIONAL_ROLES if r in routes)}
     except (OSError, ValueError) as exc:
         p.error(str(exc))
     if inventory is not None:

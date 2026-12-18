@@ -278,6 +278,21 @@ def _goal_tickets(con, goal_id):
     return out
 
 
+def _goal_proposals(con, goal_id):
+    """A goal's proposals, oldest first; an old ledger without the table has none."""
+    if not _table(con, 'proposals'):
+        return []
+    out = []
+    for r in con.execute('SELECT * FROM proposals WHERE goal_id=? ORDER BY created, id', (goal_id,)):
+        p = dict(r)
+        try:
+            p['ticket'], p['derived_from'] = json.loads(p.pop('ticket_json')), json.loads(p['derived_from'])
+        except ValueError:
+            p['ticket'], p['derived_from'] = None, []
+        out.append(p)
+    return out
+
+
 def goal_detail(home, repo, goal_id):
     with _ledger(home) as con:
         row = con.execute('SELECT * FROM goals WHERE id=?', (goal_id,)).fetchone() if _table(con, 'goals') else None
@@ -288,7 +303,7 @@ def goal_detail(home, repo, goal_id):
                 'tickets': _goal_tickets(con, goal_id),
                 'assets': _records(con, 'assets', 'goal_id', goal_id),
                 'exploration': _records(con, 'exploration', 'goal_id', goal_id),
-                'proposals': []}
+                'proposals': _goal_proposals(con, goal_id)}
 
 
 def goals(home, repo=None):

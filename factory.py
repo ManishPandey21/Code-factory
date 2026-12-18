@@ -222,6 +222,10 @@ def main(argv=None):
     p.add_argument('--goal')
     p.add_argument('--reviewer')
     p.add_argument('--note')
+    p = subs.add_parser('plan', help='preview or run the planner for one goal; proposals wait for a person')
+    p.add_argument('--repo', required=True)
+    p.add_argument('--goal', required=True)
+    p.add_argument('--execute', action='store_true')
     args = parser.parse_args(argv)
     require_git_version()
     repo, home = locations(args.repo)
@@ -261,6 +265,20 @@ def goal_command(args, home):
                 result = goals.set_goal_state(con, args.goal, state, args.reviewer, args.note)
     print(json.dumps(result))
     return 0
+
+
+def plan_command(args, repo, home, c):
+    import planner
+    if not args.execute:
+        with connect(home) as con:
+            reason = planner.eligible(con, args.goal)
+        print(json.dumps({'goal': args.goal, 'eligible': reason is None, 'reason': reason}, indent=2))
+        return 0
+    with lock(home):
+        initialize_db(home)
+        result = planner.run_planner(repo, home, c, args.goal)
+    print(json.dumps({'goal': args.goal, **result}, indent=2))
+    return 1 if result['error'] else 0
 
 
 def dispatch_command(args, repo, home):
@@ -338,6 +356,8 @@ def dispatch_command(args, repo, home):
         print(json.dumps({'tickets': rows, 'coordinator_locked': (home / 'coordinator.lock').exists(),
                           'configuration_error': config_error}, indent=2))
         return 0
+    if args.action == 'plan':
+        return plan_command(args, repo, home, c)
     if args.action in ('autopilot', 'inbox'):
         # The supervisor holds only its own lock: every step it takes is a child
         # factory.py command that acquires the coordinator lock and validates itself.

@@ -12,7 +12,29 @@ ticket = json.JSONDecoder().raw_decode(prompt[prompt.index('{'):])[0]
 tid = ticket['id']
 events = Path(event_dir)
 start = time.time()
-if mode == 'builder':
+if mode == 'planner':
+    gid, objective, root = ticket['id'], ticket['objective'], ticket['paths'][0]
+    marker = prompt.index('<<DATA GOAL_RECORDS ')
+    records = json.JSONDecoder().raw_decode(prompt[prompt.index('{', marker):])[0]
+    titles = {t['title'] for t in records['tickets']}
+    proposals = []
+    def planned(suffix, paths, depends_on=()):
+        spec = {'ui': {'not_applicable': 'Fixture'}, 'api': {'impact': 'Fixture', 'acceptance': ['Fixture holds']},
+                'data': {'not_applicable': 'Fixture'}, 'cross_cutting': {'not_applicable': 'Fixture'}}
+        return {'ticket': {'id': gid + '-' + suffix, 'title': gid + ' chain step ' + suffix, 'description': 'Fixture step',
+                           'acceptance': ['Step works'], 'paths': paths, 'depends_on': list(depends_on),
+                           'role': 'backend', 'goal': gid, 'spec': spec},
+                'rationale': 'fixture plan', 'derived_from': []}
+    if 'PROPOSE_CHAIN' in objective and not {gid + ' chain step A', gid + ' chain step B'} & titles:
+        proposals += [planned('A', [root + '/step_a.py']), planned('B', [root + '/step_b.py'], [gid + '-A'])]
+    if 'PROPOSE_OUTSIDE' in objective:
+        proposals.append(planned('OUT', ['outside-goal/x.py']))
+    done = bool(records['tickets']) and all(t['state'] == 'MERGED' for t in records['tickets'])
+    complete = 'COMPLETE' in objective and done and not proposals
+    result = {'goal': gid, 'proposals': proposals, 'complete': complete,
+              'complete_rationale': 'All goal tickets are merged: ' + ', '.join(t['id'] for t in records['tickets']) if complete else None}
+    Path(result_path).write_text('this is not JSON' if 'GARBAGE' in objective else json.dumps(result), encoding='utf-8')
+elif mode == 'builder':
     time.sleep(.35)
     (Path.cwd()/ticket['paths'][0]).write_text('value = 42\n', encoding='utf-8')
     if 'HANDOFF' in ticket['title']:
