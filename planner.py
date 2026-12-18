@@ -630,14 +630,25 @@ def approve_proposal(con, c, proposal_id, reviewer, note) -> dict:
         raise FactoryError(f'Proposal {proposal_id} holds an invalid ticket: {exc}') from exc
     if ticket.get('id') != proposal_id or ticket.get('goal') != goal_id:
         raise FactoryError(f'Proposal {proposal_id} ticket must have id {proposal_id} and goal {goal_id}')
+    tickets = {r['id']: (r, t) for r, t in _ticket_rows(con)}
+    foreign_open = {r['id'] for r, _ in _overlapping_tickets(con, goal_id)}
+    # Every dependency again, as the ledger is now: it may have been rejected, superseded or removed since
+    # the planner proposed this ticket. An approved sibling is a ticket now and is checked as one.
     for dep in ticket['depends_on']:
         sibling = con.execute('SELECT state FROM proposals WHERE id=?', (dep,)).fetchone()
-        if sibling is None or sibling['state'] == 'APPROVED':
-            continue  # an approved sibling is a ticket now; add_ticket checks that it exists
-        if sibling['state'] == 'PROPOSED':
+        if sibling is not None and sibling['state'] == 'PROPOSED':
             raise FactoryError(f'Proposal {proposal_id} depends on proposal {dep}, which is still PROPOSED; decide {dep} first')
-        raise FactoryError(f'Proposal {proposal_id} depends on proposal {dep}, which is {sibling["state"]}')
-    tickets = {r['id']: (r, t) for r, t in _ticket_rows(con)}
+        if sibling is not None and sibling['state'] != 'APPROVED':
+            raise FactoryError(f'Proposal {proposal_id} depends on proposal {dep}, which is {sibling["state"]}')
+        dep_row, dt = tickets.get(dep, (None, {}))
+        if dep_row is None:
+            raise FactoryError(f'Proposal {proposal_id} depends on ticket {dep}, which does not exist')
+        if dep_row['state'] == 'REJECTED':
+            why = f' ({dep_row["error"]})' if dep_row['error'] else ''
+            raise FactoryError(f'Proposal {proposal_id} depends on ticket {dep}, which is REJECTED{why}')
+        if dt.get('goal') != goal_id and dep_row['state'] != 'MERGED' and dep not in foreign_open:
+            raise FactoryError(f'Proposal {proposal_id} depends on ticket {dep}, which is {dep_row["state"]} outside goal '
+                               f'{goal_id} and neither MERGED nor an open ticket overlapping the goal paths')
     for old in ticket.get('supersedes', []):
         target, ot = tickets.get(old, (None, {}))
         if target is None or ot.get('goal') != goal_id or target['state'] not in ('BLOCKED', 'REJECTED'):

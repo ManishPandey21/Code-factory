@@ -98,7 +98,11 @@ python factory.py proposal reject  --repo /path/to/project --id P --reviewer "NA
 ```
 
 An approved proposal becomes a normal PENDING ticket, linked to its goal; autopilot
-builds it on the next round. A rejection note is shown to the planner on its next
+builds it on the next round. Approval checks every `depends_on` again as the ledger
+is then: it is refused, and nothing is written, when a dependency is a ticket that
+has since been rejected or superseded, no longer exists, or lies outside the goal and
+is neither MERGED nor an open ticket overlapping the goal paths, or when it is a
+proposal that is not APPROVED. Open tickets of the same goal stay valid dependencies. A rejection note is shown to the planner on its next
 run, and proposals that depend on a rejected one become INVALID. When the planner
 says every acceptance criterion is met, the goal moves to COMPLETE_PROPOSED and the
 inbox asks you to **confirm goal complete**:

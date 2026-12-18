@@ -17,7 +17,7 @@ type Decision = 'approve' | 'reject' | 'close' | 'reopen' | 'replan' | 'abandon'
 const DECISION: Record<Decision, { title: string; body: string; note: string }> = {
   approve: {
     title: 'Approve plan',
-    body: 'Adds the proposed ticket exactly as shown, with the same validation as factory.py add. It becomes a normal PENDING ticket that autopilot can build. Refused if the goal is no longer open or a proposal it depends on is still pending or was rejected.',
+    body: 'Adds the proposed ticket exactly as shown, with the same validation as factory.py add. It becomes a normal PENDING ticket that autopilot can build. Refused if the goal is no longer open, a proposal it depends on is still pending or was rejected, or a ticket it depends on was rejected, superseded or removed since it was proposed.',
     note: 'Approval note (recorded in the ledger)',
   },
   reject: {
