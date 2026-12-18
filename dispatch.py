@@ -13,7 +13,7 @@ from egm import validate_handoff
 from verification_policy import validate_policy, validate_spec
 from cold_workspace import clone_candidate
 
-from runtime import FactoryError, GIT_LOCK, VERIFY_LOCK, assert_committed_scope, attempt_limit, config, config_hash, diff_paths, dirty, git, overlap, reserved, run_agent, scoped
+from runtime import FactoryError, GIT_LOCK, VERIFY_LOCK, assert_committed_scope, attempt_limit, config, config_hash, diff_paths, dirty, git, overlap, reserved, run_agent, scoped, worktree_root
 from records import connect, record, update
 from evidence import check_evidence_files, cold_checks, guard_verification_inputs, sha_file, toolchain_identity, validate_review_evidence
 
@@ -75,8 +75,8 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
     with connect(home) as con:
         previous = dict(con.execute('SELECT * FROM tickets WHERE id=?', (tid,)).fetchone())
     stamp = str(time.time_ns())
-    work = home / 'worktrees' / (tid + '-' + stamp)
-    review_work = home / 'worktrees' / (tid + '-review-' + stamp)
+    work = worktree_root(home) / (tid + '-' + stamp)
+    review_work = worktree_root(home) / (tid + '-review-' + stamp)
     logs = home / 'logs' / (tid + '-' + stamp)
     logs.mkdir(parents=True)
     branch = 'infra-factory/' + tid + '-' + stamp
@@ -135,6 +135,8 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
                 raise FactoryError('Malformed review result')
             if review.get('reviewed_head') != head or review.get('base') != base:
                 raise FactoryError('Review identity does not match exact candidate/base')
+            if not isinstance(review.get('notes', []), list) or not all(isinstance(n, str) for n in review.get('notes', [])):
+                raise FactoryError('Review notes must be an array of strings')
             if review['verdict'] == 'PASS' and review['findings']:
                 raise FactoryError('PASS must have an empty findings array; unresolved findings require a non-PASS verdict')
             validate_review_evidence(review, evidence, ticket)

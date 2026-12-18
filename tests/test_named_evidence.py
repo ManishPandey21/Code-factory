@@ -81,3 +81,26 @@ class NegativeInventoryTests(unittest.TestCase):
         for tests in bad:
             with self.subTest(tests=tests), self.assertRaises(FactoryError):
                 validate_negative_result(check, passing, {'tests': tests})
+
+    def test_extra_failures_are_allowed_only_in_tests_new_since_base(self):
+        from evidence import validate_negative_result
+        check = {'negative_control': {'expected_failures': ['behavior']}}
+        ids = ['behavior', 'regression', 'added']
+        passing = {'tests': [{'id': i, 'status': 'passed'} for i in ids]}
+        failing = {'tests': [{'id': 'behavior', 'status': 'failed'}, {'id': 'regression', 'status': 'passed'},
+                             {'id': 'added', 'status': 'failed'}]}
+        base = lambda: {'behavior', 'regression'}
+        self.assertEqual(validate_negative_result(check, passing, failing, base), ['added'])
+        with self.assertRaises(FactoryError):  # no base inventory: extras are never trusted
+            validate_negative_result(check, passing, failing)
+        with self.assertRaises(FactoryError):  # 'added' already existed on base
+            validate_negative_result(check, passing, failing, lambda: set(ids))
+        with self.assertRaises(FactoryError):  # a declared test survived the mutation
+            validate_negative_result(check, passing, {'tests': [
+                {'id': 'behavior', 'status': 'passed'}, {'id': 'regression', 'status': 'passed'},
+                {'id': 'added', 'status': 'failed'}]}, base)
+        exact = {'tests': [{'id': 'behavior', 'status': 'failed'}, {'id': 'regression', 'status': 'passed'},
+                           {'id': 'added', 'status': 'passed'}]}
+        def never():
+            raise AssertionError('base inventory must not run without extra failures')
+        self.assertEqual(validate_negative_result(check, passing, exact, never), [])

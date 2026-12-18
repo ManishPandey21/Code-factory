@@ -167,7 +167,7 @@ when repeating an identical submission after a lost response. See
 Use `intake` or `link-issue` to retain GitHub Issue provenance locally; see
 [Issue intake](docs/ISSUE_INTAKE.md) for previews, duplicate handling and PR links.
 
-- SQLite ledger, prompts, logs, candidate branches and reviewer worktrees live under the Git common directory's `infra-factory/`. This is local durable state, not GitHub backup. Back it up through your normal local backup process; do not publish private prompts/logs blindly.
+- SQLite ledger, prompts and logs live under the Git common directory's `infra-factory/`. Builder and reviewer worktrees live beside the repository in `<repo>.factory-worktrees/`, because agent CLIs refuse to edit files under `.git`; set `INFRA_FACTORY_WORKTREES` to put them elsewhere. This is local durable state, not GitHub backup. Back it up through your normal local backup process; do not publish private prompts/logs blindly.
 - Ledger events are hash-chained. `ledger-verify --repo PATH` recomputes the chain and exits 1 on an edited, deleted or inserted event. A chain cannot stop someone who rewrites the whole file, so save the head it prints somewhere else and later pass it as `--expect SEQUENCE:HASH`. `publish` writes the current head into every draft PR it creates, and refuses to publish from a broken chain.
 - `status` shows recorded state and evidence. READY is a historical local result; `publish` performs current eligibility checks. It is not a production-readiness certificate.
 - The coordinator lock prevents two local runners from allocating simultaneously. An editor, another OS account or another machine is outside this lock's scope.
