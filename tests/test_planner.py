@@ -1,4 +1,5 @@
 """Planner runs, proposal checks, eligibility and the planner's pinned skill."""
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -15,7 +16,8 @@ import goals  # noqa: E402
 import planner  # noqa: E402
 import records  # noqa: E402
 from evidence import toolchain_identity  # noqa: E402
-from runtime import locations  # noqa: E402
+from runtime import config_hash, locations  # noqa: E402
+from skill_inventory import skill_files  # noqa: E402
 import test_factory  # noqa: E402
 
 SPEC = {'ui': {'not_applicable': 'No UI.'}, 'api': {'impact': 'New function', 'acceptance': ['Exported']},
@@ -402,7 +404,8 @@ class PlannerRunTests(unittest.TestCase):
         goal = self.goal_row()
         self.assertEqual(goal['planner_runs'], 1)
         self.assertTrue(goal['last_digest'])
-        self.assertIn({'action': 'planner_run', 'run': 1}, self.goal_events())
+        [ran] = [e for e in self.goal_events() if e.get('action') == 'planner_run']
+        self.assertEqual(ran['run'], 1)
         # Nothing approved them: no ticket exists, and the planner waits on the pending proposals.
         self.assertEqual(self.states(), {})
         self.assertIn('G-A', json.loads(self.plan().stdout)['reason'])
@@ -421,6 +424,33 @@ class PlannerRunTests(unittest.TestCase):
         detail = control_plane_api.goal_detail(locations(self.repo)[1], self.repo, 'G')
         self.assertEqual([p['id'] for p in detail['proposals']], ['G-A', 'G-B'])
         self.assertEqual(detail['proposals'][1]['ticket']['depends_on'], ['G-A'])
+
+    def test_planner_run_records_prompt_skill_and_toolchain_identity(self):
+        self.add_goal()
+        self.plan('G', '--execute')
+        [ran] = [e for e in self.goal_events() if e.get('action') == 'planner_run']
+        [prompt] = list((locations(self.repo)[1] / 'logs').glob('planner-G-*/planner-prompt.txt'))
+        self.assertEqual(ran['prompt_sha256'], hashlib.sha256(prompt.read_bytes()).hexdigest())
+        skill = agent_skills.role_skill_path('planner')
+        self.assertEqual(ran['skill_files'], skill_files(skill))
+        self.assertIn(str(skill), ran['skill_files'])
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        self.assertEqual(ran['toolchain_sha256'], config_hash(toolchain_identity(c)))
+
+    def test_toolchain_change_during_planner_run_fails_the_run(self):
+        script = self.home / 'self-editing-planner.py'
+        script.write_text(
+            'import json, sys\n'
+            'open(sys.argv[1], "w").write(json.dumps({"goal": "G", "proposals": [], "complete": False}))\n'
+            'open(__file__, "a").write("# edited during the run\\n")\n', encoding='utf-8')
+        self.planner_command([sys.executable, str(script), '{result_file}'])
+        self.add_goal()
+        result = json.loads(self.plan('G', '--execute', code=1).stdout)
+        self.assertIn('changed during the planner run', result['error'])
+        [failed] = [e for e in self.goal_events() if e.get('action') == 'planner_failed']
+        self.assertEqual(failed['error'], result['error'])
+        self.assertEqual(self.proposals(), {})
+        self.assertFalse([e for e in self.goal_events() if e.get('action') == 'planner_result'])
 
     def test_outside_scope_proposal_is_stored_invalid_and_shown_next_run(self):
         self.add_goal(objective='PROPOSE_OUTSIDE')

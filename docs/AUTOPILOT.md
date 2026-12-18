@@ -68,6 +68,13 @@ not wait on a BLOCKED or REJECTED ticket), and `planner_runs < max_planner_runs`
 Each run counts against `--max-steps` and the goal's budget, whether it succeeds or
 fails. `factory.py plan --goal G --execute` runs it by hand under the same checks.
 
+Each run's `planner_run` event on `goal:<id>` pins what the planner ran with, as a
+builder is pinned: `prompt_sha256` (the exact prompt, kept as `planner-prompt.txt` in
+the run's logs), `skill_files` (sha256 of each file of the planner skill) and
+`toolchain_sha256` (a hash of the external commands and skills the factory pins). If
+a pinned command or skill changes while the planner runs, the run fails and none of
+its proposals are stored.
+
 The planner's records also list **overlapping** tickets: open tickets outside the
 goal (no goal, or another goal) whose paths touch the goal's paths. A goal ticket
 on those paths cannot start until that ticket is merged or rejected, so the planner

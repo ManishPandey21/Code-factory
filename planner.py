@@ -8,6 +8,7 @@ agent starts, so a failing planner is not retried until the goal changes.
 """
 from __future__ import annotations
 import copy
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -16,9 +17,11 @@ import time
 import goals
 from agent_skills import ROLE_SKILLS, skill_block
 from cold_workspace import clone_candidate
+from evidence import toolchain_identity
 from fence import fenced
 from records import add_ticket as records_add_ticket, connect, inherited_attempts, record, subject, validate_ticket
 from runtime import FactoryError, config_hash, dirty, git, overlap, run_agent, worktree_root
+from skill_inventory import skill_files
 
 PROPOSAL_STATES = ('PROPOSED', 'APPROVED', 'REJECTED', 'INVALID')
 PROPOSALS_SCHEMA = '''CREATE TABLE IF NOT EXISTS proposals (
@@ -487,21 +490,30 @@ def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
     spec = c['commands'].get('planner')
     if not isinstance(spec, dict):
         raise FactoryError('No planner command is configured (commands.planner)')
+    skill = (spec.get('role_skills') or {}).get('planner')
     with connect(home) as con:
         reason = eligible(con, goal_id)
         if reason is not None:
             raise FactoryError(reason)
         row = goals.get_goal(con, goal_id)
         goal = json.loads(row['goal_json'])
+        # What the planner runs with, pinned like a builder's: the exact prompt, its skill files and the
+        # toolchain. A toolchain that changes while the agent runs fails the run (see below).
+        prompt = tools_before = None
+        identity = {'prompt_sha256': None, 'skill_files': None, 'toolchain_sha256': None}
         try:
-            prompt, prompt_error = planner_prompt(goal, planner_context(con, goal_id),
-                                                  (spec.get('role_skills') or {}).get('planner')), None
-        except FactoryError as exc:  # an unreadable skill counts like any other fault, so it is not retried blindly
-            prompt, prompt_error = None, f'{type(exc).__name__}: {exc}'
+            prompt = planner_prompt(goal, planner_context(con, goal_id), skill)
+            identity['prompt_sha256'] = hashlib.sha256(prompt.encode('utf-8')).hexdigest()
+            identity['skill_files'] = skill_files(skill) if skill else {}
+            tools_before = toolchain_identity(c)
+            identity['toolchain_sha256'] = config_hash(tools_before)
+            prompt_error = None
+        except (FactoryError, OSError, ValueError) as exc:  # an unreadable skill or tool counts like any other fault
+            prompt_error = f'{type(exc).__name__}: {exc}'
         run = row['planner_runs'] + 1
         con.execute('UPDATE goals SET planner_runs=?, last_digest=?, updated=? WHERE id=?',
                     (run, goal_digest(con, goal_id), time.time(), goal_id))
-        record(con, subject('goal', goal_id), row['state'], {'action': 'planner_run', 'run': run})
+        record(con, subject('goal', goal_id), row['state'], {'action': 'planner_run', 'run': run, **identity})
     if prompt_error is not None:
         return _fail(home, goal_id, run, prompt_error)
     stamp = str(time.time_ns())
@@ -516,6 +528,8 @@ def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
                   c['timeout_seconds'], prompt)
         if dirty(checkout) or git(checkout, 'rev-parse', 'HEAD') != base:
             raise FactoryError('Planner changed its read-only checkout')
+        if toolchain_identity(c) != tools_before:
+            raise FactoryError('External commands or skill content changed during the planner run')
         result = read_result(result_path)
         _shape(result, goal_id)
     except Exception as exc:  # noqa: BLE001 - timeouts, exits, bad output: the run counts and is recorded
