@@ -73,6 +73,46 @@ class ControlPlaneApi(unittest.TestCase):
         with self.assertRaises(KeyError):
             api.ticket_detail(self.home_dir, self.repo, 'NOPE')
 
+    def _set_reviewing(self, tid):
+        import sqlite3
+        con = sqlite3.connect(self.home_dir / 'ledger.sqlite3')
+        with con:
+            con.execute("UPDATE tickets SET state='REVIEWING', review_json=NULL WHERE id=?", (tid,))
+        con.close()
+
+    def _lock(self, pid):
+        import socket
+        (self.home_dir / 'coordinator.lock').write_text(
+            json.dumps({'pid': pid, 'host': socket.gethostname()}), encoding='utf-8')
+
+    def test_a_ticket_in_flight_under_a_live_lock_is_not_a_human_decision(self):
+        import os
+        self.build()
+        self._set_reviewing('B')
+        self._lock(os.getpid())
+        self.assertNotIn('B', {i['ticket'] for i in api.queue(self.home_dir, self.repo)['items']})
+        node = {n['id']: n for n in api.graph(self.home_dir, self.repo)['nodes']}['B']
+        self.assertEqual(node['holder']['kind'], 'reviewer')
+        self.assertFalse(node['needs_human'])
+        self._lock(2 ** 22 + 12345)  # an owner that has exited: the stale-ticket escalation stays
+        items = {i['ticket']: i for i in api.queue(self.home_dir, self.repo)['items']}
+        self.assertEqual(items['B']['need'], 'diagnose')
+        (self.home_dir / 'coordinator.lock').unlink()
+        self.assertIn('B', {i['ticket'] for i in api.queue(self.home_dir, self.repo)['items']})
+
+    def test_review_marks_active_only_the_reviewers_the_ticket_uses(self):
+        import os
+        self.build()
+        self._set_reviewing('B')
+        self._lock(os.getpid())
+        agents = {a['key']: a for a in api.roster(self.home_dir, self.repo)['agents']}
+        active = sorted(k for k, a in agents.items() if 'B' in a['active'])
+        self.assertNotIn('reviewer_security', active)  # B.py matches no security path
+        self.assertIn('risk_assessor', active)  # the policy runs risk assessment after the lenses
+        self.assertEqual(active, ['reviewer', 'risk_assessor'])  # standards and spec share the generic reviewer
+        node = {n['id']: n for n in api.graph(self.home_dir, self.repo)['nodes']}['B']
+        self.assertNotIn('reviewer_security', node['holder']['key'])
+
     def test_graph_layers_dependencies_and_names_who_holds_each_ticket(self):
         self.build()
         self.cli('hold', '--ticket', 'D', '--hold-version', '0', '--reason', 'compliance')
