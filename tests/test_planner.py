@@ -66,6 +66,7 @@ class PlannerUnitTests(unittest.TestCase):
     def test_outside_scope_and_duplicate_and_budget_are_invalid_with_reason(self):
         self.goal['max_tickets'] = 3
         self.add(ticket('G-1', ['src/one.py'], title='Existing  Thing'))
+        self.add(ticket('G-R', ['src/r.py'], title='Rejected'), state='REJECTED')
         with records.connect(self.home) as con:
             con.execute("INSERT INTO proposals(id,goal_id,run,ticket_json,rationale,derived_from,state,created) "
                         "VALUES('G-OLD','G',0,?,'r','[]','REJECTED',0)",
@@ -77,6 +78,7 @@ class PlannerUnitTests(unittest.TestCase):
             proposal(ticket('G-REJ', ['src/old.py'], title='OLD   idea')),
             proposal(ticket('G-DEP', ['src/d.py'], depends_on=['NOPE'])),
             proposal(ticket('G-SUP', ['src/s.py'], supersedes=['G-1'])),
+            proposal(ticket('G-ONREJ', ['src/x.py'], depends_on=['G-R'])),
             proposal({'id': 'G-BAD', 'title': 'no fields'}),
             proposal(ticket('G-OK1', ['src/a.py'])),
             proposal(ticket('G-OK2', ['src/b.py'])),
@@ -90,6 +92,7 @@ class PlannerUnitTests(unittest.TestCase):
         self.assertIn('Duplicate of proposal G-OLD', reasons['G-REJ'])
         self.assertIn('NOPE', reasons['G-DEP'])
         self.assertIn('BLOCKED or REJECTED', reasons['G-SUP'])
+        self.assertEqual(reasons['G-ONREJ'], 'depends on rejected ticket G-R')
         self.assertTrue(reasons['G-BAD'])
         self.assertIn('max_tickets', reasons['G-OVER'])
         rows = self.stored()
@@ -317,6 +320,21 @@ class PlannerRunTests(unittest.TestCase):
         [moved] = [e for e in self.goal_events() if e.get('action') == 'complete_proposed']
         self.assertIn('All goal tickets are merged', moved['note'])
         self.assertIsNone(moved['reviewer'])
+
+    def test_reopen_wakes_the_planner_with_the_note(self):
+        self.add_goal(objective='COMPLETE')
+        self.add_ticket(ticket('G-1', ['src/a.py']))
+        with self.db() as con:
+            con.execute("UPDATE tickets SET state='MERGED'")
+        self.assertTrue(json.loads(self.plan('G', '--execute').stdout)['complete'])
+        self.assertEqual(self.goal_row()['state'], 'COMPLETE_PROPOSED')
+        self.cli('goal', 'reopen', '--goal', 'G', '--reviewer', 'Ann', '--note', 'Receipts still missing REOPEN-NOTE')
+        preview = json.loads(self.plan().stdout)
+        self.assertEqual((preview['eligible'], preview['reason']), (True, None))
+        self.plan('G', '--execute')
+        self.assertEqual(self.goal_row()['planner_runs'], 2)
+        prompts = sorted((locations(self.repo)[1] / 'logs').glob('planner-G-*/planner-prompt.txt'))
+        self.assertIn('REOPEN-NOTE', prompts[-1].read_text(encoding='utf-8'))
 
     def test_missing_planner_command_is_refused_before_counting(self):
         c = json.loads(self.cfg.read_text(encoding='utf-8'))

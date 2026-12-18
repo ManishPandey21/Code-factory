@@ -59,7 +59,8 @@ def _fingerprint(title, paths):
 
 def goal_digest(con, goal_id) -> str:
     """What the planner has seen: goal tickets and states, assets and status, exploration ids,
-    and proposals other than INVALID ones (an invalid answer must not wake the planner again)."""
+    proposals other than INVALID ones (an invalid answer must not wake the planner again), and the
+    goal's state and number of reopens (a reopened goal wakes the planner with the owner's note)."""
     tickets = sorted([row['id'], row['state']] for row, _ in _goal_tickets(con, goal_id))
     assets, exploration, proposals = [], [], []
     if _has_table(con, 'assets'):
@@ -70,7 +71,11 @@ def goal_digest(con, goal_id) -> str:
     if _has_table(con, 'proposals'):
         proposals = sorted([r['id'], r['state']] for r in con.execute(
             "SELECT id, state FROM proposals WHERE goal_id=? AND state!='INVALID'", (goal_id,)))
-    return config_hash({'tickets': tickets, 'assets': assets, 'exploration': exploration, 'proposals': proposals})
+    goal = con.execute('SELECT state FROM goals WHERE id=?', (goal_id,)).fetchone()
+    reopens = sum(1 for r in con.execute('SELECT details FROM events WHERE ticket_id=?', (subject('goal', goal_id),))
+                  if json.loads(r['details']).get('action') == 'reopen')
+    return config_hash({'tickets': tickets, 'assets': assets, 'exploration': exploration, 'proposals': proposals,
+                        'state': goal['state'] if goal else None, 'reopens': reopens})
 
 
 def eligible(con, goal_id) -> str | None:
@@ -285,6 +290,8 @@ def check_proposals(con, goal: dict, result: dict) -> tuple[list[dict], list[dic
             if dep in siblings:
                 continue
             row, dt = tickets.get(dep, (None, {}))
+            if row is not None and row['state'] == 'REJECTED':
+                return f'depends on rejected ticket {dep}'
             if row is None or (dt.get('goal') != goal_id and row['state'] != 'MERGED'):
                 return f'depends_on {dep} is not a ticket of goal {goal_id}, a MERGED ticket or a proposal of this run'
         for old in t.get('supersedes', []):
