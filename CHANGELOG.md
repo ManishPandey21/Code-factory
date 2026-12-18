@@ -1,5 +1,7 @@
 # Unreleased
 
+- Add opt-in `repair_policy.auto`: `run` repairs reviews whose findings a deterministic classifier finds all routine (lint, imports, test naming, formatting), within the existing attempt budget; anything else still blocks for a human.
+- Add docs/AGENT_FLOW.md describing how work is divided between agents, with a flowchart.
 - Record minimal local invocation start/finish events without changing authorization or verification.
 
 - Require named test evidence, acceptance-to-test references, and isolated negative controls.

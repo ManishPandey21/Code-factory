@@ -9,6 +9,8 @@ prompt = Path(prompt_path).read_text(encoding='utf-8')
 ticket = json.JSONDecoder().raw_decode(prompt[prompt.index('{'):])[0]
 if mode == 'builder':
     path = Path(ticket['paths'][0]);path.parent.mkdir(parents=True, exist_ok=True)
+    if 'AUTO_REPAIR' in prompt and not path.is_file():
+        raise RuntimeError('Automatic repair did not start from the prior candidate')
     path.write_text('value = 42\n' + ('# corrected\n' if 'TRUSTED_REPAIR_FINDINGS' in prompt else ''), encoding='utf-8')
     result = {}
 else:
@@ -22,10 +24,13 @@ else:
         if 'RISK_STALE' in ticket['title']: result['reviewed_head'] = '0' * 40
     else:
         evidence = json.loads(prompt.split('COLD_TEST_EVIDENCE\n')[1])
+        FINDING = ('ruff F401: unused import os' if 'LINT' in ticket['title'] else
+                   'Lint passes but input is not sanitized' if 'HUMAN' in ticket['title'] else
+                   'Fixture correction required')
         fail = ('REPAIR' in ticket['title'] and ('ALWAYS' in ticket['title'] or
                 '# corrected' not in Path(ticket['paths'][0]).read_text(encoding='utf-8')))
         result = {'reviewed_head': head, 'base': base, 'verdict': 'CHANGES_REQUIRED' if fail else 'PASS',
-                  'findings': [{'file': ticket['paths'][0], 'message': 'Fixture correction required'}] if fail else [],
+                  'findings': [{'file': ticket['paths'][0], 'message': FINDING}] if fail else [],
                   'evidence_digest': evidence['digest'], 'tests_confirmed': True, 'covered_files': evidence['files'],
                   'acceptance_covered': list(range(len(evidence['acceptance'])))}
         result['acceptance_tests'] = [{'acceptance': i, 'tests': [{'check': evidence['checks'][0]['id'],

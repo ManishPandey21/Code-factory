@@ -16,7 +16,9 @@ existing EGM, cold-test, standard/spec review, hold or three-attempt gates.
    Actions metadata from allowlisted workflow IDs in the configured repository.
    The caller names the exact candidate SHA. Repair creates a fresh worktree from
    the original base, supplies pinned prior candidate/findings as data, and reruns
-   every applicable check/review/risk gate. Each explicit invocation makes one attempt. At most two repairs and three total
+   every applicable check/review/risk gate. Each explicit invocation makes one attempt. An opt-in
+   `repair_policy.auto` lets `run` repair reviews whose findings a deterministic classifier
+   finds all routine (lint, imports, test naming, formatting). At most two repairs and three total
    attempts are possible. It never publishes automatically or resets attempt
    history. Published drafts remain historical until explicitly republished;
    this release does not force-push or update the old draft.

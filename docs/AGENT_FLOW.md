@@ -36,7 +36,7 @@ Deployment, are not agents here.
 | **Frontend / Backend Builder** | **One builder per ticket, routed by risk and complexity, not by layer** (`builder_key`): `builder_routine`, `builder_complex` or `builder_critical`. The ticket `role` (frontend, backend or critical) only selects the critical tier. Frontend/backend paths decide **which tests are required**, not which agent builds. The builder works in a fresh worktree with the configured TDD skill and may edit only declared paths, never existing tests, lockfiles or tool configuration. The runner commits and checks the candidate is exactly one in-scope commit above base. See [MODELS_AND_AGENTS.md](MODELS_AND_AGENTS.md). |
 | **Tester** | **Not an AI agent; the runner does it** (`cold_checks`). For each review lens the candidate is cloned into an independent cold checkout and the configured checks run there. Each check must produce a named-test report, meet `min_tests`, and pass a **negative control**: a planted defect must make the named tests fail. Minimum kinds: frontend unit, component, visual, e2e; backend unit, api, integration; shared contract. See [NAMED_EVIDENCE.md](NAMED_EVIDENCE.md). |
 | **QA / Reviewer** | **Fresh reviewer agents, each with its own cold checkout and test evidence.** `standards` and `spec` always run; specialists (for example security, data, frontend) are added when changed paths match `review_policy`. Reviewers never see builder transcripts. Each returns PASS, CHANGES_REQUIRED or INCONCLUSIVE and must map every acceptance criterion to observed test IDs. An optional independent **risk assessor** then rates the change; high risk sends the ticket to `AWAITING_HUMAN` until `factory.py approve`. See [ASSURANCE_OPERATIONS.md](ASSURANCE_OPERATIONS.md). |
-| **Deployment / DevOps loop** | **No deployment and no automatic merge.** `publish` opens a **draft PR** with `gh`, for READY tickets only. A human merges; the runner then marks the ticket MERGED by Git ancestry. The loop is `repair`, run by hand from a recorded failed review or an allowlisted failed GitHub Actions run: one fresh attempt per invocation, at most three attempts in total. |
+| **Deployment / DevOps loop** | **No deployment and no automatic merge.** `publish` opens a **draft PR** with `gh`, for READY tickets only. A human merges; the runner then marks the ticket MERGED by Git ancestry. The loop is `repair`, run by hand from a recorded failed review or an allowlisted failed GitHub Actions run: one fresh attempt per invocation, at most three attempts in total. With the opt-in `repair_policy.auto`, `run` also repairs reviews whose findings are all routine (lint, imports, test naming, formatting), within the same budget. See [ASSURANCE_OPERATIONS.md](ASSURANCE_OPERATIONS.md#automatic-repair-of-routine-findings). |
 
 ## Flowchart
 
@@ -85,7 +85,10 @@ flowchart TD
     RA -- low/medium --> RD
     RA -- high/critical --> AH[AWAITING_HUMAN] -->|factory.py approve| RD
 
-    BL -->|factory.py repair, manual<br/>max 3 attempts| WK
+    BL --> CL{repair_policy.auto on and<br/>every finding routine?}
+    CL -- yes --> WK
+    CL -- no --> MR[Human decides]
+    MR -->|factory.py repair, manual<br/>max 3 attempts in total| WK
     RD -->|factory.py publish| PR[Draft PR via gh]
     PR --> CI{GitHub Actions}
     CI -- failed, allowlisted workflow --> BL

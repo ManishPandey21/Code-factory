@@ -1,16 +1,129 @@
-"""Bounded explicit repairs using controller reviews or allowlisted GitHub CI."""
+"""Bounded repairs using controller reviews or allowlisted GitHub CI.
+
+Explicit repairs run one attempt per operator invocation. The optional
+``repair_policy.auto`` section lets ``run --execute`` start a repair without an
+operator, but only when a deterministic classifier finds that every recorded
+review finding is a routine mechanical issue (lint, imports, test naming,
+formatting). Anything else blocks for a human exactly as before. An automatic
+attempt uses the same attempt budget, consumes the same one-repair-per-candidate
+claim and reruns every check, review and risk gate.
+"""
+import argparse
 import json
 import re
 import subprocess
 import time
 
 
+# Routine, mechanical categories. A finding is auto-repairable only if it matches
+# an enabled category and no HUMAN_REQUIRED pattern. Patterns are matched
+# case-insensitively against the finding's text, never interpreted otherwise.
+AUTO_CATEGORIES = {
+    'lint': (r'\blint(?:er|ers|ing)?\b', r'\b(?:flake8|ruff|eslint|pylint|stylelint|golangci-lint|clippy)\b',
+             r'\bunused (?:variable|argument|parameter|local)\b', r'\btrailing whitespace\b',
+             r'\bline too long\b'),
+    'imports': (r'\bmissing imports?\b', r'\bunused imports?\b', r'\bimport (?:order|ordering|sorting)\b',
+                r'\bunresolved imports?\b', r'\bnot imported\b', r'\b(?:ImportError|ModuleNotFoundError)\b',
+                r'\bisort\b'),
+    'test_naming': (r'\btest (?:name|names|naming|function name|file name|id) ?(?:mismatch|convention|does not match)?',
+                    r'\brename (?:the )?test\b', r'\bnaming convention\b'),
+    'formatting': (r'\bformat(?:ting|ted|ter)?\b', r'\b(?:black|prettier|gofmt|rustfmt|clang-format)\b',
+                   r'\bindentation\b', r'\bwhitespace\b', r'\bnewline at end of file\b'),
+}
+# Any of these sends the whole review to a human, whatever else matches.
+HUMAN_REQUIRED = (
+    r'\bsecur', r'\bvulnerab', r'\binject', r'\bxss\b', r'\bcsrf\b', r'\bssrf\b', r'\bauth', r'\bsecret',
+    r'\bcredential', r'\bpassword', r'\btoken', r'\bpermission', r'\bprivilege', r'\bsanitiz', r'\bescap',
+    r'\bspec\b', r'\bspecification', r'\bacceptance', r'\brequirement', r'\barchitect', r'\bdesign',
+    r'\bdrift', r'\bmigration', r'\bschema', r'\bdata loss', r'\brace condition', r'\bdeadlock',
+    r'\bbehaviou?r', r'\bincorrect', r'\bwrong\b', r'\bbug\b', r'\bregression', r'\bcrash', r'\bbreak',
+    r'\bcompatib', r'\bmissing tests?\b', r'\bcoverage', r'\buntested',
+)
+AUTO_LENSES = frozenset({'standards', 'spec'})
+MAX_AUTO_FINDINGS = 20
+MAX_FINDING_TEXT = 1000
+
+
+def validate_auto(auto):
+    if (not isinstance(auto, dict) or set(auto) != {'categories'} or
+            not isinstance(auto['categories'], list) or not auto['categories'] or
+            len(set(auto['categories'])) != len(auto['categories']) or
+            any(c not in AUTO_CATEGORIES for c in auto['categories'])):
+        raise ValueError('repair_policy.auto requires a nonempty, duplicate-free categories list from: ' +
+                         ', '.join(sorted(AUTO_CATEGORIES)))
+
+
+def finding_text(finding):
+    """All string content of one finding, bounded; structure is never trusted."""
+    if isinstance(finding, str):
+        return finding
+    parts, stack = [], [finding]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, str):
+            parts.append(value)
+        elif isinstance(value, dict):
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
+        if len(parts) > 50:
+            break
+    return ' '.join(parts)
+
+
+def classify(auto, review, ticket):
+    """Decide deterministically whether a CHANGES_REQUIRED review may be repaired without a human.
+
+    Returns {'auto': bool, 'reason': str, 'categories': [...]}. Conservative by
+    construction: any doubt is a human decision.
+    """
+    def human(reason):
+        return {'auto': False, 'reason': reason, 'categories': []}
+    if not auto:
+        return human('automatic repair is not configured')
+    if ticket.get('role') == 'critical':
+        return human('critical tickets always need a human')
+    if review.get('verdict') != 'CHANGES_REQUIRED':
+        return human('review verdict is ' + str(review.get('verdict')))
+    risk = review.get('risk')
+    if risk is not None and (risk.get('requires_human') or risk.get('level') in ('high', 'critical')):
+        return human('risk assessment requires a human')
+    lenses = review.get('lenses', {})
+    findings = []
+    for name, result in lenses.items():
+        if result.get('verdict') == 'INCONCLUSIVE':
+            return human('lens ' + name + ' is inconclusive')
+        if result.get('verdict') == 'CHANGES_REQUIRED':
+            if name not in AUTO_LENSES:
+                return human('specialist lens ' + name + ' raised findings')
+            findings.extend(result.get('findings') or [])
+    if not findings:
+        return human('no recorded findings')
+    if len(findings) > MAX_AUTO_FINDINGS:
+        return human('too many findings for a narrow repair')
+    enabled = auto['categories']
+    matched = set()
+    for finding in findings:
+        text = finding_text(finding)
+        if not text.strip() or len(text) > MAX_FINDING_TEXT:
+            return human('finding text is empty or too long to classify')
+        if any(re.search(p, text, re.IGNORECASE) for p in HUMAN_REQUIRED):
+            return human('a finding needs human judgement')
+        hits = [name for name in enabled if any(re.search(p, text, re.IGNORECASE) for p in AUTO_CATEGORIES[name])]
+        if not hits:
+            return human('a finding matches no enabled routine category')
+        matched.update(hits)
+    return {'auto': True, 'reason': 'every finding is routine', 'categories': sorted(matched)}
+
+
 def validate_policy(policy):
     if policy is None:
         return
-    if (not isinstance(policy, dict) or set(policy) - {'max_repairs', 'github'} or
+    if (not isinstance(policy, dict) or set(policy) - {'max_repairs', 'github', 'auto'} or
             type(policy.get('max_repairs')) is not int or not 1 <= policy['max_repairs'] <= 2):
         raise ValueError('repair_policy requires max_repairs between 1 and 2')
+    if 'auto' in policy:
+        validate_auto(policy['auto'])
     github = policy.get('github')
     if github is not None:
         if (not isinstance(github, dict) or set(github) != {'repository', 'workflow_ids'} or
@@ -127,8 +240,11 @@ def github_findings(policy, run_id, head, fetch=api):
             'run_attempt': run['run_attempt'], 'workflow_id': run['workflow_id'], 'findings': jobs}, {'run': run, 'pages': pages}
 
 
-def repair_candidate(f, repo, home, c, args):
-    """Caller holds coordinator lock. One fresh attempt per explicit invocation."""
+def repair_candidate(f, repo, home, c, args, auto=False):
+    """Caller holds coordinator lock. One fresh attempt per invocation.
+
+    With auto=True the source must be a recorded review that classify() accepts.
+    """
     policy = c.get('repair_policy')
     validate_policy(policy)
     if policy is None:
@@ -169,18 +285,30 @@ def repair_candidate(f, repo, home, c, args):
             raise ValueError('No actionable recorded review findings')
         evidence = {'source': 'review', 'head': args.head, 'findings': findings,
                     'review_digest': f.config_hash(review)}
+        if auto:
+            decision = classify(policy.get('auto'), review, ticket)
+            if not decision['auto']:
+                raise ValueError('Not automatically repairable: ' + decision['reason'])
+            evidence.update(mode='auto', categories=decision['categories'])
+    elif auto:
+        raise ValueError('Automatic repair accepts only recorded review findings')
     else:
         if not policy.get('github'):
             raise ValueError('GitHub repair requires an explicit workflow allowlist')
         evidence, raw = github_findings(policy['github'], args.run_id, args.head)
     f.validate_policy(c, ticket)
     f.validate_handoff(repo, ticket, required=c.get('workflow') == 'egm')
-    for spec in [c['commands'][f.builder_key(c, ticket)], f.reviewer_spec_for(c, ticket, 'standards'),
+    builder = f.repair_builder_key(c, ticket, {'mode': 'auto'} if auto else None)
+    for spec in [c['commands'][builder], f.reviewer_spec_for(c, ticket, 'standards'),
                  f.reviewer_spec_for(c, ticket, 'spec')] + [c['commands'][r] for r in
                  f.review_policy.required_commands(c.get('review_policy', {}))]:
         f.command(spec, {})
+    skill = c['commands'][builder].get('primary_skill', '')
+    if not skill or not f.Path(skill).is_absolute() or not f.Path(skill).is_file():
+        raise ValueError('Configure an existing absolute primary_skill path for ' + builder)
     print(json.dumps({'dry_run': not args.execute, 'ticket': args.ticket, 'candidate': args.head,
-                      'source': args.source, 'attempts_used': row['attempts'], 'findings': evidence['findings']}), flush=True)
+                      'source': args.source, 'automatic': auto, 'attempts_used': row['attempts'],
+                      'findings': evidence['findings']}), flush=True)
     if not args.execute:
         return 0
     # Recheck immediately before consuming a repair; fetching remote CI can take time.
@@ -191,6 +319,8 @@ def repair_candidate(f, repo, home, c, args):
     receipt.parent.mkdir(exist_ok=True)
     receipt.write_text(json.dumps({'evidence': evidence, 'github': raw}, indent=2), encoding='utf-8')
     request = {'head': args.head, 'source': args.source, 'receipt': str(receipt), 'sha256': f.sha_file(receipt)}
+    if auto:
+        request.update(mode='auto', categories=evidence['categories'])
     # Claim, event and attempt transition commit atomically inside execute_ticket.
     # A crash before that transition leaves no consumed candidate; after it the
     # existing RUNNING recovery path applies and the attempt remains counted.
@@ -199,3 +329,32 @@ def repair_candidate(f, repo, home, c, args):
         state = con.execute('SELECT state FROM tickets WHERE id=?', (args.ticket,)).fetchone()[0]
     print(json.dumps({'ticket': args.ticket, 'state': state}))
     return 0 if state in ('READY', 'AWAITING_HUMAN') else 1
+
+
+AUTO_SKIP_ERRORS = (ValueError, KeyError, TypeError, AssertionError)
+
+
+def auto_repairs(f, repo, home, c, ticket_ids):
+    """After a run, repair BLOCKED tickets whose findings are all routine.
+
+    Caller holds the coordinator lock and no ticket is in flight. Each ticket
+    loops until it stops being BLOCKED, a finding needs a human, or the shared
+    attempt budget is spent; every refusal is recorded as an event.
+    """
+    if not (c.get('repair_policy') or {}).get('auto'):
+        return
+    for tid in ticket_ids:
+        while True:
+            with f.connect(home) as con:
+                row = con.execute('SELECT * FROM tickets WHERE id=?', (tid,)).fetchone()
+            if row is None or row['state'] != 'BLOCKED' or not row['head_sha'] or not row['review_json']:
+                break
+            args = argparse.Namespace(ticket=tid, head=row['head_sha'], source='review', run_id=None, execute=True)
+            try:
+                repair_candidate(f, repo, home, c, args, auto=True)
+            except AUTO_SKIP_ERRORS + (f.FactoryError,) as exc:
+                with f.connect(home) as con:
+                    f.record(con, tid, 'BLOCKED', {'action': 'auto_repair_skipped', 'head': row['head_sha'],
+                                                   'reason': str(exc)})
+                print(json.dumps({'ticket': tid, 'auto_repair': 'skipped', 'reason': str(exc)}), flush=True)
+                break

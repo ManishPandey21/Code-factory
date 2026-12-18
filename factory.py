@@ -21,7 +21,7 @@ from verification_policy import validate_policy
 
 from runtime import ACTIVE, CLI_SLOTS, COMPLEXITIES, FactoryError, GIT_LOCK, MAX_ATTEMPTS, STOP, TransientError, VERIFY_LOCK, alive, assert_committed_scope, attempt_limit, changed_entries, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, kill_tree, locations, lock, overlap, protected, reserved, run_agent, scoped, within
 from records import add_ticket, connect, inherited_attempts, initialize_db, record, reject_dependency_cycle, update, validate_ticket
-from dispatch import builder_key, execute_ticket, reviewer_spec_for, routing_evidence, select_tickets, strict_routing
+from dispatch import builder_key, repair_builder_key, execute_ticket, reviewer_spec_for, routing_evidence, select_tickets, strict_routing
 from evidence import MANIFESTS, TEST_DIRS, acceptance_items, check_evidence_files, cold_checks, guard_verification_inputs, refuse_links, sha_file, toolchain_identity, validate_review_evidence, verification_sensitive, verify_candidate
 
 
@@ -404,6 +404,8 @@ def dispatch_command(args, repo, home):
             futures = [pool.submit(execute_ticket, repo, home, c, t, base) for t in selected]
             for future in futures:
                 future.result()
+        from repair import auto_repairs
+        auto_repairs(sys.modules[__name__], repo, home, c, [t['id'] for t in selected])
         with connect(home) as con:
             outcomes = {t['id']: con.execute('SELECT state FROM tickets WHERE id=?', (t['id'],)).fetchone()['state'] for t in selected}
         print(json.dumps({'outcomes': outcomes}, indent=2))
