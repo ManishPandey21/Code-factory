@@ -117,6 +117,27 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(json.loads(rows[0][2])['action'], 'add')
         self.cli('ledger-verify')
 
+    def make_old_ledger(self):
+        with self.db() as con:
+            con.execute('DROP TABLE goals')
+            con.execute('ALTER TABLE tickets DROP COLUMN handoff_json')
+
+    def columns(self):
+        return {r[1] for r in self.db().execute('PRAGMA table_info(tickets)')}
+
+    def test_old_ledger_upgrades_on_next_locked_command(self):
+        self.make_old_ledger()
+        self.assertNotIn('handoff_json', self.columns())
+        self.add('T1')
+        self.assertIn('handoff_json', self.columns())
+        self.assertTrue(self.db().execute("SELECT 1 FROM sqlite_master WHERE name='goals'").fetchone())
+
+    def test_goal_list_on_old_ledger_is_empty(self):
+        self.make_old_ledger()
+        self.assertEqual(json.loads(self.goal('list').stdout)['goals'], [])
+        self.goal('show', '--goal', 'G1', code=2)
+        self.assertFalse(self.db().execute("SELECT 1 FROM sqlite_master WHERE name='goals'").fetchone())
+
     def test_complete_proposed_transition_is_exposed(self):
         self.add_goal()
         with records.connect(locations(self.repo)[1]) as con:

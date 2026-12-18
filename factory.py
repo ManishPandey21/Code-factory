@@ -235,6 +235,9 @@ def goal_command(args, home):
         raise FactoryError(f'goal {sub} requires --goal')
     if sub == 'list':
         with connect(home) as con:
+            if not goals.table_exists(con):
+                print(json.dumps({'goals': []}, indent=2))
+                return 0
             print(json.dumps({'goals': [goals.goal_view(r) for r in con.execute('SELECT * FROM goals ORDER BY created, id')]}, indent=2))
         return 0
     if sub == 'show':
@@ -298,6 +301,7 @@ def dispatch_command(args, repo, home):
         return 0
     if args.action in ('hold', 'release'):
         with lock(home), connect(home) as con:
+            initialize_db(home)
             state, controls = change_control(con, args.ticket, args.hold_version, args.reason,
                                              release=args.action == 'release')
             record(con, args.ticket, state, {'action': args.action, 'reason': args.reason, **controls})
@@ -383,11 +387,13 @@ def dispatch_command(args, repo, home):
                     raise FactoryError('Lock owner is alive or cannot be verified local; refusing recovery')
                 target.unlink()
             with lock(home), connect(home) as con:
+                initialize_db(home)
                 con.execute("UPDATE tickets SET state='BLOCKED', error=?, updated=? WHERE id=? AND state IN ('RUNNING','REVIEWING')", ('Recovered stale task; inspect retained worktree and logs manually. No process was killed.', time.time(), args.ticket))
                 record(con, args.ticket, 'BLOCKED', {'action': 'recover', 'from': row['state']})
         print('Recovered to BLOCKED; retained files and processes were not altered.')
         return 0
     with lock(home):
+        initialize_db(home)
         if args.action in ('intake', 'link-issue'):
             from issue_intake import intake
             print(json.dumps(intake(repo, home, c, args)))

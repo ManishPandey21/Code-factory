@@ -42,9 +42,13 @@ def goal_paths_cover(goal, paths):
     return all(any(within(p, root) for root in goal['paths']) for p in paths)
 
 
+def table_exists(con):
+    return con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goals'").fetchone() is not None
+
+
 def get_goal(con, goal_id):
-    row = con.execute('SELECT * FROM goals WHERE id=?', (goal_id,)).fetchone()
-    if not row:
+    row = None if not table_exists(con) else con.execute('SELECT * FROM goals WHERE id=?', (goal_id,)).fetchone()
+    if row is None:
         raise FactoryError(f'Unknown goal: {goal_id}')
     return row
 
