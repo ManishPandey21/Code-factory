@@ -8,6 +8,7 @@ description: Coordinate Google EGM design review and Infra Code Factory implemen
 **Table of contents**
 
 - [Workspace and prerequisites](#workspace-and-prerequisites)
+- [Agent role skills](#agent-role-skills)
 - [EGM design workflow](#egm-design-workflow)
 - [Approval and ticket handoff](#approval-and-ticket-handoff)
 - [Implementation and conditional skills](#implementation-and-conditional-skills)
@@ -30,6 +31,22 @@ builder worktrees as part of an explicitly executed run.
 
 Inspect the target's instructions, Git state, tests, and actual installed EGM
 plugin. Use the complete official plugin, including personas and standards.
+
+## Agent role skills
+
+Each agent in the factory has its own skill, beside this one in the toolkit:
+
+- You, the coordinator, use `factory-orchestrator` to choose the next stage,
+  `factory-planner` to turn an approved design into tickets, and `factory-devops`
+  to run autopilot, publish drafts and follow CI.
+- The factory gives builders `factory-builder-backend` or
+  `factory-builder-frontend` (by ticket role; critical tickets get both) plus
+  `factory-tester`, and gives reviewers and the risk assessor `factory-reviewer`.
+  Do not load these leaf skills into your own session.
+
+`configure.py` records the leaf skills, read-only access to builder skill folders,
+and the builder's shell commands (`--builder-command`, default: test runners from the
+project checks, plus read-only git). See `../../docs/CONTROL_PLANE.md`.
 
 ## EGM design workflow
 

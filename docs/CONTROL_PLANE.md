@@ -39,14 +39,23 @@ Every arrow into or out of the ledger is a recorded event with a sequence number
 
 ## 2. Agents: the six-role model against Code Factory
 
-| Role in the common model | In Code Factory | Agent or code? |
-|---|---|---|
-| **Orchestrator (Foreman)** | The coordinator session runs the human conversation. `autopilot` runs the loop. The controller (`factory.py`) owns state transitions, locks and the ledger. | Session (LLM) + deterministic Python |
-| **Planner / Architect** | The coordinator session uses the grill, spec and tickets skills (see `docs/EGM_WORKFLOW.md`). Its output is tickets with acceptance criteria, paths and `depends_on`, which together form the task graph. | LLM session |
-| **Developer (Builder)** | The configured `builder` command, run in a dedicated git worktree per ticket. At most two tickets run concurrently. | LLM CLI agent |
-| **QA / Reviewer** | Independent review lenses (`standards`, `spec`, plus diff-selected specialists such as `security`) and a separate risk assessor. A `CHANGES_REQUIRED` verdict returns findings to the builder as data, never as instructions. | LLM CLI agents, each with a different prompt |
-| **Tester** | The controller itself. It runs the declared checks in a cold checkout, then runs them again with the change reverted (a negative control) to prove the tests can detect the change. | Deterministic, not an LLM |
-| **DevOps / Deploy** | `publish` opens a **draft** PR only. A human merges and deploys. | Deterministic, human-gated |
+| Role in the common model | In Code Factory | Agent or code? | Skill |
+|---|---|---|---|
+| **Orchestrator (Foreman)** | The coordinator session runs the human conversation. `autopilot` runs the loop. The controller (`factory.py`) owns state transitions, locks and the ledger. | Session (LLM) + deterministic Python | `factory-orchestrator` |
+| **Planner / Architect** | The coordinator session uses the grill, spec and tickets skills (see `docs/EGM_WORKFLOW.md`). Its output is tickets with acceptance criteria, paths and `depends_on`, which together form the task graph. | LLM session | `factory-planner` |
+| **Developer (Builder)** | The configured `builder` command, run in a dedicated git worktree per ticket. At most two tickets run concurrently. | LLM CLI agent | `factory-builder-backend` or `factory-builder-frontend` by ticket role (critical: both), plus the primary TDD skill |
+| **QA / Reviewer** | Independent review lenses (`standards`, `spec`, plus diff-selected specialists such as `security`) and a separate risk assessor. A `CHANGES_REQUIRED` verdict returns findings to the builder as data, never as instructions. | LLM CLI agents, each with a different prompt | `factory-reviewer` |
+| **Tester** | The controller itself. It runs the declared checks in a cold checkout, then runs them again with a planted defect (a negative control) to prove the tests can detect it. Builders get the Tester skill so the tests they write count as evidence. | Deterministic, not an LLM | `factory-tester` (in every builder run) |
+| **DevOps / Deploy** | `publish` opens a **draft** PR only. A human merges and deploys. | Deterministic, human-gated | `factory-devops` |
+
+### How agents get their skills
+
+The skills live in `skills/<name>/SKILL.md`, with thin entry points in `.claude/skills/` and `.agents/skills/`.
+
+- **Coordinator skills** (`factory-orchestrator`, `factory-planner`, `factory-devops`) are ordinary skills the coordinator session loads when the task calls for them.
+- **Leaf skills** (`factory-builder-backend`, `factory-builder-frontend`, `factory-tester`, `factory-reviewer`) are marked `disable-model-invocation`, so the coordinator never loads them by accident. `configure.py` records them in each agent's command as `role_skills`. The factory puts their text into the agent's prompt, because an agent CLI may refuse to read files outside its worktree. Their files are pinned with the other trusted tools: changing one revokes verification.
+- **Builder tools.** Builders get read-only access to their skill folders and may run only the granted shell commands: the project's test runner (`--builder-command`, default derived from the checks) and read-only git (`git status`, `diff`, `log`, `show`). For Claude this becomes `--allowedTools` rules. Shells, `-c`/`-e` code flags, pipes, redirection and quotes are never granted. A retry also gets the tail of the failing check log in its prompt.
+- Running the test runner lets a builder execute the code it writes. The controller's own checks already do that on the same machine, so this adds no new trust; worktrees are not a security sandbox.
 
 **Subagents.** The subagent budget is 0. Builders and reviewers do not spawn their own agents. Agents share work only through the ledger and git, never through each other's context.
 

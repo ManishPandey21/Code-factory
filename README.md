@@ -75,6 +75,8 @@ python /path/to/infra-code-factory/configure.py --repo /path/to/project --tdd-sk
 
 `configure.py` requires explicit provider/model selections and uses `agent_bridge.py`. Use `--provider claude --model YOUR_FULL_CLAUDE_MODEL_ID` for Claude, or per-role `--route` overrides. Add `--egm` to require approved design handoffs. It preserves checks, makes one backup, and refuses to overwrite an existing backup. Inspect the generated absolute paths and model access. It configures commands; it does not authenticate the providers.
 
+Each agent also gets its role skill from `skills/` (backend or frontend builder plus tester for builders; QA reviewer for reviewers and the risk assessor; see [CONTROL_PLANE.md](docs/CONTROL_PLANE.md#how-agents-get-their-skills)). Builders may read their skill folders and run only the granted shell commands: read-only git plus the test runners derived from `checks`, or the prefixes you pass with `--builder-command "python3 -m pytest"` (repeatable). If `checks` is still empty when you run `configure.py`, pass `--builder-command` so builders can run their own tests.
+
 7. Edit `.infra-factory/config.json`: set `base_ref` to your actual integration branch and `checks` to the real project's non-interactive check command arrays. Empty checks deliberately block execution. Each command runs from the worktree root; use an existing wrapper script for monorepo subdirectories or multi-step checks. Do not use watch-mode tests or start servers with fixed shared ports/databases. No shell interpretation is performed.
 
 Example structure only—replace with commands from your repository:

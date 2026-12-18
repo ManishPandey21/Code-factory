@@ -27,6 +27,8 @@ import sys
 import tempfile
 import time
 
+from agent_skills import safe_command
+
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')   # Claude Code CLI `--effort` levels, in order
 CODEX_EFFORTS = ('low', 'medium', 'high')             # Codex model_reasoning_effort values used here
 FULL_CLAUDE_ID = re.compile(r'claude-(?:[a-z]+(?:-[0-9]+)+|[0-9]+(?:-[0-9]+)*-[a-z]+-[0-9]{8})')
@@ -182,6 +184,35 @@ def persist_refreshed_credential(source, target, copied):
         print('agent_bridge: WARNING: could not persist a refreshed reviewer credential: ' + str(exc), file=sys.stderr)
 
 
+def validate_grants(a):
+    """Grants are exact: plain command words only, absolute existing folders only."""
+    if a.allow_command and a.mode != 'builder':
+        raise ValueError('--allow-command is for builders only; reviewers stay read only')
+    for prefix in a.allow_command:
+        if not safe_command(prefix):
+            raise ValueError(f'Unsafe --allow-command {prefix!r}: plain words only, no shell operators, quotes, '
+                             'globs, shells or code flags')
+    for folder in a.read_dir:
+        if not folder.is_absolute() or folder.is_symlink() or not folder.is_dir():
+            raise ValueError(f'--read-dir must be an existing absolute folder: {folder}')
+
+
+def read_rule(folder):
+    """Claude Code permission rule granting read-only access to a folder tree.
+
+    Absolute paths take a leading `//`; Windows drives are written `//c/...`.
+    """
+    path = Path(folder).resolve()
+    posix = path.as_posix()
+    if path.drive:
+        posix = '/' + path.drive[0].lower() + posix[len(path.drive):]
+    return 'Read(/' + posix.rstrip('/') + '/**)'
+
+
+def claude_tool_rules(a):
+    return [read_rule(d) for d in a.read_dir] + [f'Bash({c}:*)' for c in a.allow_command]
+
+
 def parse_review(text):
     text = text.strip()
     if text.startswith('```'):
@@ -207,7 +238,12 @@ def main():
                    help='pinned model id + explicit effort, no fallback, served-model check, routing evidence')
     p.add_argument('--evidence-file', type=Path,
                    help='routing evidence path (default: <result-file stem>.routing.json beside it)')
+    p.add_argument('--read-dir', action='append', type=Path, default=[],
+                   help='folder the agent may read (never write), e.g. a skill folder; repeatable')
+    p.add_argument('--allow-command', action='append', default=[],
+                   help='builder only: shell command prefix the agent may run, e.g. "python3 -m pytest"; repeatable')
     a = p.parse_args()
+    validate_grants(a)
     if a.result_file.exists() or a.result_file.is_symlink():
         raise ValueError('Result path already exists; stale evidence cannot be reused')
     if not a.strict_routing:
@@ -216,7 +252,8 @@ def main():
     if evidence_path.exists() or evidence_path.is_symlink():
         raise ValueError('Routing evidence path already exists; stale evidence cannot be reused')
     evidence = {'schema': 1, 'provider': a.provider, 'mode': a.mode, 'requested_model': a.model,
-                'requested_effort': a.effort, 'started_at': time.time(), 'outcome': 'error'}
+                'requested_effort': a.effort, 'started_at': time.time(), 'outcome': 'error',
+                'tool_grants': {'read_dirs': [str(d) for d in a.read_dir], 'commands': list(a.allow_command)}}
     try:
         if a.effort is None:
             raise RoutingError('--strict-routing requires --effort')
@@ -288,6 +325,10 @@ def run(a, evidence):
                     args[args.index('json')] = 'stream-json'
                     args.append('--verbose')
                     transcript = a.result_file.with_name(a.result_file.stem + '.transcript.jsonl')
+            rules = claude_tool_rules(a)
+            if rules:
+                # Variadic flag: keep it last so no later option is read as a tool rule.
+                args += ['--allowedTools', *rules]
             # Permission modes retain host/tool restrictions; no bypass flags. Never --fallback-model.
             result = subprocess.run(args, input=prompt, text=True, stdout=subprocess.PIPE, env=env, encoding='utf-8')
             if transcript is not None:
