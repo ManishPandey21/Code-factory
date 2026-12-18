@@ -6,6 +6,10 @@ at one `inbox` of decisions that need a person (risk approvals, merges,
 escalated failures). It never approves or merges. See [autopilot](docs/AUTOPILOT.md)
 and the [ARTEX review](docs/ARTEX_REVIEW.md) it is based on.
 
+Unreleased: project memory. Owner-approved markdown notes give builders the conventions,
+lessons and decisions of earlier work, with staleness warnings and the `RecallMemory` /
+`RecordMemory` tools. See [project memory](docs/PROJECT_MEMORY.md).
+
 0.5.0 adds diff-selected specialist reviews, independent risk and human-review gates,
 bounded repairs from pinned review/CI findings, and a live read-only ledger dashboard.
 See [assurance and operations](docs/ASSURANCE_OPERATIONS.md) for configuration and commands.

@@ -21,6 +21,23 @@ if mode == 'builder':
         Path('test_added.py').write_text('# new behaviour test, run by the trusted runner\n', encoding='utf-8')
     if 'OUTSIDE' in ticket['title']:
         Path('outside.txt').write_text('bad', encoding='utf-8')
+    if '--memory-snapshot' in sys.argv and 'REMEMBER' in ticket['title']:
+        # Talk to the real memory MCP server the way an agent CLI would.
+        snapshot = sys.argv[sys.argv.index('--memory-snapshot') + 1]
+        outbox = sys.argv[sys.argv.index('--memory-outbox') + 1]
+        server = Path(__file__).resolve().parents[1] / 'memory_mcp.py'
+        calls = [{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18'}},
+                 {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+                 {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
+                  'params': {'name': 'RecallMemory', 'arguments': {'query': 'fixture value rounding'}}},
+                 {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call',
+                  'params': {'name': 'RecordMemory', 'arguments': {
+                      'name': 'fixture-value', 'description': 'Fixture files hold value 42',
+                      'type': 'lesson', 'body': 'Every fixture module sets value = 42.', 'paths': [ticket['paths'][0]]}}}]
+        answer = subprocess.run([sys.executable, str(server), '--snapshot', snapshot, '--outbox', outbox],
+                                input=''.join(json.dumps(c) + '\n' for c in calls), capture_output=True,
+                                text=True, encoding='utf-8', check=True)
+        (events/(tid+'-memory-tools.jsonl')).write_text(answer.stdout, encoding='utf-8')
     Path(result_path).write_text('{}', encoding='utf-8')
 else:
     head = subprocess.check_output(['git','rev-parse','HEAD'], text=True, encoding='utf-8').strip()
