@@ -258,6 +258,48 @@ def commands(row, repo):
     return out
 
 
+def _table(con, name):
+    return con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def _records(con, table, column, value):
+    """Rows of an optional table for one ticket or goal; an old ledger without the table has none."""
+    if not _table(con, table):
+        return []
+    return [dict(r) for r in con.execute(f'SELECT * FROM {table} WHERE {column}=? ORDER BY id', (value,))]
+
+
+def _goal_tickets(con, goal_id):
+    out = []
+    for r in con.execute('SELECT id, ticket, state, attempts FROM tickets ORDER BY id'):
+        t = json.loads(r['ticket'])
+        if t.get('goal') == goal_id:
+            out.append({'id': r['id'], 'title': t.get('title'), 'state': r['state'], 'attempts': r['attempts']})
+    return out
+
+
+def goal_detail(home, repo, goal_id):
+    with _ledger(home) as con:
+        row = con.execute('SELECT * FROM goals WHERE id=?', (goal_id,)).fetchone() if _table(con, 'goals') else None
+        if row is None:
+            raise KeyError(goal_id)
+        return {'id': row['id'], 'goal': json.loads(row['goal_json']), 'state': row['state'],
+                'planner_runs': row['planner_runs'], 'last_digest': row['last_digest'],
+                'tickets': _goal_tickets(con, goal_id),
+                'assets': _records(con, 'assets', 'goal_id', goal_id),
+                'exploration': _records(con, 'exploration', 'goal_id', goal_id),
+                'proposals': []}
+
+
+def goals(home, repo=None):
+    with _ledger(home) as con:
+        if not _table(con, 'goals'):
+            return {'goals': []}
+        return {'goals': [{'id': r['id'], 'state': r['state'], 'planner_runs': r['planner_runs'],
+                           'goal': json.loads(r['goal_json'])}
+                          for r in con.execute('SELECT * FROM goals ORDER BY created DESC, id')]}
+
+
 def ticket_detail(home, repo, ticket_id):
     with _ledger(home) as con:
         found = [r for r in _rows(con) if r['id'] == ticket_id]
@@ -266,6 +308,12 @@ def ticket_detail(home, repo, ticket_id):
         row = found[0]
         events = [{'sequence': e['sequence'], 'state': e['state'], 'at': e['at'], 'details': json.loads(e['details'])}
                   for e in con.execute('SELECT * FROM events WHERE ticket_id=? ORDER BY sequence DESC LIMIT 60', (ticket_id,))]
+        assets = _records(con, 'assets', 'ticket_id', ticket_id)
+        exploration = _records(con, 'exploration', 'ticket_id', ticket_id)
+        try:
+            handoff = json.loads(row['handoff_json']) if row.get('handoff_json') else None
+        except ValueError:
+            handoff = None
     for e in events:  # keep the payload summary small; full review JSON is returned separately
         e['details'].pop('review_json', None)
     review = row['review_json'] or {}
@@ -310,6 +358,7 @@ def ticket_detail(home, repo, ticket_id):
                  'assessor_requested_human': (risk.get('assessment') or {}).get('requires_human'),
                  'rationale': (risk.get('assessment') or {}).get('rationale'), 'digest': risk.get('digest')} if risk else None,
         'approval': review.get('human_approval'),
+        'handoff': handoff, 'assets': assets, 'exploration': exploration,
         'diff': diff, 'logs': logs, 'events': events, 'autopilot': _journal(home, ticket_id),
         'commands': commands(row, repo) if repo is not None else {},
         'not_instrumented': NOT_INSTRUMENTED,
