@@ -214,11 +214,49 @@ def main(argv=None):
             p.add_argument('--port', type=int, default=8765)
         if name == 'run':
             p.add_argument('--limit', type=int, default=2)
+    p = subs.add_parser('goal')
+    p.add_argument('goal_action', choices=('add', 'list', 'show', 'close', 'abandon', 'reopen'))
+    p.add_argument('--repo', required=True)
+    p.add_argument('--file')
+    p.add_argument('--goal')
+    p.add_argument('--reviewer')
+    p.add_argument('--note')
     args = parser.parse_args(argv)
     require_git_version()
     repo, home = locations(args.repo)
     from usage_trace import traced
     return traced(home, args, lambda: dispatch_command(args, repo, home))
+
+
+def goal_command(args, home):
+    import goals
+    sub = args.goal_action
+    if sub in ('show', 'close', 'abandon', 'reopen') and not args.goal:
+        raise FactoryError(f'goal {sub} requires --goal')
+    if sub == 'list':
+        with connect(home) as con:
+            print(json.dumps({'goals': [goals.goal_view(r) for r in con.execute('SELECT * FROM goals ORDER BY created, id')]}, indent=2))
+        return 0
+    if sub == 'show':
+        with connect(home) as con:
+            print(json.dumps(goals.goal_view(goals.get_goal(con, args.goal)), indent=2))
+        return 0
+    with lock(home):
+        initialize_db(home)
+        with connect(home) as con:
+            if sub == 'add':
+                if not args.file:
+                    raise FactoryError('goal add requires --file')
+                try:
+                    g = json.loads(Path(args.file).read_text(encoding='utf-8'))
+                except (OSError, ValueError) as exc:
+                    raise FactoryError(f'Cannot read goal file: {exc}') from exc
+                result = goals.add_goal(con, goals.validate_goal(g))
+            else:
+                state = {'close': 'CLOSED', 'abandon': 'ABANDONED', 'reopen': 'OPEN'}[sub]
+                result = goals.set_goal_state(con, args.goal, state, args.reviewer, args.note)
+    print(json.dumps(result))
+    return 0
 
 
 def dispatch_command(args, repo, home):
@@ -240,6 +278,8 @@ def dispatch_command(args, repo, home):
     if (not (home / 'ledger.sqlite3').exists() or
             (not cfg.exists() and args.action not in ('status', 'hold', 'release', 'events', 'dashboard', 'ledger-verify'))):
         raise FactoryError('Run init --apply first')
+    if args.action == 'goal':
+        return goal_command(args, home)
     if args.action == 'ledger-verify':
         from ledger_chain import parse_anchor, verify_file
         try:

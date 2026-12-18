@@ -77,6 +77,10 @@ def initialize_db(home):
                 con.execute(f'ALTER TABLE tickets ADD COLUMN {column} TEXT')
         if 'attempts' not in existing:
             con.execute('ALTER TABLE tickets ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0')
+        con.execute('''CREATE TABLE IF NOT EXISTS goals (
+            id TEXT PRIMARY KEY, goal_json TEXT NOT NULL, state TEXT NOT NULL,
+            planner_runs INTEGER NOT NULL DEFAULT 0, last_digest TEXT,
+            created REAL NOT NULL, updated REAL NOT NULL)''')
 
 
 def inherited_attempts(con, t):
@@ -102,6 +106,22 @@ def inherited_attempts(con, t):
     return inherited
 
 
+def validate_paths(paths):
+    """Literal, relative, unprotected paths; returns them normalized. Shared by tickets and goals."""
+    for p in paths:
+        path = PurePosixPath(p)
+        if path.is_absolute() or '..' in path.parts or not path.parts or '\\' in p or any(x in p for x in '*?['):
+            raise FactoryError('paths must be literal relative files or directories, without traversal/globs')
+        if any(ord(ch) < 32 for ch in p):
+            raise FactoryError('paths must not contain control characters')
+        if protected(p):
+            raise FactoryError(f'Protected path: {p}')
+    normalized = [PurePosixPath(p).as_posix() for p in paths]
+    if len(normalized) != len(set(normalized)):
+        raise FactoryError('Duplicate normalized paths are not allowed')
+    return normalized
+
+
 def validate_ticket(t):
     if not isinstance(t, dict) or not isinstance(t.get('id'), str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', t['id']):
         raise FactoryError('Ticket id must be 1–64 letters, numbers, underscores or hyphens')
@@ -113,6 +133,8 @@ def validate_ticket(t):
             raise FactoryError(f'{key} must be a list of nonempty strings')
     if not t['acceptance'] or not t['paths']:
         raise FactoryError('acceptance and paths cannot be empty')
+    if 'goal' in t and not isinstance(t['goal'], str):
+        raise FactoryError('goal must be a string goal id')
     if t.get('role') not in ('backend', 'frontend', 'critical'):
         raise FactoryError('role must be backend, frontend or critical')
     if t.get('complexity', 'routine') not in COMPLEXITIES:
@@ -124,17 +146,7 @@ def validate_ticket(t):
         raise FactoryError('Ticket cannot supersede itself')
     if t['id'] in t['depends_on']:
         raise FactoryError('Ticket cannot depend on itself')
-    for p in t['paths']:
-        path = PurePosixPath(p)
-        if path.is_absolute() or '..' in path.parts or not path.parts or '\\' in p or any(x in p for x in '*?['):
-            raise FactoryError('paths must be literal relative files or directories, without traversal/globs')
-        if any(ord(ch) < 32 for ch in p):
-            raise FactoryError('paths must not contain control characters')
-        if protected(p):
-            raise FactoryError(f'Protected path: {p}')
-    t['paths'] = [PurePosixPath(p).as_posix() for p in t['paths']]
-    if len(t['paths']) != len(set(t['paths'])):
-        raise FactoryError('Duplicate normalized paths are not allowed')
+    t['paths'] = validate_paths(t['paths'])
     validate_spec(t)
     return t
 
@@ -175,6 +187,9 @@ def add_ticket(con, c, t, idempotent=False):
     for dependency in t['depends_on']:
         if not con.execute('SELECT id FROM tickets WHERE id=?', (dependency,)).fetchone():
             raise FactoryError(f'Unknown dependency: {dependency}; add dependencies first')
+    if t.get('goal') is not None:
+        from goals import require_open_goal_covering
+        require_open_goal_covering(con, t['goal'], t['paths'])
     reject_dependency_cycle(con, t)
     inherited = inherited_attempts(con, t)
     con.execute('INSERT INTO tickets(id,ticket,state,updated,attempts) VALUES(?,?,?,?,?)',
