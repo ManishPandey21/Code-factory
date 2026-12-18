@@ -17,6 +17,8 @@ if mode == 'builder':
     (Path.cwd()/ticket['paths'][0]).write_text('value = 42\n', encoding='utf-8')
     if 'CONTAMINATE' in ticket['title']:
         Path('verification-ready.flag').write_text('only builder', encoding='utf-8')
+    if 'EXTRA_TEST' in ticket['title']:
+        Path('test_added.py').write_text('# new behaviour test, run by the trusted runner\n', encoding='utf-8')
     if 'OUTSIDE' in ticket['title']:
         Path('outside.txt').write_text('bad', encoding='utf-8')
     Path(result_path).write_text('{}', encoding='utf-8')

@@ -153,23 +153,70 @@ def negative_control(source, logs, c, base, head, check, passing, artifacts):
     argv = command(check, {'worktree': checkout, 'report': report, 'test_mode': 'fail'})
     invoke(argv, checkout, log, c['timeout_seconds'], env=env)
     failing = validate_evidence(report, check, expect_failure=True)
-    validate_negative_result(check, passing, failing)
+    new_tests_caught = validate_negative_result(check, passing, failing,
+                             lambda: base_inventory(source, logs, c, base, check, artifacts))
     if (git(checkout, 'rev-parse', 'HEAD') != head or set(dirty(checkout)) != set(paths) or
             mutation_files != {path: sha_file(checkout / path) if (checkout / path).is_file() else None for path in paths}):
         raise FactoryError('Negative test command changed the controlled mutation')
     for path in (mutation_log, diff, report, log):
         artifacts[str(path)] = sha_file(path)
     return {'head': head, 'base': base, 'argv': argv, 'mutation_argv': mutation_argv,
-            'mutation_files': mutation_files, 'diff': str(diff), 'report': str(report), 'counts': failing}
+            'mutation_files': mutation_files, 'diff': str(diff), 'report': str(report), 'counts': failing,
+            'new_tests_caught': new_tests_caught}
 
 
-def validate_negative_result(check, passing, failing):
+def base_inventory(source, logs, c, base, check, artifacts):
+    """Test IDs the check reports on the untouched base, in its own fresh clone.
+
+    Run only when the mutation also fails tests beyond the declared ones, to
+    tell the candidate's own new tests apart from tests that already existed.
+    """
+    checkout = logs / ('base-' + check['id'])
+    clone_candidate(source, checkout, base, base)
+    env = env_for_checks(checkout, 'base-' + check['id'])
+    for n, argv in enumerate(c['checks']):
+        log = logs / f"{check['id']}-base-preflight-{n}.log"
+        invoke(command({'argv': argv}, {'worktree': checkout}), checkout, log, c['timeout_seconds'], env=env)
+        artifacts[str(log)] = sha_file(log)
+    report = logs / 'base-reports' / check['report']
+    report.parent.mkdir(parents=True, exist_ok=True)
+    if report.exists() or report.is_symlink():
+        raise FactoryError('Base inventory report already exists')
+    log = logs / (check['id'] + '-base.log')
+    invoke(command(check, {'worktree': checkout, 'report': report, 'test_mode': 'pass'}),
+           checkout, log, c['timeout_seconds'], env=env)
+    if dirty(checkout) or git(checkout, 'rev-parse', 'HEAD') != base:
+        raise FactoryError('Base inventory run changed the base checkout')
+    for path in (log, report):
+        artifacts[str(path)] = sha_file(path)
+    return {t['id'] for t in validate_evidence(report, check)['tests']}
+
+
+def validate_negative_result(check, passing, failing, base_ids=None):
+    """The mutation must fail every declared test, and nothing else that existed on base.
+
+    Extra failures are allowed only in tests the candidate added: a new test
+    that catches the injected defect is extra coverage, not a broken control.
+    `base_ids` is a callable giving the base inventory; it is only consulted
+    when there are extra failures.
+    """
     positive_ids = {t['id'] for t in passing['tests']}
     negative_ids = {t['id'] for t in failing['tests']}
     failed_ids = {t['id'] for t in failing['tests'] if t['status'] == 'failed'}
     expected = set(check['negative_control']['expected_failures'])
-    if not expected or positive_ids != negative_ids or failed_ids != expected:
-        raise FactoryError('Negative control did not fail exactly the declared tests in the passing inventory')
+    if not expected or positive_ids != negative_ids or not expected <= failed_ids:
+        raise FactoryError('Negative control did not fail the declared tests in the passing inventory')
+    extra = failed_ids - expected
+    if extra:
+        try:
+            existing = base_ids() if base_ids else positive_ids
+        except FactoryError as exc:
+            raise FactoryError('Negative control failed undeclared tests and the base test inventory could not be '
+                               'established, so they cannot be shown to be new: ' + str(exc)) from exc
+        if extra & existing:
+            raise FactoryError('Negative control failed tests that already existed on base beyond the declared ones: '
+                               + ', '.join(sorted(extra & existing)))
+    return sorted(extra)
 
 
 def check_evidence_files(evidence):

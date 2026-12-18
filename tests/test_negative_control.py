@@ -13,14 +13,20 @@ from xml.etree.ElementTree import Element, SubElement, ElementTree
 class Value(unittest.TestCase):
     def test_value(self):
         self.assertEqual(runpy.run_path('A.py')['value'], 42)
-suite = unittest.defaultTestLoader.loadTestsFromTestCase(Value)
-result = unittest.TextTestRunner().run(suite)
-root = Element('testsuite', name='behavior', tests='1')
-case = SubElement(root, 'testcase', classname='Value', name='test_value')
-for _, message in result.failures:
-    SubElement(case, 'failure', type='AssertionError').text = message
-for _, message in result.errors:
-    SubElement(case, 'error').text = message
+class Added(unittest.TestCase):
+    def test_added(self):
+        self.assertEqual(runpy.run_path('A.py')['value'], 42)
+classes = [Value] + ([Added] if Path('test_added.py').is_file() else [])
+root = Element('testsuite', name='behavior', tests=str(len(classes)))
+result = unittest.TestResult()
+for cls in classes:
+    outcome = unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromTestCase(cls))
+    case = SubElement(root, 'testcase', classname=cls.__name__, name='test_' + cls.__name__.lower())
+    for _, message in outcome.failures:
+        SubElement(case, 'failure', type='AssertionError').text = message
+    for _, message in outcome.errors:
+        SubElement(case, 'error').text = message
+    result.failures += outcome.failures; result.errors += outcome.errors
 Path('.test-output').mkdir(exist_ok=True)
 ElementTree(root).write('.test-output/native.xml')
 sys.exit(not result.wasSuccessful())
@@ -37,7 +43,7 @@ class NegativeControlTests(unittest.TestCase):
     add = fixtures.FactoryTests.add
     states = fixtures.FactoryTests.states
 
-    def configure_probe(self, mutation="Path('A.py').write_text('value = 41\\n')"):
+    def configure_probe(self, mutation="Path('A.py').write_text('value = 41\\n')", **ticket):
         runner = self.home / 'native_runner.py'; runner.write_text(RUNNER, encoding='utf-8')
         (self.repo / '.gitignore').write_text('.test-output/\n', encoding='utf-8')
         config = json.loads(self.cfg.read_text(encoding='utf-8'))
@@ -50,7 +56,7 @@ class NegativeControlTests(unittest.TestCase):
         check['negative_control'] = {'argv': [sys.executable, '-c', 'from pathlib import Path; ' + mutation],
                                      'expected_failures': [TEST_ID]}
         self.cfg.write_text(json.dumps(config), encoding='utf-8'); self.commit()
-        self.add('A')
+        self.add('A', **ticket)
 
     def test_real_assertion_fails_on_mutation_and_original_stays_green(self):
         self.configure_probe(); self.cli('run', '--execute')
@@ -63,6 +69,28 @@ class NegativeControlTests(unittest.TestCase):
         Path(check['negative_control']['diff']).write_text('tampered', encoding='utf-8')
         self.assertFalse(self.states()['A']['verification_current'])
         self.cli('publish', '--ticket', 'A', code=2)
+
+    def test_new_test_catching_the_mutation_is_extra_coverage(self):
+        (self.repo / 'A.py').write_text('value = 42  # base\n', encoding='utf-8')
+        self.configure_probe(paths=['A.py', 'test_added.py'], title='Implement EXTRA_TEST fixture')
+        self.cli('run', '--execute')
+        row = self.states()['A']; self.assertEqual(row['state'], 'READY', row['error'])
+        check = row['review_json']['lenses']['spec']['evidence']['checks'][0]
+        self.assertEqual(check['negative_control']['new_tests_caught'], ['["behavior","Added","test_added"]'])
+
+    def test_extra_failure_in_a_test_that_existed_on_base_blocks(self):
+        (self.repo / 'A.py').write_text('value = 42  # base\n', encoding='utf-8')
+        (self.repo / 'test_added.py').write_text('# already on base\n', encoding='utf-8')
+        self.configure_probe()
+        self.cli('run', '--execute', code=1)
+        row = self.states()['A']; self.assertEqual(row['state'], 'BLOCKED')
+        self.assertIn('already existed on base', row['error'])
+
+    def test_extra_failures_block_when_the_base_inventory_cannot_be_run(self):
+        self.configure_probe(paths=['A.py', 'test_added.py'], title='Implement EXTRA_TEST fixture')
+        self.cli('run', '--execute', code=1)
+        row = self.states()['A']; self.assertEqual(row['state'], 'BLOCKED')
+        self.assertIn('base test inventory could not be established', row['error'])
 
     def test_surviving_mutation_blocks_before_review(self):
         self.configure_probe("Path('A.py').write_text('value = 42 # still works\\n')")

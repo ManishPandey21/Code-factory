@@ -38,7 +38,13 @@ manufacture a failure.
 The controller runs the check normally, creates a separate fresh candidate clone,
 reruns preflight setup, applies the mutation, then runs the same check command with
 `{test_mode}` set to `fail` instead of `pass`. The native command must exit nonzero
-and produce a JUnit assertion failure for exactly the declared test IDs. The
+and produce a JUnit assertion failure for every declared test ID. Any other test
+that fails must be one the candidate added: the controller then runs the same check
+on a fresh clone of the base and refuses the candidate if an extra failing test
+already existed there, or if the base inventory cannot be produced. A new test that
+also catches the injected defect is extra coverage, recorded as `new_tests_caught`
+in the negative-control evidence; an older test failing outside the declaration
+still blocks. The
 adapter accepts known AssertionError/AssertionFailedError types and native pytest
 assertion-message prefixes. Unknown failure types (including runtime exceptions
 encoded as `<failure>`) fail closed; other runners need a trusted adapter that
