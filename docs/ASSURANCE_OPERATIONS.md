@@ -129,7 +129,9 @@ automatic repair only when all of these hold:
 - the ticket is not `critical`, and no lens is INCONCLUSIVE;
 - only the `standards` or `spec` lens raised findings (any specialist lens, such
   as security, means a human);
-- the risk assessment, if configured, is below high and does not ask for a human;
+- the risk level, if assessed, is below high and the risk assessor itself did not ask
+  for a human (a level in `human_review_levels` alone does not block: the repaired
+  candidate still waits at that gate);
 - there are 1–20 findings, each nonempty and at most 1,000 characters;
 - every finding matches an enabled category pattern (`AUTO_CATEGORIES`) and no
   finding matches a judgement pattern (`HUMAN_REQUIRED`: security, auth, secrets,
@@ -148,7 +150,10 @@ The difference is the start point and prompt: the controller restores the
 verified prior candidate into the fresh worktree and asks the routine builder to
 correct only the classified findings. Each refusal is recorded as an
 `auto_repair_skipped` event with its reason. Automatic repair loops until the
-ticket is no longer BLOCKED, a finding needs a human, or the budget is spent.
+ticket is no longer BLOCKED, a finding needs a human, the same findings come back
+after a repair (compared after removing SHAs, paths and numbers), or the budget is
+spent. `autopilot` relies on this: it never starts a repair itself, and lists every
+other ticket with review findings in its inbox.
 It never approves, publishes or merges. Check failures that produce no review
 (for example a failing lint check) are not classified; they block as before.
 

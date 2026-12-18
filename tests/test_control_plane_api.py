@@ -27,8 +27,8 @@ class ControlPlaneApi(unittest.TestCase):
 
     def build(self):
         """A, high risk: waits for a person. B, medium: approved by policy. C: escalated failure. D waits on B."""
-        self.configure_policy()
-        self.add('A'); self.add('B'); self.add('C', title='REPAIR ALWAYS'); self.add('D', depends=['B'])
+        self.configure_policy(auto=True)
+        self.add('A'); self.add('B'); self.add('C', title='REPAIR ALWAYS LINT'); self.add('D', depends=['B'])
         self.cli('autopilot', '--execute')
         self.home_dir = locations(self.repo)[1]
 

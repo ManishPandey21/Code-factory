@@ -1,7 +1,7 @@
 # Infra Code Factory 0.5.0 — EGM integration candidate
 
 Unreleased: `factory.py autopilot --execute [--publish]` drives tickets through
-run, review repair and bounded retries without a command per step, then stops
+run, routine review repair and bounded retries without a command per step, then stops
 at one `inbox` of decisions that need a person (risk approvals, merges,
 escalated failures). It never approves or merges. See [autopilot](docs/AUTOPILOT.md)
 and the [ARTEX review](docs/ARTEX_REVIEW.md) it is based on.

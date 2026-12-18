@@ -19,7 +19,8 @@ flowchart TD
   AP -->|factory.py run| B[Builder agent<br/>own git worktree]
   B --> V[Controller: cold-checkout checks<br/>+ negative controls]
   V --> R[Review lenses<br/>standards · spec · specialists]
-  R -->|CHANGES_REQUIRED| RP[Repair<br/>max 3 attempts, loop detector]
+  R -->|CHANGES_REQUIRED, all routine| RP[Automatic repair<br/>max 3 attempts, loop detector]
+  R -. CHANGES_REQUIRED, needs judgement .-> INBOX
   RP --> B
   R -->|PASS| RA[Risk assessor]
   RA -->|low / below threshold| READY[READY]
@@ -192,7 +193,7 @@ app/ledger/page.tsx
 - its longest-path **layer**;
 - its `depends_on` edges, marked `met` only when the upstream ticket is **MERGED** (the same rule `dispatch.py` uses);
 - its review verdicts;
-- its **holder**: who has the ticket right now. That is You (in the Human Gate queue or held), Builder (RUNNING), Reviewers (REVIEWING), Controller (PENDING, waiting to dispatch or on a merge) or Autopilot (BLOCKED with a retry or repair left, or READY to publish).
+- its **holder**: who has the ticket right now. That is You (in the Human Gate queue or held, including every BLOCKED ticket with review findings), Builder (RUNNING), Reviewers (REVIEWING), Controller (PENDING, waiting to dispatch or on a merge) or Autopilot (BLOCKED with a retry left, or READY to publish).
 
 The view lays the graph out left to right with one barycentre pass to reduce crossings. Edges that skip a layer route through the gap between rows instead of through the nodes in between.
 

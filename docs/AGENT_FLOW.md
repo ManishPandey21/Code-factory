@@ -105,19 +105,20 @@ policy; the chart shows the example policy's high/critical setting.
 
 Two features drive repairs without an operator typing each command:
 
+- **`repair_policy.auto`** is the one switch for repairing review findings
+  without a person. It works inside `run --execute`: it repairs only reviews whose
+  findings a deterministic classifier finds all routine, with a narrow fix-only
+  prompt that starts from the prior candidate, and stops early if the same
+  findings come back.
 - **`autopilot`** ([AUTOPILOT.md](AUTOPILOT.md)) is a supervised loop around the
-  same `factory.py` subcommands. When `repair_policy` is configured it runs
-  `repair` on **any** BLOCKED candidate with a recorded CHANGES_REQUIRED review,
-  retries other failures once per distinct error, and can publish drafts. An
-  optional committed `approval_policy` lets the controller sign off low or
-  medium risk gates. It never merges.
-- **`repair_policy.auto`** works inside a plain `run --execute`, without
-  autopilot. It repairs only reviews whose findings a deterministic classifier
-  finds all routine, and uses a narrower fix-only prompt that starts from the
-  prior candidate.
+  same `factory.py` subcommands. It calls `run` (so routine findings are repaired
+  there), retries other failures once per distinct error, and can publish drafts.
+  It never starts a repair itself: every other ticket with review findings goes
+  to its inbox. An optional committed `approval_policy` lets the controller sign
+  off low or medium risk gates. It never merges.
 
-Both draw on the same attempt budget (at most three attempts per ticket), and
-every repaired candidate goes through every check, review and risk gate again.
+Repairs draw on the shared attempt budget (at most three attempts per ticket),
+and every repaired candidate goes through every check, review and risk gate again.
 Repaired candidates are never published automatically or signed off by the
 approval policy.
 

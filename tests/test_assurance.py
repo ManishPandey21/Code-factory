@@ -184,12 +184,21 @@ class AssuranceTests(unittest.TestCase):
         receipt=json.loads(Path(repairs[0]['receipt']).read_text(encoding='utf-8'))
         self.assertEqual(receipt['evidence']['findings'][0]['findings'][0]['message'],'ruff F401: unused import os')
 
-    def test_auto_repair_respects_shared_attempt_budget(self):
+    def test_auto_repair_stops_when_findings_repeat(self):
         self.configure(auto=True);self.add('B',title='REPAIR ALWAYS LINT')
         self.cli('run','--execute',code=1)
         row=self.states()['B']
-        self.assertEqual(row['state'],'BLOCKED');self.assertEqual(row['attempts'],3)
-        self.assertEqual(len(self.ledger_events('repair')),2)
+        self.assertEqual(row['state'],'BLOCKED');self.assertEqual(row['attempts'],2)
+        self.assertEqual(len(self.ledger_events('repair')),1)
+        self.assertIn('same findings',self.ledger_events('auto_repair_skipped')[-1]['reason'])
+
+    def test_auto_repair_respects_shared_attempt_budget(self):
+        self.configure(auto=True)
+        c=json.loads(self.cfg.read_text(encoding='utf-8'));c['repair_policy']['max_repairs']=1
+        self.cfg.write_text(json.dumps(c), encoding='utf-8');self.commit()
+        self.add('B',title='REPAIR ALWAYS LINT');self.cli('run','--execute',code=1)
+        row=self.states()['B']
+        self.assertEqual((row['state'],row['attempts']),('BLOCKED',2))
         self.assertIn('budget',self.ledger_events('auto_repair_skipped')[-1]['reason'])
         self.cli('repair','--ticket','B','--head',row['head_sha'],'--source','review','--execute',code=2)
 
@@ -282,6 +291,8 @@ class AutoClassifierTests(unittest.TestCase):
                  'inconclusive': self.classify(self.review(lint, verdict='INCONCLUSIVE')),
                  'high risk': self.classify(self.review(lint, risk={'level': 'high', 'requires_human': False})),
                  'risk asks': self.classify(self.review(lint, risk={'level': 'low', 'requires_human': True})),
+                 'assessor asks': self.classify(self.review(lint, risk={
+                     'level': 'low', 'requires_human': True, 'assessment': {'requires_human': True}})),
                  'too long': self.classify(self.review('unused import ' + 'x' * 2000)),
                  'too many': self.classify(self.review(*[lint] * 21)),
                  'none': self.classify(self.review())}
@@ -298,6 +309,12 @@ class AutoClassifierTests(unittest.TestCase):
         self.assertEqual(dispatch.repair_builder_key(tiered, ticket, {'mode': 'auto'}), 'builder_routine')
         legacy = {'commands': {'backend': {}}}
         self.assertEqual(dispatch.repair_builder_key(legacy, ticket, {'mode': 'auto'}), 'backend')
+
+    def test_project_review_level_alone_does_not_block_repair(self):
+        # medium is in the project's human_review_levels; the repaired candidate
+        # will still wait at that gate, so the classifier need not refuse.
+        risk = {'level': 'medium', 'requires_human': True, 'assessment': {'requires_human': False}}
+        self.assertTrue(self.classify(self.review('ruff F401: unused import os', risk=risk))['auto'])
 
     def test_policy_validation(self):
         repair.validate_policy({'max_repairs': 2, 'auto': self.AUTO})

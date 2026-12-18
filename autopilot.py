@@ -44,8 +44,12 @@ def review_findings(ticket):
     return findings or None
 
 
-def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_approve=False):
+def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_approve=False, auto_policy=None):
     """Pure decision step. Returns (actions, escalations) without touching anything.
+
+    Review findings are never acted on here. With ``repair_policy.auto`` the run
+    step already repaired the routine ones (repair.auto_repairs); whatever is
+    still BLOCKED with findings needs a person, with the classifier's reason.
 
     actions: list of dicts {action, ticket, args, key, fingerprint?}.
     escalations: {ticket_id: reason a person is needed}.
@@ -78,16 +82,18 @@ def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_ap
                 escalations[tid] = 'needs inspection before any retry: ' + error
                 continue
             findings = review_findings(t)
-            if findings and can_repair and t.get('head_sha'):
-                fp = fingerprint(json.dumps(findings, sort_keys=True))
-                key = 'repair:' + tid + ':' + t['head_sha']
-                if fp in seen.get(tid, []):
-                    escalations[tid] = 'repair loop: review raised the same findings again after a repair'
-                elif key in attempted:
-                    escalations[tid] = 'repair of this candidate already attempted: ' + attempted[key]
+            if findings and t.get('head_sha'):
+                from repair import classify
+                ticket_spec = t.get('ticket') if isinstance(t.get('ticket'), dict) else {}
+                decision = classify(auto_policy if can_repair else None, t['review_json'], ticket_spec)
+                command = (f'factory.py repair --ticket {tid} --head {t["head_sha"]} --source review --execute'
+                           if can_repair else f'factory.py retry --ticket {tid}')
+                if decision['auto']:
+                    escalations[tid] = ('routine findings remained after automatic repair; read them, then: ' +
+                                        command)
                 else:
-                    actions.append({'action': 'repair', 'ticket': tid, 'key': key, 'fingerprint': fp,
-                                    'args': ['--ticket', tid, '--head', t['head_sha'], '--source', 'review', '--execute']})
+                    escalations[tid] = ('review findings need a person (' + decision['reason'] +
+                                        '); read them, then: ' + command)
                 continue
             fp = fingerprint(error)
             if fp in seen.get(tid, []):
@@ -153,6 +159,7 @@ class Autopilot:
         self.max_rounds, self.max_steps, self.max_minutes = max_rounds, max_steps, max_minutes
         self.attempt_limit = attempt_limit(c)
         self.can_repair = c.get('repair_policy') is not None
+        self.auto_policy = (c.get('repair_policy') or {}).get('auto')
         self.policy_approve = c.get('approval_policy') is not None
         self.state_dir = self.home / 'autopilot'
         self.out = out
@@ -244,7 +251,7 @@ class Autopilot:
                 break
             tickets = self.tickets()
             actions, escalations = plan_round(tickets, memory, attempt_limit=self.attempt_limit,
-                                              can_repair=self.can_repair, publish=self.publish,
+                                              can_repair=self.can_repair, publish=self.publish, auto_policy=self.auto_policy,
                                               policy_approve=self.policy_approve)
             selected, waiting, refused = self.run_preview()
             plan = [a['action'] + ' ' + a['ticket'] for a in actions] + (['run ' + ','.join(selected)] if selected else [])
@@ -286,7 +293,7 @@ class Autopilot:
                 stop = 'quiescent: nothing more can proceed without a person'
         final = self.tickets()
         _, escalations = plan_round(final, json.loads(json.dumps(memory)), attempt_limit=self.attempt_limit,
-                                    can_repair=self.can_repair, publish=self.publish,
+                                    can_repair=self.can_repair, publish=self.publish, auto_policy=self.auto_policy,
                                               policy_approve=self.policy_approve)
         memory['escalations'] = escalations
         if self.execute:
@@ -314,7 +321,7 @@ def show_inbox(repo, home, c, out=print):
     memory = pilot.load_memory()
     tickets = pilot.tickets()
     _, escalations = plan_round(tickets, memory, attempt_limit=pilot.attempt_limit,
-                                can_repair=pilot.can_repair, publish=False)
+                                can_repair=pilot.can_repair, publish=False, auto_policy=pilot.auto_policy)
     _, waiting, _ = pilot.run_preview()
     out(json.dumps({'inbox': inbox(tickets, escalations, waiting, policy_notes(tickets, memory))}, indent=2))
     return 0

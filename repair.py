@@ -86,8 +86,13 @@ def classify(auto, review, ticket):
     if review.get('verdict') != 'CHANGES_REQUIRED':
         return human('review verdict is ' + str(review.get('verdict')))
     risk = review.get('risk')
-    if risk is not None and (risk.get('requires_human') or risk.get('level') in ('high', 'critical')):
-        return human('risk assessment requires a human')
+    if risk is not None:
+        # The assessor's own request, not the project's human_review_levels: a
+        # repaired candidate at such a level still waits at the human risk gate.
+        asks = (risk['assessment'].get('requires_human') if isinstance(risk.get('assessment'), dict)
+                else risk.get('requires_human'))
+        if asks or risk.get('level') in ('high', 'critical'):
+            return human('risk is high or the risk assessor asked for a human')
     lenses = review.get('lenses', {})
     findings = []
     for name, result in lenses.items():
@@ -343,14 +348,26 @@ def auto_repairs(f, repo, home, c, ticket_ids):
     """
     if not (c.get('repair_policy') or {}).get('auto'):
         return
+    from autopilot import fingerprint
     for tid in ticket_ids:
+        previous = None
         while True:
             with f.connect(home) as con:
                 row = con.execute('SELECT * FROM tickets WHERE id=?', (tid,)).fetchone()
             if row is None or row['state'] != 'BLOCKED' or not row['head_sha'] or not row['review_json']:
                 break
             args = argparse.Namespace(ticket=tid, head=row['head_sha'], source='review', run_id=None, execute=True)
+            review = json.loads(row['review_json'])
+            # Same findings (ignoring SHAs, paths and numbers) after a repair: it did not help.
+            current = fingerprint(json.dumps(sorted(json.dumps(r.get('findings'), sort_keys=True)
+                                                    for r in review.get('lenses', {}).values()
+                                                    if r.get('verdict') == 'CHANGES_REQUIRED')))
             try:
+                if row['attempts'] >= f.attempt_limit(c):
+                    raise ValueError('Repair/attempt budget exhausted')
+                if current == previous:
+                    raise ValueError('The same findings remained after an automatic repair')
+                previous = current
                 repair_candidate(f, repo, home, c, args, auto=True)
             except AUTO_SKIP_ERRORS + (f.FactoryError,) as exc:
                 with f.connect(home) as con:

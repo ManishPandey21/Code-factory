@@ -43,16 +43,25 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(actions, [])
         self.assertEqual(set(esc), {'A', 'B', 'D', 'E'})
 
-    def test_review_findings_prefer_repair_once_per_candidate(self):
-        review = {'verdict': 'CHANGES_REQUIRED', 'lenses': {'spec': {'verdict': 'CHANGES_REQUIRED', 'findings': ['missing test']}}}
-        t = ticket('A', 'BLOCKED', error='review', head_sha='c' * 40, review_json=review)
-        actions, _ = self.plan([t], can_repair=True)
-        self.assertEqual(actions[0]['action'], 'repair')
-        self.assertIn('c' * 40, actions[0]['args'])
-        memory = {'attempted': {actions[0]['key']: 'ok'}}
-        actions, esc = self.plan([t], memory, can_repair=True)
-        self.assertEqual(actions, [])
-        self.assertIn('already attempted', esc['A'])
+    def review_ticket(self, finding):
+        review = {'verdict': 'CHANGES_REQUIRED', 'lenses': {'spec': {'verdict': 'CHANGES_REQUIRED', 'findings': [finding]}}}
+        return ticket('A', 'BLOCKED', error='review', head_sha='c' * 40, review_json=review,
+                      ticket={'role': 'backend'})
+
+    def test_review_findings_are_never_repaired_or_retried_by_the_planner(self):
+        auto = {'categories': ['lint', 'imports']}
+        cases = {'judgement finding': ('missing test', dict(can_repair=True, auto_policy=auto), 'need a person'),
+                 'no auto policy': ('unused import os', dict(can_repair=True), 'need a person'),
+                 'no repair policy': ('unused import os', dict(can_repair=False, auto_policy=auto), 'retry --ticket A'),
+                 'routine, still blocked': ('unused import os', dict(can_repair=True, auto_policy=auto),
+                                            'remained after automatic repair')}
+        for name, (finding, opts, expected) in cases.items():
+            with self.subTest(case=name):
+                actions, esc = self.plan([self.review_ticket(finding)], **opts)
+                self.assertEqual(actions, [])
+                self.assertIn(expected, esc['A'])
+        _, esc = self.plan([self.review_ticket('missing test')], can_repair=True, auto_policy=auto)
+        self.assertIn('repair --ticket A --head ' + 'c' * 40, esc['A'])
 
     def test_publish_is_opt_in_and_precedes_agent_work(self):
         tickets = [ticket('A', 'BLOCKED', error='e'), ticket('B', 'READY', head_sha='d' * 40)]
@@ -129,25 +138,37 @@ class AutopilotIntegration(unittest.TestCase):
         self.assertIn('agent-step budget', stop['reason'])
         self.assertEqual(self.states()['A']['attempts'], 1)
 
-    def test_review_findings_are_repaired_without_a_person(self):
-        self.configure(risk=False); self.add('B', title='REPAIR')
+    def test_routine_findings_are_repaired_without_a_person(self):
+        self.configure(risk=False, auto=True); self.add('B', title='REPAIR LINT')
         events = self.pilot('--execute')
-        self.assertIn('repair', [e.get('action') for e in events])
+        # The run step repaired it; the planner itself never starts a repair.
+        self.assertNotIn('repair', [e.get('action') for e in events])
         row = self.states()['B']
         self.assertEqual((row['state'], row['attempts']), ('READY', 2))
         stop = self.pilot('--execute', '--publish')[-1]
         self.assertIsNone(self.states()['B']['pr_url'])
         self.assertEqual(stop['inbox'][0]['need'], 'review repaired candidate, then publish')
 
+    def test_non_routine_findings_go_to_the_inbox(self):
+        for title in ('REPAIR', 'REPAIR HUMAN'):
+            with self.subTest(title=title):
+                self.tearDown(); self.setUp()
+                self.configure(risk=False, auto=True); self.add('B', title=title)
+                stop = self.pilot('--execute')[-1]
+                row = self.states()['B']
+                self.assertEqual((row['state'], row['attempts']), ('BLOCKED', 1))
+                self.assertEqual(stop['inbox'][0]['need'], 'diagnose')
+                self.assertIn('need a person', stop['inbox'][0]['detail'])
+
     def test_repair_that_does_not_help_escalates(self):
-        self.configure(risk=False); self.add('B', title='REPAIR ALWAYS')
+        self.configure(risk=False, auto=True); self.add('B', title='REPAIR ALWAYS LINT')
         stop = self.pilot('--execute')[-1]
         row = self.states()['B']
         self.assertEqual((row['state'], row['attempts']), ('BLOCKED', 2))
-        self.assertIn('repair loop', stop['inbox'][0]['detail'])
+        self.assertIn('remained after automatic repair', stop['inbox'][0]['detail'])
 
     def test_risk_gate_still_waits_for_a_human(self):
-        self.configure(); self.add('A', title='REPAIR')
+        self.configure(); self.add('A')
         stop = self.pilot('--execute', '--publish')[-1]
         self.assertEqual(self.states()['A']['state'], 'AWAITING_HUMAN')
         self.assertEqual(stop['inbox'][0]['need'], 'human risk review')
