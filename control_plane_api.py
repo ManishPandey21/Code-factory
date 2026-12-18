@@ -218,7 +218,20 @@ def queue(home, repo=None):
                       'head': row['head_sha'], 'attempts': row['attempts'], 'updated': row['updated']})
     order = ['critical', 'high', 'medium', 'normal']
     items.sort(key=lambda i: (order.index(i['priority']), -(i['updated'] or 0)))
-    return {'items': items}
+    out = {'items': items}
+    if repo is not None and c.get('base_ref'):
+        # Kept apart from ticket items, which the console renders as tickets.
+        from autopilot import memory_inbox
+        out['memory'] = memory_inbox(repo, home, c)
+    return out
+
+
+def memory(home):
+    """Project memories in every status, with integrity problems (read-only)."""
+    import project_memory
+    if not project_memory.root(home).is_dir():
+        return {'memories': []}
+    return {'memories': project_memory.listing(home)}
 
 
 def _git(repo, *args):
@@ -427,7 +440,9 @@ def floor(home, repo=None, now=None, window=86400, buckets=None):
     step = window / buckets
     with _ledger(home) as con:
         rows = _rows(con)
-        events = [dict(r) for r in con.execute('SELECT sequence,ticket_id,state,at FROM events ORDER BY sequence')]
+        # Prefixed subjects (memory:<name>) are not tickets.
+        events = [dict(r) for r in con.execute("SELECT sequence,ticket_id,state,at FROM events "
+                                                "WHERE ticket_id NOT LIKE '%:%' ORDER BY sequence")]
     titles = {r['id']: r['ticket']['title'] for r in rows}
     last, first_seen, changes = {}, {}, []
     for e in events:

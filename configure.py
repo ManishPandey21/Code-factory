@@ -64,6 +64,8 @@ def mapping(bridge, skill, role, provider, model, effort, helpers=None, commands
             d['argv'] += ['--read-dir', folder]
         for prefix in commands:
             d['argv'] += ['--allow-command', prefix]
+        # Project memory tools (RecallMemory / RecordMemory); the controller fills in both per run.
+        d['argv'] += ['--memory-snapshot', '{memory_snapshot}', '--memory-outbox', '{memory_outbox}']
     else:
         d['role_skills'] = role_skills(REVIEWER_ROLE_SKILLS)
     return d

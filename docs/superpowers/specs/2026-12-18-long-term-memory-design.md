@@ -1,6 +1,6 @@
 # Persistent long-term memory for factory agents
 
-Status: draft for owner approval · 2026-12-18
+Status: approved by the owner (tools via a local MCP server) · 2026-12-18
 
 ## 1. Intent
 

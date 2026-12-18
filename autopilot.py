@@ -291,7 +291,7 @@ class Autopilot:
         memory['escalations'] = escalations
         if self.execute:
             self.save_memory(memory)
-        items = inbox(final, escalations, waiting, policy_notes(final, memory))
+        items = inbox(final, escalations, waiting, policy_notes(final, memory)) + memory_inbox(self.repo, self.home, self.c)
         summary = {'event': 'stop', 'reason': stop, 'rounds': rnd, 'agent_steps': self.steps,
                    'states': {t['id']: t['state'] for t in final}, 'inbox': items}
         self.journal(summary)
@@ -309,6 +309,22 @@ def policy_notes(tickets, memory):
     return notes
 
 
+def memory_inbox(repo, home, c):
+    """Project-memory items for the inbox (proposals, unrecorded edits, memories whose files moved on).
+
+    Listed after every ticket item; an unreadable memory folder never hides the ticket inbox.
+    """
+    import project_memory
+    from runtime import git
+    if not project_memory.root(home).is_dir():
+        return []
+    try:
+        return project_memory.inbox_items(repo, home, c, git(repo, 'rev-parse', c['base_ref']))
+    except Exception as exc:   # noqa: BLE001 - the ticket inbox must still be shown
+        return [{'memory': None, 'need': 'memory folder unreadable', 'detail': str(exc)[:300],
+                 'command': 'factory.py memory list'}]
+
+
 def show_inbox(repo, home, c, out=print):
     pilot = Autopilot(repo, home, c, execute=False, publish=False, max_rounds=1, max_steps=0, max_minutes=0, out=out)
     memory = pilot.load_memory()
@@ -316,5 +332,6 @@ def show_inbox(repo, home, c, out=print):
     _, escalations = plan_round(tickets, memory, attempt_limit=pilot.attempt_limit,
                                 can_repair=pilot.can_repair, publish=False)
     _, waiting, _ = pilot.run_preview()
-    out(json.dumps({'inbox': inbox(tickets, escalations, waiting, policy_notes(tickets, memory))}, indent=2))
+    items = inbox(tickets, escalations, waiting, policy_notes(tickets, memory)) + memory_inbox(repo, home, c)
+    out(json.dumps({'inbox': items}, indent=2))
     return 0

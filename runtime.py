@@ -163,6 +163,8 @@ def config(repo):
     validate_repair_policy(c.get('repair_policy'))
     from approval_policy import validate as validate_approval_policy
     validate_approval_policy(c.get('approval_policy'), policy)
+    from project_memory import validate_settings as validate_memory_settings
+    validate_memory_settings(c.get('memory'))
     return c
 
 
@@ -320,8 +322,9 @@ def invoke(args, cwd, log, timeout, prompt=None, env=None, split_stderr=False):
             raise FactoryError(f'Command exited {p.returncode}; see {log}')
 
 
-def run_agent(spec, wt, prompt_path, result_path, log, timeout, prompt):
+def run_agent(spec, wt, prompt_path, result_path, log, timeout, prompt, extra=None):
     prompt_path.write_text(prompt, encoding='utf-8')
-    args = command(spec, {'worktree': wt, 'prompt_file': prompt_path, 'result_file': result_path, 'model': spec.get('model', '')})
+    args = command(spec, {'worktree': wt, 'prompt_file': prompt_path, 'result_file': result_path,
+                          'model': spec.get('model', ''), **(extra or {})})
     invoke(args, wt, log, timeout, prompt if spec.get('stdin_prompt', False) else None)
 

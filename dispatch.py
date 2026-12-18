@@ -9,6 +9,7 @@ import time
 from instructions import builder_prompt, reviewer_prompt, risk_prompt
 
 import review_policy
+import project_memory
 from egm import validate_handoff
 from verification_policy import validate_policy, validate_spec
 from cold_workspace import clone_candidate
@@ -67,6 +68,43 @@ def routing_evidence(result_path, spec):
             'duration_ms': data.get('duration_ms'), 'num_turns': data.get('num_turns')}
 
 
+def memory_tools_offered(spec):
+    return isinstance(spec, dict) and '{memory_snapshot}' in spec.get('argv', [])
+
+
+def builder_memory(repo, home, c, ticket, base, builder_spec, logs):
+    """Select project memory for this builder and prepare its tool snapshot and outbox.
+
+    Memory is help, not a precondition: if it cannot be read the run goes ahead without it and the
+    ledger says why.
+    """
+    tools = memory_tools_offered(builder_spec)
+    try:
+        selection = project_memory.for_ticket(repo, home, c, ticket, base, tools=tools)
+    except (OSError, ValueError, FactoryError) as exc:
+        with connect(home) as con:
+            record(con, ticket['id'], 'RUNNING', {'action': 'project_memory', 'error': str(exc)[:300]})
+        selection = {'index': '', 'chosen': [], 'snapshot': [], 'ranked': [], 'tools': tools}
+    if selection['index']:
+        with connect(home) as con:
+            record(con, ticket['id'], 'RUNNING', {'action': 'project_memory', 'selected': selection['ranked'],
+                                                  'available': len(selection['snapshot']), 'tools': tools})
+    if not tools:
+        return selection, None
+    snapshot, outbox = (logs / 'memory-snapshot.json').resolve(), (logs / 'memory-outbox').resolve()
+    outbox.mkdir()
+    project_memory.write_snapshot(snapshot, selection)
+    return selection, {'memory_snapshot': snapshot, 'memory_outbox': outbox}
+
+
+def ingest_memory(home, tid, base, outbox):
+    """Record the builder's RecordMemory proposals, whatever the outcome of its run."""
+    result = project_memory.ingest_outbox(home, outbox, tid, base)
+    if result['accepted'] or result['dropped']:
+        with connect(home) as con:
+            record(con, tid, 'RUNNING', {'action': 'memory_proposals', **result})
+
+
 def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None):
     tid = ticket['id']
     validate_handoff(repo, ticket, required=c.get('workflow') == 'egm')
@@ -89,9 +127,15 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
         with GIT_LOCK:
             git(repo, 'worktree', 'add', '-b', branch, str(work), base)
         builder_spec = c['commands'][builder_key(c, ticket)]
-        prompt = builder_prompt(c, ticket, previous, home, repair, builder_spec)
-        run_agent(builder_spec, work, logs / 'builder-prompt.txt', logs / 'builder-result.json',
-                  logs / 'builder.log', c['timeout_seconds'], prompt)
+        memory, extra = builder_memory(repo, home, c, ticket, base, builder_spec, logs)
+        prompt = builder_prompt(c, ticket, previous, home, repair, builder_spec,
+                                memory=project_memory.prompt_block(memory))
+        try:
+            run_agent(builder_spec, work, logs / 'builder-prompt.txt', logs / 'builder-result.json',
+                      logs / 'builder.log', c['timeout_seconds'], prompt, extra=extra)
+        finally:
+            if extra:
+                ingest_memory(home, tid, base, extra['memory_outbox'])
         builder_routing = routing_evidence(logs / 'builder-result.json', builder_spec)
         if builder_routing:
             with connect(home) as con:
