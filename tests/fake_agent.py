@@ -15,6 +15,9 @@ start = time.time()
 if mode == 'builder':
     time.sleep(.35)
     (Path.cwd()/ticket['paths'][0]).write_text('value = 42\n', encoding='utf-8')
+    if 'HANDOFF' in ticket['title']:
+        Path('.factory-handoff.json').write_text(json.dumps({'schema': 1, 'summary': 'fixture handoff summary',
+            'interfaces': ['value: int'], 'caveats': []}), encoding='utf-8')
     if 'CONTAMINATE' in ticket['title']:
         Path('verification-ready.flag').write_text('only builder', encoding='utf-8')
     if 'EXTRA_TEST' in ticket['title']:

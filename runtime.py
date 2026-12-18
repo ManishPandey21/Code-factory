@@ -185,7 +185,7 @@ def reserved(row):
 
 def protected(p):
     parts = PurePosixPath(p).parts
-    return any(x.lower() in {'.git', '.infra-factory', '.github', '.claude', '.codex', '.agents', 'agents.md', 'claude.md', 'skill.md'} for x in parts)
+    return any(x.lower() in {'.git', '.infra-factory', '.github', '.claude', '.codex', '.agents', 'agents.md', 'claude.md', 'skill.md', '.factory-handoff.json'} for x in parts)
 
 
 def within(p, root):

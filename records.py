@@ -61,7 +61,7 @@ def initialize_db(home):
         con.execute('CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id TEXT NOT NULL, state TEXT NOT NULL, at REAL NOT NULL, details TEXT NOT NULL)')
         con.execute(CHAIN_SCHEMA)
         existing = {r[1] for r in con.execute('PRAGMA table_info(tickets)')}
-        for column in ('config_hash', 'checks_json', 'pr_url'):
+        for column in ('config_hash', 'checks_json', 'pr_url', 'handoff_json'):
             if column not in existing:
                 con.execute(f'ALTER TABLE tickets ADD COLUMN {column} TEXT')
         if 'attempts' not in existing:
@@ -129,7 +129,8 @@ def validate_ticket(t):
 
 
 UPDATE_FIELDS = frozenset({'branch', 'worktree', 'base_sha', 'head_sha', 'review_json', 'error',
-                           'owner_pid', 'owner_host', 'config_hash', 'checks_json', 'pr_url', 'attempts'})
+                           'owner_pid', 'owner_host', 'config_hash', 'checks_json', 'pr_url', 'attempts',
+                           'handoff_json'})
 
 
 def update(home, ticket_id, state, repair_request=None, **kwargs):
