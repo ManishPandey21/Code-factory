@@ -1,6 +1,38 @@
-"""Controller-side knowledge derived from recorded candidates."""
+"""Controller-side knowledge derived from recorded candidates.
+
+Assets (what exists) and exploration (what was tried) are written only by the
+controller, from diffs, check reports and ledger state. The one exception is
+`interface` assets, copied from the builder's handoff and marked source='builder'.
+"""
+import ast
+import hashlib
 import json
 from pathlib import Path
+import re
+import time
+
+OUTCOMES = ('READY', 'AWAITING_HUMAN', 'BLOCKED', 'REJECTED')
+FAILED = ('BLOCKED', 'REJECTED')
+SUMMARY_CHARS = 300
+
+ASSETS_SCHEMA = '''CREATE TABLE IF NOT EXISTS assets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, goal_id TEXT, ticket_id TEXT NOT NULL, head_sha TEXT NOT NULL,
+    kind TEXT NOT NULL, name TEXT NOT NULL, path TEXT, source TEXT NOT NULL, status TEXT NOT NULL,
+    evidence_sha256 TEXT, at REAL NOT NULL)'''
+EXPLORATION_SCHEMA = '''CREATE TABLE IF NOT EXISTS exploration (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, goal_id TEXT, ticket_id TEXT NOT NULL, attempt INTEGER NOT NULL,
+    head_sha TEXT, outcome TEXT NOT NULL, verdict TEXT, fingerprint TEXT NOT NULL, summary TEXT NOT NULL,
+    evidence_sha256 TEXT, at REAL NOT NULL)'''
+
+
+def fingerprint(text):
+    """Stable identity of a failure across attempts: ids, hashes, paths and numbers removed."""
+    text = (text or '').lower()
+    text = re.sub(r'[0-9a-f]{7,64}', '<hex>', text)
+    text = re.sub(r'(?:[a-z]:)?[/\\][^\s\'"]+', '<path>', text)
+    text = re.sub(r'\d+(?:\.\d+)?', '<n>', text)
+    text = re.sub(r'\s+', ' ', text).strip()
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]
 
 
 def _module(path):
@@ -41,3 +73,180 @@ def candidate_tests(review, added_files):
                 if test['status'] == 'passed' and _is_added_test(test['id'], added_files):
                     found.add(test['id'])
     return sorted(found)
+
+
+def _sha256(text):
+    return hashlib.sha256(text.encode('utf-8', 'surrogateescape')).hexdigest()
+
+
+def _ticket(row):
+    try:
+        t = json.loads(row['ticket'])
+    except (TypeError, ValueError, KeyError):
+        return {}
+    return t if isinstance(t, dict) else {}
+
+
+def _goal_id(row):
+    goal = _ticket(row).get('goal')
+    return goal if isinstance(goal, str) else None
+
+
+def _review(row):
+    try:
+        review = json.loads(row.get('review_json') or 'null')
+    except ValueError:
+        return None
+    return review if isinstance(review, dict) else None
+
+
+def _event(con, ticket_id, details):
+    from records import record
+    state = con.execute('SELECT state FROM tickets WHERE id=?', (ticket_id,)).fetchone()
+    if state is None:
+        raise ValueError(f'unknown ticket: {ticket_id}')
+    record(con, ticket_id, state[0], details)
+
+
+def _report_tests(review, added):
+    """(test id, sha256 of the report it came from) for new passing tests of added files."""
+    found = {}
+    lenses = (review or {}).get('lenses')
+    for lens in (lenses.values() if isinstance(lenses, dict) else []):
+        checks = ((lens or {}).get('evidence') or {}).get('checks')
+        for check in (checks if isinstance(checks, list) else []):
+            if not isinstance(check, dict) or not check.get('report'):
+                continue
+            single = {'lenses': {'one': {'evidence': {'checks': [check]}}}}
+            tests = [t for t in candidate_tests(single, added) if t not in found]
+            if not tests:
+                continue
+            try:
+                digest = hashlib.sha256(Path(check['report']).read_bytes()).hexdigest()
+            except OSError:
+                continue
+            for test in tests:
+                found[test] = digest
+    return sorted(found.items())
+
+
+def _symbols(repo, head, path):
+    from runtime import FactoryError, git
+    try:
+        tree = ast.parse(git(repo, 'show', f'{head}:{path}'))
+    except (FactoryError, SyntaxError, ValueError):
+        return []
+    return [node.name for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+
+
+def record_assets(con, repo: Path, row: dict) -> int:
+    """Record what a READY/AWAITING_HUMAN candidate produced, from its diff, reports and handoff."""
+    from runtime import changed_entries, git
+    row = dict(row)
+    tid, base, head = row['id'], row['base_sha'], row['head_sha']
+    entries = changed_entries(repo, base, head)
+    diff_sha = _sha256(git(repo, 'diff', '--no-renames', base, head))
+    added = {path for status, path in entries if status == 'A'}
+    found = [('file', path, path, 'controller', diff_sha) for _, path in entries]
+    for test, report_sha in _report_tests(_review(row), added):
+        found.append(('test', test, test.split('::', 1)[0] if '::' in test else None, 'controller', report_sha))
+    for status, path in entries:
+        if status != 'D' and path.endswith('.py'):
+            found.extend(('symbol', name, path, 'controller', diff_sha) for name in _symbols(repo, head, path))
+    try:
+        handoff = json.loads(row.get('handoff_json') or 'null')
+    except ValueError:
+        handoff = None
+    if isinstance(handoff, dict) and isinstance(handoff.get('interfaces'), list):
+        found.extend(('interface', i, None, 'builder', None) for i in handoff['interfaces'] if isinstance(i, str))
+    # Rows of an earlier candidate of the same ticket no longer describe what it offers.
+    con.execute("UPDATE assets SET status='withdrawn' WHERE ticket_id=? AND head_sha!=? AND status='candidate'",
+                (tid, head))
+    goal, now = _goal_id(row), time.time()
+    con.executemany('INSERT INTO assets(goal_id,ticket_id,head_sha,kind,name,path,source,status,evidence_sha256,at) '
+                    "VALUES(?,?,?,?,?,?,?,'candidate',?,?)",
+                    [(goal, tid, head, kind, name, path, source, sha, now) for kind, name, path, source, sha in found])
+    _event(con, tid, {'action': 'assets', 'count': len(found)})
+    return len(found)
+
+
+def _finding_text(finding):
+    if isinstance(finding, str):
+        return finding
+    if isinstance(finding, dict):
+        for key in ('summary', 'title'):
+            if isinstance(finding.get(key), str):
+                return finding[key]
+    return json.dumps(finding, sort_keys=True)
+
+
+def _failure_text(row, review, outcome):
+    if row.get('error'):
+        return row['error']
+    lenses = (review or {}).get('lenses')
+    summaries = [_finding_text(f)
+                 for _, lens in sorted(lenses.items() if isinstance(lenses, dict) else [])
+                 if isinstance(lens, dict) and isinstance(lens.get('findings'), list)
+                 for f in lens['findings']]
+    return '\n'.join(summaries) or outcome
+
+
+def record_exploration(con, row: dict, outcome: str):
+    """One row per attempt outcome, in the caller's transaction, with its ledger event.
+
+    A repeat of the ticket's latest row (same attempt, head, outcome and fingerprint,
+    e.g. READY rewritten when a draft PR is recorded) adds nothing; returns the row id or None.
+    """
+    if outcome not in OUTCOMES:
+        raise ValueError(f'not an exploration outcome: {outcome}')
+    row = dict(row)
+    review = _review(row)
+    text = _failure_text(row, review, outcome)
+    values = {'goal_id': _goal_id(row), 'ticket_id': row['id'], 'attempt': row.get('attempts') or 0,
+              'head_sha': row.get('head_sha'), 'outcome': outcome,
+              'verdict': review.get('verdict') if review and isinstance(review.get('verdict'), str) else None,
+              'fingerprint': fingerprint(text), 'summary': text[:SUMMARY_CHARS],
+              'evidence_sha256': _sha256(row['review_json']) if review else None, 'at': time.time()}
+    last = con.execute('SELECT attempt, head_sha, outcome, fingerprint FROM exploration WHERE ticket_id=? '
+                       'ORDER BY id DESC LIMIT 1', (row['id'],)).fetchone()
+    if last and tuple(last) == (values['attempt'], values['head_sha'], outcome, values['fingerprint']):
+        return None
+    cursor = con.execute('INSERT INTO exploration(' + ','.join(values) + ') VALUES(' + ','.join('?' * len(values)) + ')',
+                         list(values.values()))
+    from records import record
+    record(con, row['id'], outcome, {'action': 'exploration', 'id': cursor.lastrowid, 'outcome': outcome})
+    return cursor.lastrowid
+
+
+STATUS_FROM = {'merged': ('candidate',), 'candidate': ('merged',), 'withdrawn': ('candidate',)}
+
+
+def set_asset_status(con, ticket_id: str, status: str) -> int:
+    """Move a ticket's asset rows to status; one ledger event when any row changed."""
+    sources = STATUS_FROM[status]
+    changed = con.execute(f"UPDATE assets SET status=? WHERE ticket_id=? AND status IN ({','.join('?' * len(sources))})",
+                          (status, ticket_id, *sources)).rowcount
+    if changed:
+        _event(con, ticket_id, {'action': 'assets_status', 'status': status, 'count': changed})
+    return changed
+
+
+def failed_approaches(con, ticket: dict, limit=10) -> list:
+    """BLOCKED/REJECTED rows, newest first: the ticket's goal, or else tickets whose paths overlap its paths."""
+    from runtime import overlap
+    keys = ('ticket_id', 'attempt', 'outcome', 'verdict', 'fingerprint', 'summary')
+    goal = ticket.get('goal')
+    out = []
+    if isinstance(goal, str):
+        query = con.execute('SELECT * FROM exploration WHERE goal_id=? AND outcome IN (?,?) ORDER BY id DESC LIMIT ?',
+                            (goal, *FAILED, limit))
+        return [{k: r[k] for k in keys} for r in query]
+    paths = {r['id']: _ticket(r).get('paths') or [] for r in con.execute('SELECT id, ticket FROM tickets')}
+    mine = ticket.get('paths') or []
+    for r in con.execute('SELECT * FROM exploration WHERE outcome IN (?,?) ORDER BY id DESC', FAILED):
+        if len(out) == limit:
+            break
+        if overlap(mine, paths.get(r['ticket_id'], [])):
+            out.append({k: r[k] for k in keys})
+    return out

@@ -9,29 +9,19 @@ decides which subcommand comes next. It never approves, merges, edits
 configuration, releases holds or changes its own budget.
 """
 from __future__ import annotations
-import hashlib
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 import time
+
+from knowledge import fingerprint  # lives in knowledge; autopilot.fingerprint stays importable
 
 FACTORY = Path(__file__).resolve().with_name('factory.py')
 # Steps that start builder/reviewer agents. They draw on the agent-step budget.
 AGENT_STEPS = ('run', 'repair')
 # BLOCKED errors that describe a situation a person must look at, not a retryable failure.
 INSPECT_FIRST = ('publication', 'recovered stale task')
-
-
-def fingerprint(text):
-    """Stable identity of a failure across attempts: ids, hashes, paths and numbers removed."""
-    text = (text or '').lower()
-    text = re.sub(r'[0-9a-f]{7,64}', '<hex>', text)
-    text = re.sub(r'(?:[a-z]:)?[/\\][^\s\'"]+', '<path>', text)
-    text = re.sub(r'\d+(?:\.\d+)?', '<n>', text)
-    text = re.sub(r'\s+', ' ', text).strip()
-    return hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]
 
 
 def review_findings(ticket):

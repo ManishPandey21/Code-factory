@@ -81,6 +81,9 @@ def initialize_db(home):
             id TEXT PRIMARY KEY, goal_json TEXT NOT NULL, state TEXT NOT NULL,
             planner_runs INTEGER NOT NULL DEFAULT 0, last_digest TEXT,
             created REAL NOT NULL, updated REAL NOT NULL)''')
+        from knowledge import ASSETS_SCHEMA, EXPLORATION_SCHEMA
+        con.execute(ASSETS_SCHEMA)
+        con.execute(EXPLORATION_SCHEMA)
 
 
 def inherited_attempts(con, t):
@@ -170,6 +173,13 @@ def update(home, ticket_id, state, repair_request=None, **kwargs):
             record(con, ticket_id, state, {'action': 'repair', **repair_request})
         con.execute('UPDATE tickets SET ' + ','.join(f'{k}=?' for k in values) + ' WHERE id=?', [*values.values(), ticket_id])
         record(con, ticket_id, state, kwargs)
+        import knowledge
+        if state in knowledge.OUTCOMES:
+            row = con.execute('SELECT * FROM tickets WHERE id=?', (ticket_id,)).fetchone()
+            if row is not None:
+                knowledge.record_exploration(con, dict(row), state)
+            if state == 'REJECTED':
+                knowledge.set_asset_status(con, ticket_id, 'withdrawn')
 
 
 
@@ -200,5 +210,8 @@ def add_ticket(con, c, t, idempotent=False):
         con.execute("UPDATE tickets SET state='REJECTED',error=?,updated=? WHERE id=?",
                     ('Superseded by ' + t['id'] + '; history kept', time.time(), old))
         record(con, old, 'REJECTED', {'action': 'superseded', 'by': t['id']})
+        from knowledge import record_exploration, set_asset_status
+        record_exploration(con, dict(con.execute('SELECT * FROM tickets WHERE id=?', (old,)).fetchone()), 'REJECTED')
+        set_asset_status(con, old, 'withdrawn')
     return {'id': t['id'], 'state': 'PENDING', 'replayed': False, 'attempts_used': inherited,
             'maximum_attempts': attempt_limit(c)}

@@ -13,6 +13,7 @@ from egm import validate_handoff
 from verification_policy import validate_policy, validate_spec
 from cold_workspace import clone_candidate
 from handoff import read_handoff
+from knowledge import record_assets
 
 from runtime import FactoryError, GIT_LOCK, VERIFY_LOCK, assert_committed_scope, attempt_limit, config, config_hash, diff_paths, dirty, git, overlap, reserved, run_agent, scoped, worktree_root
 from records import connect, record, update
@@ -191,8 +192,22 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
         else:
             state = 'READY' if review_policy.approved(review, head, config_hash(c)) else 'AWAITING_HUMAN'
             update(home, tid, state, review_json=json.dumps(review), checks_json=checks, error=None)
+            record_ticket_assets(repo, home, tid, state)
     except Exception as exc:
         update(home, tid, 'BLOCKED', error=f'{type(exc).__name__}: {exc}')
+
+
+def record_ticket_assets(repo, home, tid, state):
+    """Record a verified candidate's assets; a failure here is logged and never changes the ticket's state."""
+    try:
+        with connect(home) as con:
+            record_assets(con, repo, dict(con.execute('SELECT * FROM tickets WHERE id=?', (tid,)).fetchone()))
+    except Exception as exc:  # noqa: BLE001 - asset extraction is a record, not a gate
+        try:
+            with connect(home) as con:
+                record(con, tid, state, {'action': 'assets_failed', 'error': f'{type(exc).__name__}: {exc}'[:300]})
+        except Exception:  # noqa: BLE001 - the ledger itself is unavailable; the outcome stands
+            pass
 
 
 def select_tickets(rows, limit, waiting=None):
