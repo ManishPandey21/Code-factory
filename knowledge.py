@@ -181,15 +181,27 @@ def _finding_text(finding):
     return json.dumps(finding, sort_keys=True)
 
 
-def _failure_text(row, review, outcome):
-    if row.get('error'):
-        return row['error']
+def _review_findings(review):
+    """Per-lens findings in the shape autopilot.review_findings fingerprints for its repair loop.
+
+    CHANGES_REQUIRED lenses come first (exactly autopilot's input, so both fingerprints agree);
+    without any, findings of any lens are used.
+    """
     lenses = (review or {}).get('lenses')
-    summaries = [_finding_text(f)
-                 for _, lens in sorted(lenses.items() if isinstance(lenses, dict) else [])
-                 if isinstance(lens, dict) and isinstance(lens.get('findings'), list)
-                 for f in lens['findings']]
-    return '\n'.join(summaries) or outcome
+    with_findings = [(name, lens) for name, lens in sorted(lenses.items() if isinstance(lenses, dict) else [])
+                     if isinstance(lens, dict) and isinstance(lens.get('findings'), list) and lens['findings']]
+    required = [(n, lens) for n, lens in with_findings if lens.get('verdict') == 'CHANGES_REQUIRED']
+    return [{'lens': n, 'findings': lens['findings']} for n, lens in (required or with_findings)]
+
+
+def _failure(row, review, outcome):
+    """(fingerprint input, summary text): review findings first, else the ticket error, else the outcome."""
+    findings = _review_findings(review)
+    if findings:
+        summaries = '\n'.join(_finding_text(f) for entry in findings for f in entry['findings'])
+        return json.dumps(findings, sort_keys=True), summaries
+    text = row.get('error') or outcome
+    return text, text
 
 
 def record_exploration(con, row: dict, outcome: str):
@@ -202,11 +214,11 @@ def record_exploration(con, row: dict, outcome: str):
         raise ValueError(f'not an exploration outcome: {outcome}')
     row = dict(row)
     review = _review(row)
-    text = _failure_text(row, review, outcome)
+    key, text = _failure(row, review, outcome)
     values = {'goal_id': _goal_id(row), 'ticket_id': row['id'], 'attempt': row.get('attempts') or 0,
               'head_sha': row.get('head_sha'), 'outcome': outcome,
               'verdict': review.get('verdict') if review and isinstance(review.get('verdict'), str) else None,
-              'fingerprint': fingerprint(text), 'summary': text[:SUMMARY_CHARS],
+              'fingerprint': fingerprint(key), 'summary': text[:SUMMARY_CHARS],
               'evidence_sha256': _sha256(row['review_json']) if review else None, 'at': time.time()}
     last = con.execute('SELECT attempt, head_sha, outcome, fingerprint FROM exploration WHERE ticket_id=? '
                        'ORDER BY id DESC LIMIT 1', (row['id'],)).fetchone()

@@ -179,7 +179,7 @@ class KnowledgeUnit(unittest.TestCase):
         self.assertNotEqual(fps[0], fps[2])
         import autopilot
         self.assertIs(autopilot.fingerprint, knowledge.fingerprint)
-        # Without an error, the review findings' summaries are the input; without both, the outcome.
+        # Review findings are the input when present; else the error; else the outcome.
         self.ticket('C', ['c.py'])
         review = {'verdict': 'CHANGES_REQUIRED', 'lenses': {
             'spec': {'verdict': 'CHANGES_REQUIRED', 'findings': [{'summary': 'missing test'}, 'plain finding']}}}
@@ -187,7 +187,7 @@ class KnowledgeUnit(unittest.TestCase):
         records.update(self.home, 'C', 'READY')
         with ledger(self.home) as con:
             rows = [dict(r) for r in con.execute("SELECT * FROM exploration WHERE ticket_id='C' ORDER BY id")]
-        self.assertEqual(rows[0]['fingerprint'], knowledge.fingerprint('missing test\nplain finding'))
+        self.assertEqual(rows[0]['fingerprint'], knowledge.fingerprint(json.dumps(autopilot.review_findings({'review_json': review}), sort_keys=True)))
         self.assertEqual(rows[0]['summary'], 'missing test\nplain finding')
         self.assertEqual(rows[0]['verdict'], 'CHANGES_REQUIRED')
         # Non-outcome states write nothing.
@@ -198,6 +198,46 @@ class KnowledgeUnit(unittest.TestCase):
             outcomes = [(r[0], r[1]) for r in con.execute("SELECT outcome, attempt FROM exploration WHERE ticket_id='C' ORDER BY id")]
         self.assertEqual(outcomes, [('AWAITING_HUMAN', 0), ('READY', 0), ('READY', 1)])
         self.assertEqual(knowledge.fingerprint(None), knowledge.fingerprint(''))
+
+    def test_review_findings_fingerprint_before_error(self):
+        import autopilot
+
+        def review(*findings, other=None):
+            lenses = {'spec': {'verdict': 'CHANGES_REQUIRED', 'findings': list(findings)},
+                      'standards': {'verdict': 'PASS', 'findings': []}}
+            if other:
+                lenses['risk'] = {'verdict': 'INCONCLUSIVE', 'findings': [other]}
+            return {'verdict': 'CHANGES_REQUIRED', 'lenses': lenses}
+
+        def block(tid, rv, attempts, error='Review verdict: CHANGES_REQUIRED'):
+            records.update(self.home, tid, 'RUNNING', attempts=attempts, review_json=None, error=None)
+            records.update(self.home, tid, 'BLOCKED', review_json=json.dumps(rv) if rv else None, error=error)
+
+        def latest(tid):
+            with ledger(self.home) as con:
+                return dict(con.execute('SELECT * FROM exploration WHERE ticket_id=? ORDER BY id DESC LIMIT 1', (tid,)).fetchone())
+
+        for tid in ('A', 'B', 'C'):
+            self.ticket(tid, [tid + '.py'])
+        first = review({'summary': 'missing negative test'}, other='flaky check')
+        block('A', first, 1)
+        block('B', review({'summary': 'wrong rounding'}), 1)
+        a, b = latest('A'), latest('B')
+        self.assertNotEqual(a['fingerprint'], b['fingerprint'])
+        self.assertEqual((a['summary'], a['verdict']), ('missing negative test', 'CHANGES_REQUIRED'))
+        self.assertEqual(a['fingerprint'], autopilot.fingerprint(json.dumps(autopilot.review_findings({'review_json': first}), sort_keys=True)))
+        block('A', review({'summary': 'missing negative test'}, other='flaky check'), 2)  # retry, same findings
+        retry = latest('A')
+        self.assertEqual(retry['attempt'], 2)
+        self.assertEqual(retry['fingerprint'], a['fingerprint'])
+        # Findings of a non-CHANGES_REQUIRED lens count when no lens requires changes.
+        block('B', {'verdict': 'INCONCLUSIVE', 'lenses': {'risk': {'verdict': 'INCONCLUSIVE', 'findings': ['no coverage']}}}, 2)
+        self.assertEqual(latest('B')['summary'], 'no coverage')
+        # A failure with no review findings fingerprints the error.
+        block('C', None, 1, error='FactoryError: check backend-unit failed in /tmp/run/7')
+        c = latest('C')
+        self.assertEqual(c['fingerprint'], knowledge.fingerprint('FactoryError: check backend-unit failed in /tmp/run/7'))
+        self.assertIsNone(c['verdict'])
 
     def test_exploration_written_in_same_transaction_as_state(self):
         self.ticket('A', ['a.py'])
