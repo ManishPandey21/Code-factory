@@ -17,7 +17,7 @@ import goals
 from agent_skills import ROLE_SKILLS, skill_block
 from cold_workspace import clone_candidate
 from fence import fenced
-from records import connect, record, subject, validate_ticket
+from records import add_ticket as records_add_ticket, connect, record, subject, validate_ticket
 from runtime import FactoryError, config_hash, dirty, git, run_agent, worktree_root
 
 PROPOSAL_STATES = ('PROPOSED', 'APPROVED', 'REJECTED', 'INVALID')
@@ -413,3 +413,104 @@ def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
     return {'run': run, 'proposed': [p['id'] for p in valid],
             'invalid': [{'id': p['id'], 'reason': p['reason']} for p in invalid],
             'complete': complete, 'error': None}
+
+
+def _load_proposal(con, proposal_id):
+    row = con.execute('SELECT * FROM proposals WHERE id=?', (proposal_id,)).fetchone() if _has_table(con, 'proposals') else None
+    if row is None:
+        raise FactoryError(f'Unknown proposal: {proposal_id}')
+    if row['state'] != 'PROPOSED':
+        raise FactoryError(f'Proposal {proposal_id} is {row["state"]}; only a PROPOSED proposal can be decided')
+    return row
+
+
+def _decision_text(reviewer, note):
+    if not isinstance(reviewer, str) or not reviewer.strip():
+        raise FactoryError('A decision requires a nonempty --reviewer')
+    if not isinstance(note, str) or not note.strip():
+        raise FactoryError('A decision requires a nonempty --note')
+
+
+def approve_proposal(con, c, proposal_id, reviewer, note) -> dict:
+    """Owner approval: re-check the proposal against the ledger as it is now, add it as a PENDING ticket
+    and mark it APPROVED, all in the caller's transaction. Any refusal leaves everything unchanged."""
+    _decision_text(reviewer, note)
+    row = _load_proposal(con, proposal_id)
+    goal_id = row['goal_id']
+    goal = goals.get_goal(con, goal_id)
+    if goal['state'] != 'OPEN':
+        raise FactoryError(f'Goal {goal_id} is {goal["state"]}; proposal {proposal_id} cannot be approved')
+    try:
+        ticket = json.loads(row['ticket_json'])
+        validate_ticket(ticket)
+    except (ValueError, FactoryError) as exc:
+        raise FactoryError(f'Proposal {proposal_id} holds an invalid ticket: {exc}') from exc
+    if ticket.get('id') != proposal_id or ticket.get('goal') != goal_id:
+        raise FactoryError(f'Proposal {proposal_id} ticket must have id {proposal_id} and goal {goal_id}')
+    for dep in ticket['depends_on']:
+        sibling = con.execute('SELECT state FROM proposals WHERE id=?', (dep,)).fetchone()
+        if sibling is None or sibling['state'] == 'APPROVED':
+            continue  # an approved sibling is a ticket now; add_ticket checks that it exists
+        if sibling['state'] == 'PROPOSED':
+            raise FactoryError(f'Proposal {proposal_id} depends on proposal {dep}, which is still PROPOSED; decide {dep} first')
+        raise FactoryError(f'Proposal {proposal_id} depends on proposal {dep}, which is {sibling["state"]}')
+    tickets = {r['id']: (r, t) for r, t in _ticket_rows(con)}
+    for old in ticket.get('supersedes', []):
+        target, ot = tickets.get(old, (None, {}))
+        if target is None or ot.get('goal') != goal_id or target['state'] not in ('BLOCKED', 'REJECTED'):
+            raise FactoryError(f'Proposal {proposal_id} supersedes {old}: only BLOCKED or REJECTED tickets of goal '
+                               f'{goal_id} can be superseded')
+    added = records_add_ticket(con, c, ticket)
+    decided_by = 'human:' + reviewer
+    con.execute("UPDATE proposals SET state='APPROVED', decided_by=?, note=?, decided=? WHERE id=?",
+                (decided_by, note, time.time(), proposal_id))
+    record(con, subject('proposal', proposal_id), 'APPROVED',
+           {'action': 'approve', 'goal': goal_id, 'reviewer': reviewer, 'note': note})
+    return {'id': proposal_id, 'state': 'APPROVED', 'ticket': added}
+
+
+def reject_proposal(con, proposal_id, reviewer, note) -> list[str]:
+    """Owner rejection. PROPOSED proposals that depend on it, transitively, become INVALID. Returns their ids."""
+    _decision_text(reviewer, note)
+    row = _load_proposal(con, proposal_id)
+    goal_id, now = row['goal_id'], time.time()
+    con.execute("UPDATE proposals SET state='REJECTED', decided_by=?, note=?, decided=? WHERE id=?",
+                ('human:' + reviewer, note, now, proposal_id))
+    record(con, subject('proposal', proposal_id), 'REJECTED',
+           {'action': 'reject', 'goal': goal_id, 'reviewer': reviewer, 'note': note})
+    invalidated, queue = [], [proposal_id]
+    while queue:
+        node = queue.pop(0)
+        for r in con.execute("SELECT id, ticket_json FROM proposals WHERE goal_id=? AND state='PROPOSED' ORDER BY id",
+                             (goal_id,)).fetchall():
+            try:
+                deps = json.loads(r['ticket_json']).get('depends_on', [])
+            except (ValueError, AttributeError):
+                continue
+            if node in deps:
+                reason = f'dependency rejected: {node}'
+                con.execute("UPDATE proposals SET state='INVALID', reason=?, decided=? WHERE id=?", (reason, now, r['id']))
+                record(con, subject('proposal', r['id']), 'INVALID',
+                       {'action': 'invalidate', 'goal': goal_id, 'reason': reason})
+                invalidated.append(r['id'])
+                queue.append(r['id'])
+    return invalidated
+
+
+def proposal_views(con, goal_id=None) -> list[dict]:
+    """Stored proposals for the owner, with the ticket parsed. Tolerates a ledger without the table."""
+    if not _has_table(con, 'proposals'):
+        return []
+    sql, args = 'SELECT * FROM proposals', ()
+    if goal_id is not None:
+        sql, args = sql + ' WHERE goal_id=?', (goal_id,)
+    out = []
+    for r in con.execute(sql + ' ORDER BY created, id', args):
+        view = dict(r)
+        for key in ('ticket_json', 'derived_from'):
+            try:
+                view[key.removesuffix('_json')] = json.loads(view.pop(key))
+            except ValueError:
+                view[key.removesuffix('_json')] = None
+        out.append(view)
+    return out

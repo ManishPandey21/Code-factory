@@ -222,6 +222,13 @@ def main(argv=None):
     p.add_argument('--goal')
     p.add_argument('--reviewer')
     p.add_argument('--note')
+    p = subs.add_parser('proposal', help='list planner proposals, or approve or reject one as the owner')
+    p.add_argument('proposal_action', choices=('list', 'approve', 'reject'))
+    p.add_argument('--repo', required=True)
+    p.add_argument('--goal')
+    p.add_argument('--id')
+    p.add_argument('--reviewer')
+    p.add_argument('--note')
     p = subs.add_parser('plan', help='preview or run the planner for one goal; proposals wait for a person')
     p.add_argument('--repo', required=True)
     p.add_argument('--goal', required=True)
@@ -263,6 +270,27 @@ def goal_command(args, home):
             else:
                 state = {'close': 'CLOSED', 'abandon': 'ABANDONED', 'reopen': 'OPEN'}[sub]
                 result = goals.set_goal_state(con, args.goal, state, args.reviewer, args.note)
+    print(json.dumps(result))
+    return 0
+
+
+def proposal_command(args, home, c):
+    import planner
+    sub = args.proposal_action
+    if sub == 'list':
+        with connect(home) as con:
+            print(json.dumps({'proposals': planner.proposal_views(con, args.goal)}, indent=2))
+        return 0
+    if not (args.id and args.reviewer and args.note):
+        raise FactoryError(f'proposal {sub} requires --id, --reviewer and --note')
+    with lock(home):
+        initialize_db(home)
+        with connect(home) as con:
+            if sub == 'approve':
+                result = planner.approve_proposal(con, c, args.id, args.reviewer, args.note)
+            else:
+                result = {'id': args.id, 'state': 'REJECTED',
+                          'invalidated': planner.reject_proposal(con, args.id, args.reviewer, args.note)}
     print(json.dumps(result))
     return 0
 
@@ -356,6 +384,8 @@ def dispatch_command(args, repo, home):
         print(json.dumps({'tickets': rows, 'coordinator_locked': (home / 'coordinator.lock').exists(),
                           'configuration_error': config_error}, indent=2))
         return 0
+    if args.action == 'proposal':
+        return proposal_command(args, home, c)
     if args.action == 'plan':
         return plan_command(args, repo, home, c)
     if args.action in ('autopilot', 'inbox'):
