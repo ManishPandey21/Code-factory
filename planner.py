@@ -17,7 +17,7 @@ import goals
 from agent_skills import ROLE_SKILLS, skill_block
 from cold_workspace import clone_candidate
 from fence import fenced
-from records import add_ticket as records_add_ticket, connect, record, subject, validate_ticket
+from records import add_ticket as records_add_ticket, connect, inherited_attempts, record, subject, validate_ticket
 from runtime import FactoryError, config_hash, dirty, git, run_agent, worktree_root
 
 PROPOSAL_STATES = ('PROPOSED', 'APPROVED', 'REJECTED', 'INVALID')
@@ -233,7 +233,8 @@ def planner_prompt(goal: dict, context: dict, skill_path=None) -> str:
                '"complete": false, "complete_rationale": null}\n'
                f'Each ticket must set "goal": "{gid}", keep every path inside the goal paths, use a new id, and '
                'depend only on tickets of this goal, MERGED tickets or proposals in the same answer. "supersedes" may '
-               'name only BLOCKED or REJECTED tickets of this goal. Do not repeat a pending or rejected proposal or an '
+               'name only BLOCKED or REJECTED tickets of this goal that are not held and have attempts left; a '
+               'ticket that covers the same paths and has used attempts must be named in "supersedes". Do not repeat a pending or rejected proposal or an '
                'open ticket; read the owner notes and invalid reasons below. Stay within max_tickets. When every '
                'acceptance criterion is met by MERGED work, propose nothing and answer "complete": true with a '
                'complete_rationale mapping each criterion to the merged tickets.\n')
@@ -380,6 +381,10 @@ def check_proposals(con, goal: dict, result: dict) -> tuple[list[dict], list[dic
             row, ot = tickets.get(old, (None, {}))
             if row is None or ot.get('goal') != goal_id or row['state'] not in ('BLOCKED', 'REJECTED'):
                 return f'supersedes {old}: only BLOCKED or REJECTED tickets of goal {goal_id} can be superseded'
+        try:  # what approval (add_ticket) would refuse: a held or spent ticket, same paths without supersedes
+            inherited_attempts(con, t)
+        except (FactoryError, ValueError) as exc:
+            return str(exc)
         proposal_prints[mark] = item['id']  # a later sibling with the same title and paths is a duplicate
         return None
 

@@ -110,6 +110,27 @@ class PlannerUnitTests(unittest.TestCase):
         valid, invalid = self.check(proposal(ticket('G-2', ['src/one.py'], title='Thing', supersedes=['G-1'])))
         self.assertEqual(([p['id'] for p in valid], invalid), (['G-2'], []))
 
+    def test_proposal_that_approval_would_refuse_is_invalid(self):
+        self.goal['max_tickets'] = 8
+        self.add(ticket('G-SPENT', ['src/spent.py'], title='Spent'), state='BLOCKED')
+        self.add(ticket('G-HELD', ['src/held.py'], title='Held'), state='BLOCKED')
+        self.add(ticket('G-TRIED', ['src/tried.py'], title='Tried'), state='BLOCKED')
+        import ticket_controls
+        with records.connect(self.home) as con:
+            con.execute("UPDATE tickets SET attempts=3 WHERE id='G-SPENT'")
+            con.execute("UPDATE tickets SET attempts=1 WHERE id='G-TRIED'")
+            ticket_controls.change_control(con, 'G-HELD', 0, 'owner hold')
+        valid, invalid = self.check(
+            proposal(ticket('G-1', ['src/spent.py'], title='Retry spent', supersedes=['G-SPENT'])),
+            proposal(ticket('G-2', ['src/held.py'], title='Retry held', supersedes=['G-HELD'])),
+            proposal(ticket('G-3', ['src/tried.py'], title='Other title, same paths')),
+            proposal(ticket('G-4', ['src/tried.py'], title='Retry tried', supersedes=['G-TRIED'])))
+        reasons = {p['id']: p['reason'] for p in invalid}
+        self.assertEqual([p['id'] for p in valid], ['G-4'])
+        self.assertIn('needs re-scoping by a person', reasons['G-1'])
+        self.assertIn('G-HELD is held', reasons['G-2'])
+        self.assertIn('declare "supersedes": ["G-TRIED"]', reasons['G-3'])
+
     def test_dependency_on_invalid_sibling_or_cycle_is_invalid(self):
         valid, invalid = self.check(
             proposal(ticket('G-A', ['lib/a.py'])),
