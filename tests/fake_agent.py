@@ -21,11 +21,11 @@ if mode == 'planner':
     def planned(suffix, paths, depends_on=()):
         spec = {'ui': {'not_applicable': 'Fixture'}, 'api': {'impact': 'Fixture', 'acceptance': ['Fixture holds']},
                 'data': {'not_applicable': 'Fixture'}, 'cross_cutting': {'not_applicable': 'Fixture'}}
-        return {'ticket': {'id': gid + '-' + suffix, 'title': gid + ' chain step ' + suffix, 'description': 'Fixture step',
+        return {'ticket': {'id': gid + '-' + suffix, 'title': gid + ' chain step ' + suffix + ' HANDOFF', 'description': 'Fixture step',
                            'acceptance': ['Step works'], 'paths': paths, 'depends_on': list(depends_on),
                            'role': 'backend', 'goal': gid, 'spec': spec},
                 'rationale': 'fixture plan', 'derived_from': []}
-    if 'PROPOSE_CHAIN' in objective and not {gid + ' chain step A', gid + ' chain step B'} & titles:
+    if 'PROPOSE_CHAIN' in objective and not any(str(t).startswith(gid + ' chain step ') for t in titles):
         proposals += [planned('A', [root + '/step_a.py']), planned('B', [root + '/step_b.py'], [gid + '-A'])]
     if 'PROPOSE_OUTSIDE' in objective:
         proposals.append(planned('OUT', ['outside-goal/x.py']))

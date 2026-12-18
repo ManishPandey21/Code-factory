@@ -15,11 +15,12 @@ import subprocess
 import sys
 import time
 
+import goals
 from knowledge import fingerprint  # lives in knowledge; autopilot.fingerprint stays importable
 
 FACTORY = Path(__file__).resolve().with_name('factory.py')
-# Steps that start builder/reviewer agents. They draw on the agent-step budget.
-AGENT_STEPS = ('run', 'repair')
+# Steps that start agents (builders, reviewers, the planner). They draw on the agent-step budget.
+AGENT_STEPS = ('run', 'repair', 'plan')
 # BLOCKED errors that describe a situation a person must look at, not a retryable failure.
 INSPECT_FIRST = ('publication', 'recovered stale task')
 
@@ -99,10 +100,68 @@ def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_ap
     return actions, escalations
 
 
-def inbox(tickets, escalations, waiting=None, notes=None):
-    """Everything that needs a person, with the next command, most urgent first."""
-    waiting, notes = waiting or {}, notes or {}
+def planning_items(con):
+    """Owner decisions on goals and proposals, as (rank, item) pairs. Their subject is `proposal:<id>` or
+    `goal:<id>`, never a ticket id; `ticket` carries the same string for consumers keyed by it."""
+    import planner
+    from records import subject
+    if not goals.table_exists(con):
+        return []
     items = []
+
+    def item(rank, kind, ident, goal_id, state, need, title, detail, command, updated):
+        key = subject(kind, ident)
+        items.append((rank, {'subject': key, 'ticket': key, 'goal': goal_id, 'state': state, 'need': need,
+                             'title': title, 'detail': detail, 'command': command, 'updated': updated}))
+
+    if planner._has_table(con, 'proposals'):
+        for r in con.execute("SELECT * FROM proposals WHERE state='PROPOSED' ORDER BY id"):
+            try:
+                t = json.loads(r['ticket_json'])
+            except ValueError:
+                t = None
+            t = t if isinstance(t, dict) else {}
+            item(1, 'proposal', r['id'], r['goal_id'], r['state'], 'approve plan', t.get('title'),
+                 f'goal {r["goal_id"]}, planner run {r["run"]}: {r["rationale"]}',
+                 f'factory.py proposal approve --id {r["id"]} --reviewer "NAME" --note "..."', r['created'])
+    for g in con.execute("SELECT * FROM goals WHERE state IN ('OPEN','COMPLETE_PROPOSED') ORDER BY id"):
+        gid = g['id']
+        objective = str(json.loads(g['goal_json']).get('objective', ''))[:200]
+        if g['state'] == 'COMPLETE_PROPOSED':
+            note = None
+            for e in con.execute('SELECT details FROM events WHERE ticket_id=? ORDER BY sequence DESC',
+                                 (subject('goal', gid),)):
+                details = json.loads(e['details'])
+                if details.get('action') == 'complete_proposed':
+                    note = details.get('note')
+                    break
+            item(2, 'goal', gid, gid, g['state'], 'confirm goal complete', objective,
+                 note or 'the planner reports every acceptance criterion met',
+                 f'factory.py goal close --goal {gid} --reviewer "NAME" --note "..." '
+                 f'(or goal reopen --goal {gid} --reviewer "NAME" --note "...")', g['updated'])
+            continue
+        last = None
+        for e in con.execute('SELECT details, at FROM events WHERE ticket_id=? ORDER BY sequence DESC',
+                             (subject('goal', gid),)):
+            details = json.loads(e['details'])
+            if details.get('action') in ('planner_run', 'planner_failed'):
+                last = (details, e['at'])
+                break
+        if last and last[0].get('action') == 'planner_failed':
+            details, at = last
+            item(0, 'goal', gid, gid, g['state'], 'planner failed', objective,
+                 f'planner run {details.get("run")} failed: {details.get("error")}',
+                 f'factory.py goal show --goal {gid} (the planner waits until the goal changes; '
+                 f'goal abandon --goal {gid} --reviewer "NAME" --note "..." to stop)', at)
+    return items
+
+
+def inbox(tickets, escalations, waiting=None, notes=None, planning=()):
+    """Everything that needs a person, with the next command, most urgent first.
+
+    `planning` holds (rank, item) pairs from planning_items: goal and proposal decisions."""
+    waiting, notes = waiting or {}, notes or {}
+    items = list(planning)
     for t in tickets:
         tid, state = t['id'], t['state']
         if t.get('hold_reason') is not None:
@@ -189,6 +248,22 @@ class Autopilot:
                     'SELECT 1 FROM repair_requests WHERE ticket_id=?', (t['id'],)).fetchone())
         return tickets
 
+    def planner_actions(self):
+        """One plan step for each OPEN goal the planner may run for now (planner.eligible)."""
+        import planner
+        from records import connect
+        with connect(self.home) as con:
+            if not goals.table_exists(con):
+                return []
+            ids = [r['id'] for r in con.execute("SELECT id FROM goals WHERE state='OPEN' ORDER BY id").fetchall()]
+            return [{'action': 'plan', 'ticket': 'goal:' + gid, 'key': 'plan:' + gid,
+                     'args': ['--goal', gid, '--execute']} for gid in ids if planner.eligible(con, gid) is None]
+
+    def planning(self):
+        from records import connect
+        with connect(self.home) as con:
+            return planning_items(con)
+
     def run_preview(self):
         code, stdout, stderr = self.factory('run', '--limit', str(self.c['max_parallel']))
         if code != 0:
@@ -238,6 +313,7 @@ class Autopilot:
                                               policy_approve=self.policy_approve)
             selected, waiting, refused = self.run_preview()
             plan = [a['action'] + ' ' + a['ticket'] for a in actions] + (['run ' + ','.join(selected)] if selected else [])
+            plan += [a['action'] + ' ' + a['ticket'] for a in self.planner_actions()]
             self.journal({'event': 'plan', 'round': rnd, 'actions': plan, 'escalations': escalations,
                           'run_refused': refused})
             if not self.execute:
@@ -272,6 +348,21 @@ class Autopilot:
                 if code not in (0, 1):
                     stop = 'run refused by the controller; see journal'
                     break
+            # The planner wakes after this round's ticket work, so it sees settled outcomes. Eligibility
+            # rechecks the ledger: work in flight, pending proposals or an unchanged goal keep it asleep.
+            for action in self.planner_actions():
+                reason = self.budget_left()
+                if reason:
+                    stop = reason
+                    break
+                code = self.step(rnd, memory, action)
+                acted = True
+                # Exit 1 is a counted planner failure, shown in the inbox; anything else is a refusal.
+                if code not in (0, 1):
+                    stop = 'planner refused by the controller; see journal'
+                    break
+            if stop:
+                break
             if not acted:
                 stop = 'quiescent: nothing more can proceed without a person'
         final = self.tickets()
@@ -281,7 +372,7 @@ class Autopilot:
         memory['escalations'] = escalations
         if self.execute:
             self.save_memory(memory)
-        items = inbox(final, escalations, waiting, policy_notes(final, memory))
+        items = inbox(final, escalations, waiting, policy_notes(final, memory), self.planning())
         summary = {'event': 'stop', 'reason': stop, 'rounds': rnd, 'agent_steps': self.steps,
                    'states': {t['id']: t['state'] for t in final}, 'inbox': items}
         self.journal(summary)
@@ -306,5 +397,6 @@ def show_inbox(repo, home, c, out=print):
     _, escalations = plan_round(tickets, memory, attempt_limit=pilot.attempt_limit,
                                 can_repair=pilot.can_repair, publish=False)
     _, waiting, _ = pilot.run_preview()
-    out(json.dumps({'inbox': inbox(tickets, escalations, waiting, policy_notes(tickets, memory))}, indent=2))
+    items = inbox(tickets, escalations, waiting, policy_notes(tickets, memory), pilot.planning())
+    out(json.dumps({'inbox': items}, indent=2))
     return 0
