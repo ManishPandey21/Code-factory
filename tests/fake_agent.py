@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 
-mode, prompt_path, result_path, event_dir = sys.argv[1:]
+mode, prompt_path, result_path, event_dir = sys.argv[1:5]  # bridge grants may follow
 prompt = Path(prompt_path).read_text(encoding='utf-8')
 ticket = json.JSONDecoder().raw_decode(prompt[prompt.index('{'):])[0]
 tid = ticket['id']

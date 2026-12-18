@@ -125,8 +125,8 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
             with VERIFY_LOCK:
                 evidence = cold_checks(checkout, logs / ('cold-' + lens), c, ticket, base, head, selected_checks)
             result = logs / ('review-' + lens + '-result.json')
-            prompt = reviewer_prompt(head, base, lens, policy, result, ticket, evidence)
             reviewer_spec = reviewer_spec_for(c, ticket, lens)
+            prompt = reviewer_prompt(head, base, lens, policy, result, ticket, evidence, reviewer_spec)
             run_agent(reviewer_spec, checkout, logs / ('review-' + lens + '-prompt.txt'), result,
                       logs / ('review-' + lens + '.log'), c['timeout_seconds'], prompt)
             reviewer_routing = routing_evidence(result, reviewer_spec)
@@ -158,8 +158,8 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
             checkout = Path(str(review_work) + '-risk')
             clone_candidate(repo, checkout, head, base)
             result = logs / 'risk-result.json'
-            prompt = risk_prompt(head, base, result, ticket, files)
             spec = c['commands']['risk_assessor']
+            prompt = risk_prompt(head, base, result, ticket, files, spec)
             run_agent(spec, checkout, logs / 'risk-prompt.txt', result, logs / 'risk.log', c['timeout_seconds'], prompt)
             risk = review_policy.assess(policy, json.loads(result.read_text(encoding='utf-8')), files, head, base, ticket['role'] == 'critical')
             routing = routing_evidence(result, spec)

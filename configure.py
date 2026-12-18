@@ -5,6 +5,11 @@ Every agent role gets a pinned model id and an explicit effort, and runs with
 ``--strict-routing`` (no alias, no fallback, served-model check, routing evidence). Builders are
 routed by ticket risk/complexity (builder_routine / builder_complex / builder_critical); critical
 tickets may escalate either reviewer lens. Override any role with ``--route ROLE=PROVIDER:MODEL:EFFORT``.
+
+Each agent also gets its role skill from ``skills/`` (backend/frontend builder and tester for builders,
+QA reviewer for reviewers and the risk assessor). Builders get read-only access to their skill folders
+and may run only the granted shell commands: ``--builder-command`` prefixes (default: test runners
+derived from the project's checks) plus read-only git.
 """
 import argparse
 import json
@@ -14,6 +19,8 @@ from pathlib import Path
 import sys
 
 from skill_inventory import builder_skills
+from agent_skills import (BUILDER_ROLE_SKILLS, GIT_READ_COMMANDS, REVIEWER_ROLE_SKILLS, default_builder_commands,
+                          role_skills, safe_command)
 
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 CODEX_EFFORTS = ('low', 'medium', 'high')
@@ -39,7 +46,9 @@ def parse_route(text):
     return role, (provider, model, effort)
 
 
-def mapping(bridge, skill, role, provider, model, effort):
+def mapping(bridge, skill, role, provider, model, effort, helpers=None, commands=()):
+    """One agent command. Builders get the primary/helper/role skills, read-only access to those
+    skill folders and the granted shell commands; reviewers get the reviewer skill and no shell."""
     mode = 'builder' if role.startswith('builder') else 'reviewer'
     d = {'argv': [sys.executable, str(bridge), '--provider', provider, '--mode', mode, '--model', '{model}',
                   '--effort', effort, '--strict-routing', '--prompt-file', '{prompt_file}',
@@ -47,6 +56,16 @@ def mapping(bridge, skill, role, provider, model, effort):
          'stdin_prompt': False, 'model': model, 'effort': effort, 'provider': provider}
     if mode == 'builder':
         d['primary_skill'] = str(skill)
+        if helpers:
+            d['support_skills'] = dict(helpers)
+        d['role_skills'] = role_skills(BUILDER_ROLE_SKILLS)
+        folders = [str(Path(skill).parent)] + [str(Path(h).parent) for h in (helpers or {}).values()]
+        for folder in dict.fromkeys(folders):
+            d['argv'] += ['--read-dir', folder]
+        for prefix in commands:
+            d['argv'] += ['--allow-command', prefix]
+    else:
+        d['role_skills'] = role_skills(REVIEWER_ROLE_SKILLS)
     return d
 
 
@@ -62,8 +81,14 @@ def main(argv=None):
     p.add_argument('--egm', action='store_true', help='require approved EGM handoffs for every ticket')
     p.add_argument('--route', action='append', type=parse_route, default=[],
                    help='override one role, e.g. builder_routine=codex:gpt-6.1-sol:medium (repeatable)')
+    p.add_argument('--builder-command', action='append', default=[], metavar='PREFIX',
+                   help='shell command prefix builders may run, e.g. "python3 -m pytest" (repeatable); '
+                        'default: test runners derived from the project checks. Read-only git is always granted')
     p.add_argument('--apply', action='store_true')
     a = p.parse_args(argv)
+    for prefix in a.builder_command:
+        if not safe_command(prefix):
+            p.error(f'--builder-command {prefix!r} must be plain words, without shell operators, quotes or globs')
     helpers = {}
     inventory = None
     if a.skills_inventory:
@@ -107,10 +132,13 @@ def main(argv=None):
         p.error('Choose explicit --provider/--model or --route for every role; missing: ' + ', '.join(sorted(missing)))
     if a.egm:
         c['workflow'] = 'egm'
-    commands = {role: mapping(bridge, skill, role, *routes[role]) for role in roles}
-    for role, spec in commands.items():
-        if role.startswith('builder') and helpers:
-            spec['support_skills'] = dict(helpers)
+    shell = list(dict.fromkeys((a.builder_command or default_builder_commands(c.get('checks'))) +
+                               list(GIT_READ_COMMANDS)))
+    try:
+        commands = {role: mapping(bridge, skill, role, *routes[role], helpers=helpers, commands=shell)
+                    for role in roles}
+    except (OSError, ValueError) as exc:
+        p.error(str(exc))
     if inventory is not None:
         c['skill_inventory'] = inventory
     else:

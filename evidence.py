@@ -49,7 +49,7 @@ def toolchain_identity(c):
         skill = spec.get('primary_skill')
         if skill and Path(skill).is_file():
             path = Path(skill).resolve();files[str(path)] = sha_file(path)
-        for helper in spec.get('support_skills', {}).values():
+        for helper in list(spec.get('support_skills', {}).values()) + list(spec.get('role_skills', {}).values()):
             files.update(skill_files(helper))
     return files
 
