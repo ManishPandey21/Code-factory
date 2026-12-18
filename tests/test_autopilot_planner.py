@@ -246,6 +246,43 @@ class AutopilotPlannerTests(unittest.TestCase):
             goals.set_goal_state(con, 'G', 'ABANDONED', reviewer='ann', note='stop')
         self.cli('goal', 'replan', '--goal', 'G', '--reviewer', 'ann', '--note', 'n', code=2)
 
+    def test_abandoned_or_closed_goal_proposals_stop_asking_for_approval(self):
+        self.add_goal()
+        self.pilot('--execute')
+        self.assertEqual({p['state'] for p in self.proposals().values()}, {'PROPOSED'})
+        reply = json.loads(self.cli('goal', 'abandon', '--goal', 'G', '--reviewer', 'ann', '--note', 'wrong plan').stdout)
+        self.assertEqual(reply['invalidated'], ['G-A', 'G-B'])
+        self.assertEqual({(p['state'], p['reason']) for p in self.proposals().values()}, {('INVALID', 'goal abandoned')})
+        with self.db() as con:
+            events = [json.loads(r['details']) for r in con.execute(
+                "SELECT details FROM events WHERE ticket_id='proposal:G-A' ORDER BY sequence")]
+        self.assertEqual(events[-1], {'action': 'invalidate', 'goal': 'G', 'reason': 'goal abandoned'})
+        # A proposal left PROPOSED under a goal that no longer plans (an older ledger) is not offered either.
+        self.add_goal('H', objective='PROPOSE_CHAIN', paths=['src'])
+        self.cli('plan', '--goal', 'H', '--execute')
+        with self.db() as con:
+            con.execute("UPDATE goals SET state='CLOSED' WHERE id='H'")
+        listed = json.loads(self.cli('inbox').stdout)['inbox']
+        self.assertFalse([i for i in listed if i.get('need') == 'approve plan'])
+        self.assertFalse([i for i in control_plane_api.queue(self.home_dir, self.repo)['items'] if i.get('need') == 'approve plan'])
+        self.assertEqual(control_plane_api.graph(self.home_dir, self.repo)['proposals'], [])
+        self.cli('proposal', 'approve', '--id', 'G-A', '--reviewer', 'ann', '--note', 'n', code=2)
+        self.assertTrue(json.loads(self.cli('ledger-verify').stdout)['ok'])
+
+    def test_closing_goal_invalidates_its_pending_proposals(self):
+        self.add_goal(objective='COMPLETE')
+        self.add_ticket(ticket('G-1', ['src/a.py']))
+        with self.db() as con:
+            con.execute("UPDATE tickets SET state='MERGED'")
+        self.cli('plan', '--goal', 'G', '--execute')
+        self.assertEqual(self.goal_row()['state'], 'COMPLETE_PROPOSED')
+        with self.db() as con:  # a proposal still pending when the owner closes the goal
+            con.execute("INSERT INTO proposals(id,goal_id,run,ticket_json,rationale,derived_from,state,created) "
+                        "VALUES('G-LATE','G',1,'{}','r','[]','PROPOSED',0)")
+        reply = json.loads(self.cli('goal', 'close', '--goal', 'G', '--reviewer', 'ann', '--note', 'done').stdout)
+        self.assertEqual(reply['invalidated'], ['G-LATE'])
+        self.assertEqual(self.proposals()['G-LATE']['reason'], 'goal closed')
+
     def test_lateral_chain_end_to_end(self):
         self.add_goal()
         self.pilot('--execute')

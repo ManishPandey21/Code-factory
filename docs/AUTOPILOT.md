@@ -93,6 +93,10 @@ python factory.py goal close  --repo /path/to/project --goal G --reviewer "NAME"
 python factory.py goal reopen --repo /path/to/project --goal G --reviewer "NAME" --note "..."
 ```
 
+Closing or abandoning a goal (`goal abandon`, from OPEN or COMPLETE_PROPOSED) marks
+its pending proposals INVALID with the reason "goal closed" or "goal abandoned", so
+they no longer ask for a decision. Its tickets stay as they are.
+
 A planner run that fails (timeout, crash, output that is not JSON or exceeds 64 KB,
 an unreadable planner skill) shows in the inbox as **planner failed** and is not
 retried until the goal changes. A goal can also stall after a run that worked: every

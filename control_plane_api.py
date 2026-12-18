@@ -475,7 +475,8 @@ def graph(home, repo=None):
     with _ledger(home) as con:
         rows = _rows(con)
         goal_rows = [dict(r) for r in con.execute('SELECT * FROM goals ORDER BY created, id')] if _table(con, 'goals') else []
-        pending = [p for g in goal_rows for p in _goal_proposals(con, g['id']) if p['state'] == 'PROPOSED']
+        pending = [p for g in goal_rows if g['state'] == 'OPEN'
+                   for p in _goal_proposals(con, g['id']) if p['state'] == 'PROPOSED']
     waiting_on_human = {i['ticket']: i for i in queue(home, repo)['items']}
     states = {r['id']: r['state'] for r in rows}
     try:

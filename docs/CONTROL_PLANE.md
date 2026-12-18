@@ -96,7 +96,7 @@ app/layout.tsx
       ├─ GoalGateDetail (proposal:<id> and goal:<id> items, useGoal → /api/goal)
       │  ├─ why it waits · goal (objective, AC, paths, planner runs, tickets) · exact commands
       │  ├─ proposal: proposed ticket · rationale + derived_from links · tickets it replaces · ticket JSON
-      │  └─ action bar: Approve plan · Reject with note | Close goal · Reopen · Abandon → DecisionDialog
+      │  └─ action bar: Approve plan · Reject with note | Close goal · Reopen · Replan · Abandon → DecisionDialog
       └─ GateDetail (per ticket, useTicket)
          ├─ header (id, title, state, head, draft PR link)
          ├─ JustificationPane (left: why it waits, intent + AC, review lenses + findings,

@@ -119,7 +119,8 @@ def planning_items(con, c=None):
                              'title': title, 'detail': detail, 'command': command, 'updated': updated}))
 
     if planner._has_table(con, 'proposals'):
-        for r in con.execute("SELECT * FROM proposals WHERE state='PROPOSED' ORDER BY id"):
+        for r in con.execute("SELECT p.* FROM proposals p JOIN goals g ON g.id=p.goal_id "
+                             "WHERE p.state='PROPOSED' AND g.state='OPEN' ORDER BY p.id"):
             try:
                 t = json.loads(r['ticket_json'])
             except ValueError:

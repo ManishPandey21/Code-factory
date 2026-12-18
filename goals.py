@@ -82,9 +82,19 @@ def set_goal_state(con, goal_id, state, reviewer=None, note=None):
     note = (note or '').strip() or None
     if action in PERSON_ACTIONS and not (reviewer and note):
         raise FactoryError(f'{action} requires a nonempty reviewer and note')
-    con.execute('UPDATE goals SET state=?,updated=? WHERE id=?', (state, time.time(), goal_id))
+    now = time.time()
+    con.execute('UPDATE goals SET state=?,updated=? WHERE id=?', (state, now, goal_id))
     record(con, subject('goal', goal_id), state, {'action': action, 'reviewer': reviewer, 'note': note})
-    return {'id': goal_id, 'state': state}
+    invalidated = []
+    if state in ('ABANDONED', 'CLOSED') and con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='proposals'").fetchone():
+        # Pending proposals of a goal that no longer plans can never be approved; they stop asking for a decision.
+        reason = f'goal {state.lower()}'
+        for r in con.execute("SELECT id FROM proposals WHERE goal_id=? AND state='PROPOSED' ORDER BY id", (goal_id,)).fetchall():
+            con.execute("UPDATE proposals SET state='INVALID', reason=?, decided=? WHERE id=?", (reason, now, r['id']))
+            record(con, subject('proposal', r['id']), 'INVALID', {'action': 'invalidate', 'goal': goal_id, 'reason': reason})
+            invalidated.append(r['id'])
+    return {'id': goal_id, 'state': state, **({'invalidated': invalidated} if invalidated else {})}
 
 
 def replan_goal(con, goal_id, reviewer, note, extra_runs=0):

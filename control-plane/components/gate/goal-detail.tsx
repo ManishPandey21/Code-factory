@@ -42,7 +42,7 @@ const DECISION: Record<Decision, { title: string; body: string; note: string }> 
   },
   abandon: {
     title: 'Abandon goal',
-    body: 'Stops planning for this goal. Its tickets stay as they are.',
+    body: 'Stops planning for this goal. Its tickets stay as they are; its pending proposals become INVALID ("goal abandoned") and leave the queue.',
     note: 'Why abandon?',
   },
 };
