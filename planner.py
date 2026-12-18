@@ -31,6 +31,7 @@ MAX_GOAL_TEXT = 2000
 MAX_ERROR_CHARS = 500
 TICKET_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
 CLOSED_TICKET_STATES = ('MERGED', 'REJECTED')
+IN_FLIGHT = ('RUNNING', 'REVIEWING')
 
 
 def _has_table(con, name):
@@ -61,7 +62,9 @@ def goal_digest(con, goal_id) -> str:
     """What the planner has seen: goal tickets and states, assets and status, exploration ids,
     proposals other than INVALID ones (an invalid answer must not wake the planner again), and the
     goal's state and number of reopens (a reopened goal wakes the planner with the owner's note)."""
-    tickets = sorted([row['id'], row['state']] for row, _ in _goal_tickets(con, goal_id))
+    # Work in flight reads as PENDING: only settled outcomes change what the planner would see.
+    tickets = sorted([row['id'], 'PENDING' if row['state'] in IN_FLIGHT else row['state']]
+                     for row, _ in _goal_tickets(con, goal_id))
     assets, exploration, proposals = [], [], []
     if _has_table(con, 'assets'):
         assets = [[r['id'], r['status']] for r in con.execute('SELECT id, status FROM assets WHERE goal_id=? ORDER BY id',
@@ -87,6 +90,9 @@ def eligible(con, goal_id) -> str | None:
         return f'Unknown goal: {goal_id}'
     if row['state'] != 'OPEN':
         return f'Goal {goal_id} is {row["state"]}; the planner runs only for OPEN goals'
+    flying = [r['id'] for r, _ in _goal_tickets(con, goal_id) if r['state'] in IN_FLIGHT]
+    if flying:
+        return 'goal work in flight: ' + ', '.join(flying)
     limit = json.loads(row['goal_json']).get('max_planner_runs', 6)
     if row['planner_runs'] >= limit:
         return f'Planner budget spent: {row["planner_runs"]} of {limit} runs used'
@@ -325,7 +331,7 @@ def check_proposals(con, goal: dict, result: dict) -> tuple[list[dict], list[dic
 
     invalidate_dependents()
     limit = goal.get('max_tickets', 8)
-    count = sum(1 for row, t in tickets.values() if t.get('goal') == goal_id and row['state'] != 'REJECTED')
+    count = sum(1 for _, t in tickets.values() if t.get('goal') == goal_id)  # every goal ticket, whatever its state
     count += sum(1 for p in stored if p['goal_id'] == goal_id and p['state'] == 'PROPOSED')
     for item in items:
         if item['reason'] is None:

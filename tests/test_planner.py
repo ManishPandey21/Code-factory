@@ -85,7 +85,8 @@ class PlannerUnitTests(unittest.TestCase):
             proposal(ticket('G-OVER', ['src/c.py'])),
         )
         reasons = {p['id']: p['reason'] for p in invalid}
-        self.assertEqual([p['id'] for p in valid], ['G-OK1', 'G-OK2'])
+        # G-1 and the REJECTED G-R both use a slot of max_tickets 3, so only G-OK1 fits.
+        self.assertEqual([p['id'] for p in valid], ['G-OK1'])
         self.assertIn('outside', reasons['G-OUT'])
         self.assertIn('goal', reasons['G-OTHER'])
         self.assertIn('Duplicate of ticket G-1', reasons['G-DUP'])
@@ -94,11 +95,12 @@ class PlannerUnitTests(unittest.TestCase):
         self.assertIn('BLOCKED or REJECTED', reasons['G-SUP'])
         self.assertEqual(reasons['G-ONREJ'], 'depends on rejected ticket G-R')
         self.assertTrue(reasons['G-BAD'])
+        self.assertIn('max_tickets', reasons['G-OK2'])
         self.assertIn('max_tickets', reasons['G-OVER'])
         rows = self.stored()
         for pid, reason in reasons.items():
             self.assertEqual((rows[pid]['state'], rows[pid]['reason']), ('INVALID', reason))
-        self.assertEqual({rows[p]['state'] for p in ('G-OK1', 'G-OK2')}, {'PROPOSED'})
+        self.assertEqual(rows['G-OK1']['state'], 'PROPOSED')
         with records.connect(self.home) as con:
             events = {r['ticket_id'] for r in con.execute("SELECT ticket_id FROM events WHERE ticket_id LIKE 'proposal:%'")}
         self.assertEqual(events, {'proposal:' + p for p in rows if p != 'G-OLD'})
@@ -160,6 +162,20 @@ class PlannerUnitTests(unittest.TestCase):
             self.assertIsNone(planner.eligible(con, 'G'))
             goals.set_goal_state(con, 'G', 'ABANDONED', 'Ann', 'stop')
             self.assertIn('ABANDONED', planner.eligible(con, 'G'))
+
+    def test_work_in_flight_blocks_planner_and_does_not_change_digest(self):
+        self.add(ticket('G-1', ['src/one.py']))
+        with records.connect(self.home) as con:
+            pending = planner.goal_digest(con, 'G')
+            con.execute("UPDATE tickets SET state='RUNNING'")
+            self.assertEqual(planner.goal_digest(con, 'G'), pending)
+            self.assertEqual(planner.eligible(con, 'G'), 'goal work in flight: G-1')
+            con.execute("UPDATE tickets SET state='REVIEWING'")
+            self.assertEqual(planner.goal_digest(con, 'G'), pending)
+            self.assertEqual(planner.eligible(con, 'G'), 'goal work in flight: G-1')
+            con.execute("UPDATE tickets SET state='READY'")
+            self.assertNotEqual(planner.goal_digest(con, 'G'), pending)
+            self.assertIsNone(planner.eligible(con, 'G'))
 
     def test_prompt_puts_goal_json_first_and_fences_and_caps_text(self):
         goal = dict(self.goal, objective='O' * 5000 + ' END-OF-OBJECTIVE', acceptance=['A' * 3000])
