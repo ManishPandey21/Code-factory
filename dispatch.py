@@ -90,7 +90,7 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
         with GIT_LOCK:
             git(repo, 'worktree', 'add', '-b', branch, str(work), base)
         builder_spec = c['commands'][builder_key(c, ticket)]
-        prompt = builder_prompt(c, ticket, previous, home, repair, builder_spec)
+        prompt = builder_prompt(c, ticket, previous, home, repair, builder_spec, repo=repo)
         run_agent(builder_spec, work, logs / 'builder-prompt.txt', logs / 'builder-result.json',
                   logs / 'builder.log', c['timeout_seconds'], prompt)
         builder_routing = routing_evidence(logs / 'builder-result.json', builder_spec)
