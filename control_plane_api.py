@@ -349,6 +349,8 @@ def _ticket_errors(con, ids):
     return out
 
 
+# A row id the planner may name: ASCII digits that fit SQLite's 64-bit INTEGER. Anything else reads as not found.
+ROW_ID = re.compile(r'[0-9]{1,18}')
 DERIVED_COLUMNS = {
     'asset': ('assets', ('id', 'goal_id', 'ticket_id', 'kind', 'name', 'path', 'source', 'status')),
     'exploration': ('exploration', ('id', 'goal_id', 'ticket_id', 'attempt', 'outcome', 'verdict', 'fingerprint', 'summary')),
@@ -364,7 +366,7 @@ def _derived(con, refs):
         kind, sep, ident = text.partition(':')
         entry = {'ref': text, 'kind': kind if sep else None, 'id': ident if sep else text, 'found': False, 'record': None}
         row = None
-        if sep and kind in DERIVED_COLUMNS and ident.isdigit() and _table(con, DERIVED_COLUMNS[kind][0]):
+        if sep and kind in DERIVED_COLUMNS and ROW_ID.fullmatch(ident) and _table(con, DERIVED_COLUMNS[kind][0]):
             table, columns = DERIVED_COLUMNS[kind]
             row = con.execute(f'SELECT {", ".join(columns)} FROM {table} WHERE id=?', (int(ident),)).fetchone()
             row = dict(row) if row is not None else None

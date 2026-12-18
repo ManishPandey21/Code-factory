@@ -367,14 +367,15 @@ class GoalConsole(unittest.TestCase):
                                 "summary,at) VALUES('G','X',2,'abc','BLOCKED','CHANGES_REQUIRED','fp1',"
                                 "'<b>rounding</b> failed',1)").lastrowid
             refs = [f'asset:{asset}', f'exploration:{tried}', 'ticket:X', 'asset:999', 'exploration:x1', 'ticket:NOPE',
-                    'commit:abc', 7]
+                    'commit:abc', 7, 'asset:\u00b2', 'exploration:' + '9' * 20, 'asset:\u0661']
             con.execute("UPDATE proposals SET derived_from=? WHERE id='G-A'", (json.dumps(refs),))
         con.close()
         before = self.states()
         detail = api.goal_detail(self.home_dir, self.repo, 'G')
         derived = {d['ref']: d for d in {x['id']: x for x in detail['proposals']}['G-A']['derived']}
         self.assertEqual(list(derived), ['asset:%d' % asset, 'exploration:%d' % tried, 'ticket:X', 'asset:999',
-                                         'exploration:x1', 'ticket:NOPE', 'commit:abc', '7'])
+                                         'exploration:x1', 'ticket:NOPE', 'commit:abc', '7', 'asset:\u00b2',
+                                         'exploration:' + '9' * 20, 'asset:\u0661'])
         self.assertEqual(derived[f'asset:{asset}'], {
             'ref': f'asset:{asset}', 'kind': 'asset', 'id': str(asset), 'found': True,
             'record': {'id': asset, 'goal_id': 'G', 'ticket_id': 'X', 'kind': 'symbol', 'name': 'price',
@@ -384,7 +385,8 @@ class GoalConsole(unittest.TestCase):
             'verdict': 'CHANGES_REQUIRED', 'fingerprint': 'fp1', 'summary': '<b>rounding</b> failed'})
         self.assertEqual(derived['ticket:X']['record'],
                          {'id': 'X', 'title': 'Implement fixture', 'state': 'PENDING', 'goal': None})
-        for ref in ('asset:999', 'exploration:x1', 'ticket:NOPE', 'commit:abc', '7'):
+        for ref in ('asset:999', 'exploration:x1', 'ticket:NOPE', 'commit:abc', '7', 'asset:\u00b2',
+                    'exploration:' + '9' * 20, 'asset:\u0661'):
             self.assertEqual((derived[ref]['found'], derived[ref]['record']), (False, None), ref)
         self.assertEqual(derived['commit:abc']['kind'], 'commit')
         self.assertEqual({x['id']: x for x in detail['proposals']}['G-B']['derived'], [])
