@@ -49,7 +49,7 @@ class GoalTests(unittest.TestCase):
         shown = json.loads(self.goal('show', '--goal', 'G1').stdout)
         self.assertEqual(shown['state'], 'OPEN')
         self.assertEqual(shown['goal']['max_tickets'], 8)
-        self.assertEqual(shown['goal']['max_planner_runs'], 16)
+        self.assertEqual(shown['goal']['max_planner_runs'], 8)
         self.assertEqual(shown['planner_runs'], 0)
         self.goal('add', '--file', self.goal_file(), code=2)  # duplicate id
         self.goal('show', '--goal', 'nope', code=2)

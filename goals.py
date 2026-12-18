@@ -15,8 +15,8 @@ ALLOWED_MOVES = {
     ('COMPLETE_PROPOSED', 'ABANDONED'): 'abandon',
 }
 PERSON_ACTIONS = ('close', 'abandon', 'reopen')
-# About two planner runs per ticket of the default max_tickets (8): one when it is proposed, one when it settles.
-DEFAULT_PLANNER_RUNS = 16
+# Each run is paid; the owner raises it per goal (goal.json, or goal replan --extra-runs N).
+DEFAULT_PLANNER_RUNS = 8
 
 
 def _budget(g, key, default):

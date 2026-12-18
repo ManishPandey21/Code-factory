@@ -56,7 +56,7 @@ python factory.py goal add --repo /path/to/project --file goal.json
 
 ```json
 {"id": "PRICE", "objective": "Checkout pricing with discounts and receipts",
- "acceptance": ["..."], "paths": ["pricing", "tests"], "max_tickets": 8, "max_planner_runs": 16}
+ "acceptance": ["..."], "paths": ["pricing", "tests"], "max_tickets": 8, "max_planner_runs": 8}
 ```
 
 Each round, autopilot computes a digest of the goal's records (ticket ids and
@@ -71,8 +71,8 @@ fails. `factory.py plan --goal G --execute` runs it by hand under the same check
 Expect about two runs per ticket at most: one that proposes it and one after the
 approved work it belongs to has settled (merged, blocked or rejected, or verified
 with nothing else approved waiting). A chain of three tickets approved at once
-costs about four runs. The default `max_planner_runs` is 16, two per ticket of the
-default `max_tickets` (8).
+costs about four runs. The default `max_planner_runs` is 8; raise it per goal in
+goal.json, or later with `goal replan --extra-runs N`.
 
 The planner only proposes. Each proposal waits in `inbox` and in the console's
 Human Gate as **approve plan**, until you decide:
