@@ -18,8 +18,12 @@ python factory.py inbox --repo /path/to/project                 # what needs a p
 
 1. Reads `status`.
 2. **Publishes** READY candidates without a PR (only with `--publish`; draft only).
-3. **Repairs** a BLOCKED candidate whose recorded review says `CHANGES_REQUIRED`,
-   when `repair_policy` is configured. One repair per exact candidate head.
+3. **Never repairs review findings itself.** With `repair_policy.auto`, the `run`
+   step repairs findings that the deterministic classifier finds all routine (lint,
+   imports, test naming, formatting); see
+   [ASSURANCE_OPERATIONS.md](ASSURANCE_OPERATIONS.md#automatic-repair-of-routine-findings).
+   Any other BLOCKED candidate with a CHANGES_REQUIRED review goes to the inbox with
+   the classifier's reason and the exact `repair` (or `retry`) command.
 4. **Retries** any other BLOCKED ticket once per distinct failure.
 5. **Runs** whatever `run` would select (dependencies merged, no path overlap,
    at most `max_parallel`).
@@ -92,8 +96,8 @@ Under the Git common directory's `infra-factory/autopilot/`:
 ## Typical minimum-intervention day
 
 1. Coordinator session writes tickets and `add`s them.
-2. `autopilot --execute --publish` builds, verifies, repairs and opens draft PRs for
-   every independent ticket.
+2. `autopilot --execute --publish` builds, verifies, repairs routine findings and
+   opens draft PRs for every independent ticket.
 3. You read the inbox: merge the drafts you accept, answer risk gates with
    `approve`, diagnose escalations.
 4. `autopilot --execute --publish` again: dependents of what you merged now run.

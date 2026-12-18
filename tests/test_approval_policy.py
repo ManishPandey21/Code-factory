@@ -58,8 +58,8 @@ class PolicyIntegration(unittest.TestCase):
     states = test_factory.FactoryTests.states
     configure = test_assurance.AssuranceTests.configure
 
-    def configure_policy(self, **overrides):
-        self.configure()
+    def configure_policy(self, auto=False, **overrides):
+        self.configure(auto=auto)
         c = json.loads(self.cfg.read_text(encoding='utf-8'))
         risk = c['review_policy']['risk']
         risk['human_review_levels'] = ['medium', 'high', 'critical']
@@ -101,7 +101,7 @@ class PolicyIntegration(unittest.TestCase):
         self.assertIn('excluded by the policy', details['C'])
 
     def test_repaired_candidate_is_left_for_a_person(self):
-        self.configure_policy(); self.add('B', title='REPAIR')
+        self.configure_policy(auto=True); self.add('B', title='REPAIR LINT')
         stop = self.pilot()
         row = self.states()['B']
         self.assertEqual((row['state'], row['attempts']), ('AWAITING_HUMAN', 2))

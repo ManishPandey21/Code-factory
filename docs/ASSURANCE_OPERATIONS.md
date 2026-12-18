@@ -105,9 +105,57 @@ worktree from the original base, provides the previous candidate and findings as
 data, and reruns all checks, selected reviews and risk assessment. Failed or
 interrupted attempts count; replacement tickets inherit history. `max_repairs`
 limits total attempts to `1 + max_repairs`, also capped at three, so ordinary
-retries consume the same budget. It stops on failure, success or human review;
-there is no unattended loop or automatic publication. Holds and overlapping
+retries consume the same budget. An explicit repair stops on failure, success or
+human review. Automatic repair (below) is the only loop, and it is bounded by
+the same budget. Nothing is ever published automatically. Holds and overlapping
 reserved paths prevent repair. The retained prior worktree must still be clean.
+
+### Automatic repair of routine findings
+
+Opt in by adding an `auto` section to `repair_policy`:
+
+```json
+"repair_policy": {
+  "max_repairs": 2,
+  "auto": {"categories": ["lint", "imports", "test_naming", "formatting"]}
+}
+```
+
+After `run --execute` finishes its tickets, each BLOCKED ticket with a recorded
+CHANGES_REQUIRED review is passed to a deterministic classifier in `repair.py`.
+No model is asked. The classifier reads the text of every finding and allows an
+automatic repair only when all of these hold:
+
+- the ticket is not `critical`, and no lens is INCONCLUSIVE;
+- only the `standards` or `spec` lens raised findings (any specialist lens, such
+  as security, means a human);
+- the risk level, if assessed, is below high and the risk assessor itself did not ask
+  for a human (a level in `human_review_levels` alone does not block: the repaired
+  candidate still waits at that gate);
+- there are 1–20 findings, each nonempty and at most 1,000 characters;
+- every finding matches an enabled category pattern (`AUTO_CATEGORIES`) and no
+  finding matches a judgement pattern (`HUMAN_REQUIRED`: security, auth, secrets,
+  spec, acceptance, design, architecture, drift, migration, schema, behavior,
+  bug, regression, coverage, compatibility and similar words).
+
+Any doubt sends the ticket to a human, as before. The patterns are deliberately
+conservative: a finding that mentions a path such as `auth/` or `spec/` is not
+automatic. Reviewer findings are model output, so the classifier is a filter,
+not proof; what keeps an automatic repair safe is that its candidate passes
+every check, review lens and risk gate again from scratch.
+
+An accepted repair uses the same path as `repair --source review --execute`: the
+same receipt, one claim per candidate, and one attempt from the shared budget.
+The difference is the start point and prompt: the controller restores the
+verified prior candidate into the fresh worktree and asks the routine builder to
+correct only the classified findings. Each refusal is recorded as an
+`auto_repair_skipped` event with its reason. Automatic repair loops until the
+ticket is no longer BLOCKED, a finding needs a human, the same findings come back
+after a repair (compared after removing SHAs, paths and numbers), or the budget is
+spent. `autopilot` relies on this: it never starts a repair itself, and lists every
+other ticket with review findings in its inbox.
+It never approves, publishes or merges. Check failures that produce no review
+(for example a failing lint check) are not classified; they block as before.
 
 A repaired candidate gets a new branch. An existing draft remains historical;
 this version does not update/force-push it. Explicitly publish the newly reviewed

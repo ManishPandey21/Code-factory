@@ -160,7 +160,8 @@ def queue(home, repo=None):
                 'SELECT 1 FROM repair_requests WHERE ticket_id=?', (row['id'],)).fetchone())
     memory = _memory(home)
     _, escalations = plan_round(rows, json.loads(json.dumps(memory)), attempt_limit=attempt_limit(c),
-                                can_repair=c.get('repair_policy') is not None, publish=False)
+                                can_repair=c.get('repair_policy') is not None, publish=False,
+                                auto_policy=(c.get('repair_policy') or {}).get('auto'))
     by_id = {r['id']: r for r in rows}
     items = []
     for item in inbox(rows, escalations, {}, policy_notes(rows, memory)):
@@ -329,7 +330,7 @@ def graph(home, repo=None):
             holder = {'kind': 'controller', 'key': 'controller',
                       'reason': 'waits for merge of ' + ', '.join(unmet) if unmet else 'ready to dispatch'}
         elif state in ('BLOCKED', 'READY'):
-            holder = {'kind': 'autopilot', 'key': 'autopilot', 'reason': 'retry or repair' if state == 'BLOCKED' else 'publish'}
+            holder = {'kind': 'autopilot', 'key': 'autopilot', 'reason': 'retry' if state == 'BLOCKED' else 'publish'}
         else:
             holder = None
         verdicts = {lens: v.get('verdict') for lens, v in (review.get('lenses') or {}).items()}

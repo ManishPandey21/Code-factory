@@ -10,6 +10,9 @@
 - Let a negative control fail tests the candidate added. Every declared test must still fail; an extra failure is accepted only when that test is absent from the base inventory, which the controller produces from a fresh base clone and keeps as hashed evidence (`base_report`) so publication re-checks it without rerunning. Before, a builder whose new tests correctly caught the injected defect was blocked.
 - Tell reviewers that PASS requires an empty `findings` array and accept an optional `notes` array of strings for non-blocking remarks. Real reviewers passed with nits in `findings`, which the controller rightly refused, but the prompt never stated the rule.
 - Record the ARTEX security audit, architecture notes and adoption map in docs/ARTEX_REVIEW.md.
+- Breaking for `autopilot`: it no longer starts repairs itself. Routine review findings are repaired by `run` under `repair_policy.auto`; every other ticket with review findings goes to the inbox with the classifier's reason and the exact command. Projects that relied on autopilot repairing any finding must add `repair_policy.auto` or repair by hand.
+- Add opt-in `repair_policy.auto`: `run` repairs reviews whose findings a deterministic classifier finds all routine (lint, imports, test naming, formatting), within the existing attempt budget; anything else still blocks for a human.
+- Add docs/AGENT_FLOW.md describing how work is divided between agents, with a flowchart.
 - Record minimal local invocation start/finish events without changing authorization or verification.
 
 - Require named test evidence, acceptance-to-test references, and isolated negative controls.

@@ -27,11 +27,12 @@ class AssuranceTests(unittest.TestCase):
     add = FactoryTests.add
     states = FactoryTests.states
 
-    def configure(self, risk=True, github=False):
+    def configure(self, risk=True, github=False, auto=False):
         c = json.loads(self.cfg.read_text(encoding='utf-8'))
         c['review_policy'] = copy.deepcopy(POLICY)
         if not risk: c['review_policy'].pop('risk')
         c['repair_policy'] = {'max_repairs': 2}
+        if auto: c['repair_policy']['auto'] = {'categories': ['lint', 'imports', 'test_naming', 'formatting']}
         if github: c['repair_policy']['github'] = {'repository': 'owner/repo', 'workflow_ids': [8]}
         def spec(mode):
             return {'argv': [sys.executable, str(ROOT/'tests/assurance_agent.py'), mode, '{prompt_file}',
@@ -166,6 +167,66 @@ class AssuranceTests(unittest.TestCase):
         receipt=next(e for e in events if e.get('action')=='repair')
         self.assertEqual(factory.sha_file(receipt['receipt']),receipt['sha256'])
 
+    def ledger_events(self, action):
+        repo, home = factory.locations(self.repo)
+        with factory.connect(home) as con:
+            details = [json.loads(r[0]) for r in con.execute('SELECT details FROM events ORDER BY sequence')]
+        return [d for d in details if d.get('action') == action]
+
+    def test_auto_repair_fixes_routine_finding_without_operator(self):
+        self.configure(auto=True);self.add('B',title='REPAIR LINT')
+        self.cli('run','--execute')
+        row=self.states()['B']
+        self.assertEqual(row['state'],'READY');self.assertEqual(row['attempts'],2)
+        repairs=self.ledger_events('repair')
+        self.assertEqual(len(repairs),1);self.assertEqual(repairs[0]['mode'],'auto')
+        self.assertEqual(repairs[0]['categories'],['imports','lint'])
+        receipt=json.loads(Path(repairs[0]['receipt']).read_text(encoding='utf-8'))
+        self.assertEqual(receipt['evidence']['findings'][0]['findings'][0]['message'],'ruff F401: unused import os')
+
+    def test_auto_repair_stops_when_findings_repeat(self):
+        self.configure(auto=True);self.add('B',title='REPAIR ALWAYS LINT')
+        self.cli('run','--execute',code=1)
+        row=self.states()['B']
+        self.assertEqual(row['state'],'BLOCKED');self.assertEqual(row['attempts'],2)
+        self.assertEqual(len(self.ledger_events('repair')),1)
+        self.assertIn('same findings',self.ledger_events('auto_repair_skipped')[-1]['reason'])
+
+    def test_auto_repair_respects_shared_attempt_budget(self):
+        self.configure(auto=True)
+        c=json.loads(self.cfg.read_text(encoding='utf-8'));c['repair_policy']['max_repairs']=1
+        self.cfg.write_text(json.dumps(c), encoding='utf-8');self.commit()
+        self.add('B',title='REPAIR ALWAYS LINT');self.cli('run','--execute',code=1)
+        row=self.states()['B']
+        self.assertEqual((row['state'],row['attempts']),('BLOCKED',2))
+        self.assertIn('budget',self.ledger_events('auto_repair_skipped')[-1]['reason'])
+        self.cli('repair','--ticket','B','--head',row['head_sha'],'--source','review','--execute',code=2)
+
+    def test_non_routine_findings_still_block_for_human(self):
+        for title in ('REPAIR', 'REPAIR HUMAN'):
+            with self.subTest(title=title):
+                self.tearDown();self.setUp()
+                self.configure(auto=True);self.add('B',title=title);self.cli('run','--execute',code=1)
+                row=self.states()['B']
+                self.assertEqual(row['state'],'BLOCKED');self.assertEqual(row['attempts'],1)
+                self.assertEqual(self.ledger_events('repair'),[])
+                self.assertEqual(len(self.ledger_events('auto_repair_skipped')),1)
+
+    def test_specialist_or_high_risk_findings_are_never_automatic(self):
+        for risk in (False, True):
+            with self.subTest(risk=risk):
+                self.tearDown();self.setUp()
+                self.configure(risk=risk,auto=True);self.add('A',title='REPAIR LINT')
+                self.cli('run','--execute',code=1)
+                row=self.states()['A']
+                self.assertEqual(row['state'],'BLOCKED');self.assertEqual(row['attempts'],1)
+                self.assertEqual(self.ledger_events('repair'),[])
+
+    def test_without_auto_policy_run_does_not_repair(self):
+        self.configure();self.add('B',title='REPAIR LINT');self.cli('run','--execute',code=1)
+        self.assertEqual(self.states()['B']['attempts'],1)
+        self.assertEqual(self.ledger_events('auto_repair_skipped'),[])
+
     def test_stale_risk_assessment_blocks(self):
         self.configure();self.add('A',title='RISK_STALE');self.cli('run','--execute',code=1)
         self.assertEqual(self.states()['A']['state'],'BLOCKED')
@@ -188,6 +249,80 @@ class PolicyTests(unittest.TestCase):
         a={'reviewed_head':'h','base':'b','level':'low','rationale':'reason','covered_files':['B.py']}
         risk=review_policy.assess(POLICY,a,['B.py'],'h','b',True)
         self.assertEqual(risk['level'],'critical');self.assertTrue(risk['requires_human'])
+
+class AutoClassifierTests(unittest.TestCase):
+    AUTO = {'categories': ['lint', 'imports', 'test_naming', 'formatting']}
+
+    def review(self, *findings, lens='standards', verdict='CHANGES_REQUIRED', risk=None):
+        lenses = {'standards': {'verdict': 'PASS', 'findings': []}, 'spec': {'verdict': 'PASS', 'findings': []}}
+        lenses[lens] = {'verdict': verdict, 'findings': list(findings)}
+        review = {'verdict': verdict, 'lenses': lenses}
+        if risk: review['risk'] = risk
+        return review
+
+    def classify(self, review, auto=AUTO, role='backend'):
+        return repair.classify(auto, review, {'role': role})
+
+    def test_routine_categories_are_automatic(self):
+        for text, category in (('eslint: no-unused-vars', 'lint'), ('Missing import for Path', 'imports'),
+                               ('Test name mismatch: rename test to test_blank_name', 'test_naming'),
+                               ('Run black; formatting differs', 'formatting')):
+            with self.subTest(text=text):
+                decision = self.classify(self.review({'message': text}))
+                self.assertTrue(decision['auto'], decision);self.assertIn(category, decision['categories'])
+
+    def test_any_judgement_word_requires_human(self):
+        for text in ('Unused import hides an auth bypass', 'Formatting change breaks the API',
+                     'Lint is clean but the spec says otherwise', 'Missing tests for the new branch',
+                     'Off-by-one in subtotal', ''):
+            with self.subTest(text=text):
+                self.assertFalse(self.classify(self.review({'message': text}))['auto'])
+
+    def test_one_human_finding_blocks_the_whole_review(self):
+        decision = self.classify(self.review('Unused import os', 'SQL injection in query builder'))
+        self.assertFalse(decision['auto'])
+
+    def test_structural_conditions_require_human(self):
+        lint = 'ruff F401: unused import os'
+        cases = {'disabled': self.classify(self.review(lint), auto=None),
+                 'category off': self.classify(self.review(lint), auto={'categories': ['formatting']}),
+                 'critical': self.classify(self.review(lint), role='critical'),
+                 'specialist': self.classify(self.review(lint, lens='security')),
+                 'inconclusive': self.classify(self.review(lint, verdict='INCONCLUSIVE')),
+                 'high risk': self.classify(self.review(lint, risk={'level': 'high', 'requires_human': False})),
+                 'risk asks': self.classify(self.review(lint, risk={'level': 'low', 'requires_human': True})),
+                 'assessor asks': self.classify(self.review(lint, risk={
+                     'level': 'low', 'requires_human': True, 'assessment': {'requires_human': True}})),
+                 'too long': self.classify(self.review('unused import ' + 'x' * 2000)),
+                 'too many': self.classify(self.review(*[lint] * 21)),
+                 'none': self.classify(self.review())}
+        for name, decision in cases.items():
+            with self.subTest(case=name):
+                self.assertFalse(decision['auto'], decision)
+
+    def test_automatic_repair_uses_routine_builder_when_configured(self):
+        import dispatch
+        ticket = {'role': 'backend', 'complexity': 'complex'}
+        tiered = {'commands': {'builder_routine': {}, 'builder_complex': {}, 'builder_critical': {}}}
+        self.assertEqual(dispatch.repair_builder_key(tiered, ticket, None), 'builder_complex')
+        self.assertEqual(dispatch.repair_builder_key(tiered, ticket, {'mode': 'review'}), 'builder_complex')
+        self.assertEqual(dispatch.repair_builder_key(tiered, ticket, {'mode': 'auto'}), 'builder_routine')
+        legacy = {'commands': {'backend': {}}}
+        self.assertEqual(dispatch.repair_builder_key(legacy, ticket, {'mode': 'auto'}), 'backend')
+
+    def test_project_review_level_alone_does_not_block_repair(self):
+        # medium is in the project's human_review_levels; the repaired candidate
+        # will still wait at that gate, so the classifier need not refuse.
+        risk = {'level': 'medium', 'requires_human': True, 'assessment': {'requires_human': False}}
+        self.assertTrue(self.classify(self.review('ruff F401: unused import os', risk=risk))['auto'])
+
+    def test_policy_validation(self):
+        repair.validate_policy({'max_repairs': 2, 'auto': self.AUTO})
+        for bad in ({}, {'categories': []}, {'categories': ['lint', 'lint']},
+                    {'categories': ['security']}, {'categories': ['lint'], 'extra': 1}, ['lint']):
+            with self.subTest(auto=bad), self.assertRaises(ValueError):
+                repair.validate_policy({'max_repairs': 2, 'auto': bad})
+
 
 class GitHubTrustTests(unittest.TestCase):
     def setUp(self):

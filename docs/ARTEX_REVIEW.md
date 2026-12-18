@@ -139,7 +139,7 @@ risk gates, bounded repair and guarded draft-PR publication. What it lacks is th
 
 | ARTEX mechanism | Code-factory today | Candidate adoption |
 |---|---|---|
-| Event-driven planner/worker loop | Human runs `run`, diagnoses, then `retry` / `repair` / `publish` | **Adopted:** `autopilot` supervisor: publish → repair → retry → run, until quiescent, budget or escalation ([AUTOPILOT.md](AUTOPILOT.md)) |
+| Event-driven planner/worker loop | Human runs `run`, diagnoses, then `retry` / `repair` / `publish` | **Adopted:** `autopilot` supervisor: publish → retry → run (routine review findings are repaired inside `run`; others escalate), until quiescent, budget or escalation ([AUTOPILOT.md](AUTOPILOT.md)) |
 | Goal + `prove_goal` | Tickets only; "done" is per-ticket READY | Next: goal record with acceptance; tickets link to it; closes only on evidence-backed judgement |
 | Budgets with wrap-up reserve | Attempt cap (3), `max_repairs` | **Adopted:** agent-step, round and wall-clock budgets; a step starts only if one full timeout still fits |
 | Fail-loop detector | Human decides on retry | **Adopted:** error/finding fingerprints; one automatic retry or repair per distinct failure, repeat ⇒ escalate |

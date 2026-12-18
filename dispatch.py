@@ -31,6 +31,13 @@ def builder_key(c, ticket):
     return tier if tier in c['commands'] else ticket['role']
 
 
+def repair_builder_key(c, ticket, repair):
+    """Automatic repairs of routine findings use the routine builder when one is configured."""
+    if repair and repair.get('mode') == 'auto' and 'builder_routine' in c['commands']:
+        return 'builder_routine'
+    return builder_key(c, ticket)
+
+
 def reviewer_spec_for(c, ticket, lens):
     """Reviewer command for a lens; critical tickets may escalate to a dedicated reviewer command."""
     commands = c['commands']
@@ -88,14 +95,18 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
                attempts=previous['attempts'] + 1, head_sha=None, review_json=None, checks_json=None, pr_url=None)
         with GIT_LOCK:
             git(repo, 'worktree', 'add', '-b', branch, str(work), base)
-        builder_spec = c['commands'][builder_key(c, ticket)]
+            if repair and repair.get('mode') == 'auto':
+                # A narrow repair starts from the verified prior candidate's tree
+                # (same base) rather than rebuilding the whole ticket.
+                git(work, 'restore', '--source=' + repair['head'], '--staged', '--worktree', '--', ':/')
+        builder_spec = c['commands'][repair_builder_key(c, ticket, repair)]
         prompt = builder_prompt(c, ticket, previous, home, repair, builder_spec)
         run_agent(builder_spec, work, logs / 'builder-prompt.txt', logs / 'builder-result.json',
                   logs / 'builder.log', c['timeout_seconds'], prompt)
         builder_routing = routing_evidence(logs / 'builder-result.json', builder_spec)
         if builder_routing:
             with connect(home) as con:
-                record(con, tid, 'RUNNING', {'action': 'builder_routing', 'command': builder_key(c, ticket),
+                record(con, tid, 'RUNNING', {'action': 'builder_routing', 'command': repair_builder_key(c, ticket, repair),
                                              'routing': builder_routing})
         if not scoped(work, ticket, base):
             raise FactoryError('Builder produced no changes')
