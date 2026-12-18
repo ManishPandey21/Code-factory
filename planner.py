@@ -313,22 +313,34 @@ def _cycles(edges):
 
 def _assign_ids(goal_id, entries, taken):
     """Final ids: the planner's own when new, else <GOAL>-P<n>. Ids that collide with an existing ticket or
-    proposal are rewritten in every sibling's depends_on and supersedes."""
-    items, used, renames, n = [], set(), {}, 0
+    proposal are rewritten in every sibling's depends_on and supersedes.
+
+    Deterministic: the result depends only on the order of entries and on which ids are taken. Every id the
+    planner chose that is kept is reserved first, so a generated id never takes the id of a later sibling
+    (whose references would then point at the wrong proposal). Returns (items, renames), renames mapping each
+    colliding id to the id that replaced it in the references."""
+    tickets, originals, kept = [], [], set()
     for entry in entries:
         raw = entry.get('ticket') if isinstance(entry, dict) else None
         t = copy.deepcopy(raw) if isinstance(raw, dict) else None
         original = t.get('id') if t is not None and isinstance(t.get('id'), str) else None
-        if original and TICKET_ID.fullmatch(original) and original not in taken and original not in used:
+        keep = bool(original and TICKET_ID.fullmatch(original) and original not in taken and original not in kept)
+        if keep:
+            kept.add(original)
+        tickets.append((entry, raw, t))
+        originals.append((original, keep))
+    items, used, renames, n = [], set(kept), {}, 0
+    for (entry, raw, t), (original, keep) in zip(tickets, originals):
+        if keep:
             final = original
         else:
             n += 1
             while f'{goal_id}-P{n}' in taken or f'{goal_id}-P{n}' in used:
                 n += 1
             final = f'{goal_id}-P{n}'
+            used.add(final)
             if original in taken and original not in renames:
                 renames[original] = final
-        used.add(final)
         if t is not None:
             t['id'] = final
         items.append({'entry': entry, 'raw': raw, 'ticket': t, 'id': final,
@@ -338,7 +350,7 @@ def _assign_ids(goal_id, entries, taken):
         for key in ('depends_on', 'supersedes'):
             if t is not None and isinstance(t.get(key), list):
                 t[key] = [renames.get(x, x) if isinstance(x, str) else x for x in t[key]]
-    return items
+    return items, renames
 
 
 def check_proposals(con, goal: dict, result: dict) -> tuple[list[dict], list[dict]]:
@@ -349,7 +361,12 @@ def check_proposals(con, goal: dict, result: dict) -> tuple[list[dict], list[dic
     tickets = {row['id']: (row, t) for row, t in _ticket_rows(con)}
     foreign_open = {row['id'] for row, _ in _overlapping_tickets(con, goal_id)}
     stored = [dict(r) for r in con.execute('SELECT * FROM proposals')]
-    items = _assign_ids(goal_id, entries, set(tickets) | {p['id'] for p in stored})
+    items, renames = _assign_ids(goal_id, entries, set(tickets) | {p['id'] for p in stored})
+    renamed = [{'index': i, 'proposed': item['renamed_from'], 'assigned': item['id']}
+               for i, item in enumerate(items) if item['renamed_from'] is not None]
+    if renamed:  # one event per run: the reference rewrite and every id the controller replaced
+        record(con, subject('goal', goal_id), goals.get_goal(con, goal_id)['state'],
+               {'action': 'proposal_ids', 'run': run, 'mapping': renames, 'renamed': renamed})
     siblings = {item['id'] for item in items}
     open_prints = {}
     for tid, (row, t) in tickets.items():

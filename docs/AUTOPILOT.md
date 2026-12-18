@@ -89,6 +89,14 @@ with nothing else approved waiting). A chain of three tickets approved at once
 costs about four runs. The default `max_planner_runs` is 8; raise it per goal in
 goal.json, or later with `goal replan --extra-runs N`.
 
+A proposal whose id is taken by a ticket or an earlier proposal (or is not a valid
+id, or repeats a sibling's) gets `<GOAL>-P<n>`; the ids the planner chose that are
+kept are reserved first, so the result depends only on the answer and the ledger.
+Sibling `depends_on` and `supersedes` that named a taken id are rewritten to the new
+one. Each renamed proposal records `renamed_from`, and the run records one
+`proposal_ids` event on `goal:<id>` with the whole `mapping` used for the rewrite and
+every `renamed` entry.
+
 The planner only proposes. Each proposal waits in `inbox` and in the console's
 Human Gate as **approve plan**, until you decide:
 

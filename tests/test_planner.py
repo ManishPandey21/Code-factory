@@ -1,6 +1,7 @@
 """Planner runs, proposal checks, eligibility and the planner's pinned skill."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -156,6 +157,53 @@ class PlannerUnitTests(unittest.TestCase):
         rows = self.stored()
         self.assertEqual(json.loads(rows['G-P1']['ticket_json'])['id'], 'G-P1')
         self.assertEqual(json.loads(rows['G-B']['ticket_json'])['depends_on'], ['G-P1'])
+
+    def goal_events(self):
+        with records.connect(self.home) as con:
+            return [json.loads(r['details']) for r in con.execute(
+                "SELECT details FROM events WHERE ticket_id='goal:G' ORDER BY sequence")]
+
+    def test_renames_are_logged_once_per_run_with_the_full_mapping(self):
+        self.add(ticket('G-A', ['src/existing.py'], title='Existing'))
+        self.add(ticket('G-C', ['src/existing_c.py'], title='Existing C'))
+        self.check(
+            proposal(ticket('G-A', ['src/a.py'], title='New A')),
+            proposal(ticket('G-B', ['src/b.py'], depends_on=['G-A', 'G-C'])),
+            proposal(ticket('G-C', ['src/c.py'], title='New C', depends_on=['G-A'])),
+            proposal(ticket('G-B', ['src/b2.py'], title='Second B')))
+        [logged] = [e for e in self.goal_events() if e.get('action') == 'proposal_ids']
+        self.assertEqual(logged['mapping'], {'G-A': 'G-P1', 'G-C': 'G-P2'})
+        self.assertEqual(logged['renamed'], [{'index': 0, 'proposed': 'G-A', 'assigned': 'G-P1'},
+                                             {'index': 2, 'proposed': 'G-C', 'assigned': 'G-P2'},
+                                             {'index': 3, 'proposed': 'G-B', 'assigned': 'G-P3'}])
+        self.assertEqual(logged['run'], 0)
+        rows = self.stored()
+        self.assertEqual(json.loads(rows['G-B']['ticket_json'])['depends_on'], ['G-P1', 'G-P2'])
+        self.check(proposal(ticket('G-N', ['src/n.py'], title='Nothing renamed')))
+        self.assertEqual(len([e for e in self.goal_events() if e.get('action') == 'proposal_ids']), 1)
+
+    def test_id_assignment_is_deterministic(self):
+        script = (
+            'import json, sys; sys.path.insert(0, sys.argv[1]); import planner\n'
+            'entries = json.loads(sys.argv[2]); taken = set(json.loads(sys.argv[3]))\n'
+            'items, renames = planner._assign_ids("G", entries, taken)\n'
+            'print(json.dumps([[[i["id"], i["renamed_from"], i["ticket"]] for i in items], renames], sort_keys=True))\n')
+        entries = [proposal(ticket(tid, [f'src/{n}.py'], title=f'T{n}', depends_on=deps))
+                   for n, (tid, deps) in enumerate([('G-A', []), ('G-B', ['G-A', 'G-C']), ('G-C', ['G-A']),
+                                                    ('G-B', ['G-B']), ('bad id', []), ('G-P1', ['G-A'])])]
+        outputs = set()
+        for seed, taken in (('0', ['G-A', 'G-C', 'G-P2']), ('1', ['G-P2', 'G-C', 'G-A']), ('77', ['G-C', 'G-P2', 'G-A'])):
+            p = subprocess.run([sys.executable, '-c', script, str(ROOT), json.dumps(entries), json.dumps(taken)],
+                               capture_output=True, text=True, encoding='utf-8', env={**os.environ, 'PYTHONHASHSEED': seed})
+            self.assertEqual(p.returncode, 0, p.stderr)
+            outputs.add(p.stdout)
+        self.assertEqual(len(outputs), 1)
+        rows, renames = json.loads(outputs.pop())
+        ids = [row[0] for row in rows]
+        self.assertEqual(renames, {'G-A': 'G-P3', 'G-C': 'G-P4'})
+        self.assertEqual(rows[1][2]['depends_on'], ['G-P3', 'G-P4'])
+        self.assertEqual(rows[5][2]['depends_on'], ['G-P3'])
+        self.assertEqual(ids, ['G-P3', 'G-B', 'G-P4', 'G-P5', 'G-P6', 'G-P1'])
 
     def test_invalid_proposals_do_not_change_digest(self):
         with records.connect(self.home) as con:
