@@ -146,17 +146,23 @@ class RemoveCheckoutTests(unittest.TestCase):
         return flaky
 
     def test_handler_never_changes_a_symlink_target_or_the_parent_of_the_checkout(self):
+        # Read-only, so a chmod through the link shows on Windows too, where chmod only sets the
+        # read-only flag. Modes are compared with what the platform reported before the removal.
         outside = self.root / "outside-secret"
         outside.write_text("secret", encoding='utf-8')
-        outside.chmod(0o644)
+        outside.chmod(0o444)
         self.root.chmod(0o755)
+        outside_mode, root_mode = outside.stat().st_mode, self.root.stat().st_mode
         os.symlink(outside, self.clone / "sub" / "link")
-        with patch.object(os, "unlink", self.fail_once(os.unlink, "link")), \
-                patch.object(os, "rmdir", self.fail_once(os.rmdir, "planner-clone")):
-            remove_checkout(self.clone)
-        self.assertFalse(self.clone.exists())
-        self.assertEqual(outside.stat().st_mode & 0o777, 0o644)
-        self.assertEqual(self.root.stat().st_mode & 0o777, 0o755)
+        try:
+            with patch.object(os, "unlink", self.fail_once(os.unlink, "link")), \
+                    patch.object(os, "rmdir", self.fail_once(os.rmdir, "planner-clone")):
+                remove_checkout(self.clone)
+            self.assertFalse(self.clone.exists())
+            self.assertEqual(outside.stat().st_mode, outside_mode)
+            self.assertEqual(self.root.stat().st_mode, root_mode)
+        finally:
+            outside.chmod(0o644)  # so the temporary directory can be removed on Windows
 
     def test_unreadable_directory_is_removed_without_a_type_error(self):
         with patch.object(os, "open", self.fail_once(os.open, "sub")), \
