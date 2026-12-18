@@ -25,6 +25,17 @@ def connect(home):
         con.close()
 
 
+def subject(kind, ident):
+    """Ledger subject for non-ticket records; ticket ids can never contain ':'."""
+    if kind not in ('goal', 'proposal'):
+        raise ValueError(f'unknown subject kind: {kind}')
+    return f'{kind}:{ident}'
+
+
+def is_ticket_subject(ticket_id):
+    return ':' not in ticket_id
+
+
 def record(con, ticket_id, state, details):
     cursor = con.execute('INSERT INTO events(ticket_id,state,at,details) VALUES(?,?,?,?)',
                          (ticket_id, state, time.time(), json.dumps(details, sort_keys=True)))

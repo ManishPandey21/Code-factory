@@ -13,6 +13,7 @@ import re
 import sqlite3
 import subprocess
 
+from records import is_ticket_subject
 from ticket_controls import control
 
 SHA = re.compile(r'[0-9a-f]{40}')
@@ -427,7 +428,8 @@ def floor(home, repo=None, now=None, window=86400, buckets=None):
     step = window / buckets
     with _ledger(home) as con:
         rows = _rows(con)
-        events = [dict(r) for r in con.execute('SELECT sequence,ticket_id,state,at FROM events ORDER BY sequence')]
+        events = [dict(r) for r in con.execute('SELECT sequence,ticket_id,state,at FROM events ORDER BY sequence')
+                  if is_ticket_subject(r['ticket_id'])]
     titles = {r['id']: r['ticket']['title'] for r in rows}
     last, first_seen, changes = {}, {}, []
     for e in events:
@@ -647,8 +649,9 @@ def audit(home, repo=None, q=None, ticket=None, kind=None, actor=None, before=No
     if type(limit) is not int or not 1 <= limit <= 500:
         raise ValueError('limit must be between 1 and 500')
     with _ledger(home) as con:
-        rows = _audit_rows(con)
-        integrity = _integrity(con, rows)
+        every = _audit_rows(con)
+        integrity = _integrity(con, every)  # the chain and sequence checks cover every subject
+        rows = every if ticket else [e for e in every if is_ticket_subject(e['ticket'])]
         titles = {r['id']: json.loads(r['ticket'])['title'] for r in con.execute('SELECT id,ticket FROM tickets')}
     needle = (q or '').strip().lower()
 

@@ -43,7 +43,7 @@ def snapshot(home, after=0, limit=100, *, repo=None):
                             'human_reviewer': review.get('human_approval', {}).get('reviewer'),
                             'error': r['error'], 'pr_url': r['pr_url'], **control(con, r['id'])})
         events = []
-        for r in con.execute('SELECT * FROM events WHERE sequence>? ORDER BY sequence LIMIT ?', (after, limit + 1)):
+        for r in con.execute("SELECT * FROM events WHERE sequence>? AND ticket_id NOT LIKE '%:%' ORDER BY sequence LIMIT ?", (after, limit + 1)):
             d = json.loads(r['details'])
             events.append({'sequence': r['sequence'], 'ticket': r['ticket_id'], 'state': r['state'],
                            'at': r['at'], 'action': d.get('action', 'transition'),
