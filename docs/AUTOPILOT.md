@@ -184,9 +184,12 @@ Only the committed policy counts. Every `--execute` operation (`run`, `approve`,
 configuration (compared as parsed JSON, so line endings and key order do not matter).
 An untracked config, as `init` leaves it, or a local edit never approves anything, and
 autopilot does not attempt `policy-approve` while the committed configuration differs.
-`init`, `status`, `inbox` and previews still work before you commit. A declined candidate shows
-in `inbox` with the reason. Preview one decision by hand with
-`factory.py policy-approve --ticket ID --head SHA --risk-digest DIGEST`.
+Before you commit, `init`, `status`, `inbox` and the `run` preview work. Previews of an
+existing candidate (`publish`, `repair` and `policy-approve` without `--execute`) are
+refused too until the configuration is committed, because they verify the candidate. `plan`, `intake`
+and `link-issue` only create or link tickets and are not gated. A declined candidate
+shows in `inbox` with the reason. Once the configuration is committed, preview one
+decision by hand with `factory.py policy-approve --ticket ID --head SHA --risk-digest DIGEST`.
 
 Candidates below your `human_review_levels` never needed a person in the first
 place; the policy only applies to gates that do.

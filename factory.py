@@ -27,8 +27,6 @@ from evidence import MANIFESTS, TEST_DIRS, acceptance_items, check_evidence_file
 
 
 def publish(repo, home, c, ticket_id, execute):
-    if execute:
-        require_committed_config(repo, c)
     with connect(home) as con:
         require_unheld(con, ticket_id)
         row = con.execute('SELECT * FROM tickets WHERE id=?', (ticket_id,)).fetchone()
@@ -583,7 +581,9 @@ def dispatch_command(args, repo, home):
             reason = args.reason.strip()
             if not reason:
                 raise FactoryError('Reject needs a nonempty --reason')
-            expected = None if args.expect_head == 'none' else args.expect_head
+            expected = None if args.expect_head == 'none' else args.expect_head.lower()
+            if expected is not None and not re.fullmatch('[0-9a-f]{40}', expected):
+                raise FactoryError('pass the full 40-character head (status shows it, or none)')
 
             def reviewed(con):
                 head = con.execute('SELECT head_sha FROM tickets WHERE id=?', (args.ticket,)).fetchone()
@@ -621,6 +621,10 @@ def dispatch_command(args, repo, home):
         if args.action == 'publish':
             with connect(home) as con:
                 require_unheld(con, args.ticket)
+            if args.execute:
+                # A refusal of the configuration says nothing about the candidate, so it must
+                # not reach the handler below that demotes a READY ticket.
+                require_committed_config(repo, c)
             try:
                 return publish(repo, home, c, args.ticket, args.execute)
             except TransientError:

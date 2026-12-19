@@ -115,6 +115,17 @@ class AssuranceTests(unittest.TestCase):
         self.assertEqual((details['action'],details['reason'],details['head']),('reject','wrong approach',head))
         self.cli('ledger-verify')
 
+    def test_reject_needs_full_head_and_accepts_upper_case(self):
+        self.configure(risk=False);self.add('A');self.cli('run','--execute')
+        head=self.states()['A']['head_sha']
+        for bad in (head[:7], head+'0', 'HEAD', 'g'*40, 'NONE'):
+            out=self.cli(*self.reject_args(bad),code=2)
+            self.assertIn('pass the full 40-character head',out.stderr)
+            self.assertNotIn('changed since',out.stderr)
+        self.assertEqual(self.states()['A']['state'],'READY')
+        self.cli(*self.reject_args(head.upper(),'upper case'))
+        self.assertEqual(self.states()['A']['state'],'REJECTED')
+
     def test_reject_pending_without_head(self):
         self.configure();self.add('A')
         self.assertIsNone(self.states()['A']['head_sha'])
