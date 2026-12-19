@@ -25,6 +25,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from agent_skills import safe_command
@@ -184,8 +185,67 @@ def persist_refreshed_credential(source, target, copied):
         print('agent_bridge: WARNING: could not persist a refreshed reviewer credential: ' + str(exc), file=sys.stderr)
 
 
+CLAUDE_OVERFLOW = re.compile(r'prompt is too long|context.{0,20}(?:length|window)', re.IGNORECASE)
+CODEX_OVERFLOW = re.compile(r'context_length_exceeded', re.IGNORECASE)
+OVERFLOW_EXIT = 3
+CODEX_TAIL_BYTES = 64 * 1024     # kept from the end of Codex output
+CODEX_MATCH_BYTES = 4 * 1024     # only the last few KB are searched for an overflow
+
+
+def overflow_match(provider, data):
+    """Text that shows a context overflow, or None. Claude: the result envelope dict; Codex: output str."""
+    if provider == 'codex':
+        found = CODEX_OVERFLOW.search(data) if isinstance(data, str) else None
+    else:
+        text = data.get('result') if isinstance(data, dict) else None
+        found = CLAUDE_OVERFLOW.search(text) if isinstance(text, str) else None
+    return found.group(0)[:200] if found else None
+
+
+def stream_output(args, prompt, env):
+    """Run a CLI with stderr merged into stdout, copying its raw bytes to our stdout as they arrive
+    (the factory's log). The prompt is fed from a thread so neither pipe can deadlock.
+    Returns (exit code, the last CODEX_TAIL_BYTES of output)."""
+    sys.stdout.flush()
+    out = sys.stdout.buffer
+    tail = bytearray()
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          env=env) as proc:
+        def feed():
+            with contextlib.suppress(OSError):    # the CLI may exit without reading everything
+                proc.stdin.write(prompt)
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
+        writer = threading.Thread(target=feed, daemon=True)
+        writer.start()
+        while True:
+            chunk = proc.stdout.read1(65536)
+            if not chunk:
+                break
+            out.write(chunk)
+            out.flush()
+            tail += chunk
+            del tail[:-CODEX_TAIL_BYTES]
+        writer.join()
+        returncode = proc.wait()
+    return returncode, bytes(tail)
+
+
+def overflow_path(a):
+    return a.result_file.with_name(a.result_file.stem + '.overflow.json')
+
+
+def write_overflow(a, matched):
+    fd = os.open(overflow_path(a), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+        stream.write(json.dumps({'schema': 1, 'provider': a.provider, 'matched': matched[:200]}))
+    return OVERFLOW_EXIT
+
+
 def validate_grants(a):
     """Grants are exact: plain command words only, absolute existing folders only."""
+    if a.mode == 'compactor' and (a.allow_command or a.read_dir):
+        raise ValueError('the compactor gets no tool grants: --allow-command and --read-dir are refused')
     if a.allow_command and a.mode != 'builder':
         raise ValueError('--allow-command is for builders only; reviewers stay read only')
     for prefix in a.allow_command:
@@ -229,7 +289,7 @@ def parse_review(text):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--provider', required=True, choices=['claude', 'codex'])
-    p.add_argument('--mode', required=True, choices=['builder', 'reviewer'])
+    p.add_argument('--mode', required=True, choices=['builder', 'reviewer', 'compactor'])
     p.add_argument('--model', required=True)
     p.add_argument('--prompt-file', required=True, type=Path)
     p.add_argument('--result-file', required=True, type=Path)
@@ -246,6 +306,9 @@ def main():
     validate_grants(a)
     if a.result_file.exists() or a.result_file.is_symlink():
         raise ValueError('Result path already exists; stale evidence cannot be reused')
+    marker = overflow_path(a)
+    if marker.exists() or marker.is_symlink():
+        raise ValueError('Overflow marker path already exists; stale evidence cannot be reused')
     if not a.strict_routing:
         return run(a, None)
     evidence_path = a.evidence_file or a.result_file.with_name(a.result_file.stem + '.routing.json')
@@ -263,7 +326,8 @@ def main():
             raise RoutingError(f'effort {a.effort!r} is not supported for codex ({", ".join(CODEX_EFFORTS)})')
         code = run(a, evidence)
         evidence['exit_code'] = code
-        evidence['outcome'] = 'ok' if code == 0 else 'cli_failed'
+        evidence['outcome'] = ('ok' if code == 0 else 'prompt_too_long' if code == OVERFLOW_EXIT
+                               else 'cli_failed')
         return code
     except (OSError, ValueError) as exc:
         evidence['outcome'] = 'routing_refused' if isinstance(exc, RoutingError) else 'error'
@@ -284,28 +348,29 @@ def run(a, evidence):
         prompt += ('\nTransport override: do not write a result file yourself. Return ONLY the required JSON object '
                    'as your final answer; the local adapter will save it at the designated result path. '
                    'Do not mutate repository files or spawn agents.')
-    profile = reviewer_environment(a.provider) if a.mode == 'reviewer' else contextlib.nullcontext(None)
+    profile = reviewer_environment(a.provider) if a.mode != 'builder' else contextlib.nullcontext(None)
     with profile as env:
         if a.provider == 'codex':
             with tempfile.TemporaryDirectory(prefix='infra-final-') as tmp:
                 final = Path(tmp)/'final.txt'
                 args = ['codex', 'exec', '--ephemeral', '--model', a.model, '--sandbox',
-                        'read-only' if a.mode == 'reviewer' else 'workspace-write',
+                        'workspace-write' if a.mode == 'builder' else 'read-only',
                         '--output-last-message', str(final), '-']
                 if evidence is not None:
                     args[2:2] = ['-c', f'model_reasoning_effort="{a.effort}"']
                     evidence['effort_controls'] = {'codex_config': f'model_reasoning_effort={a.effort}'}
                     # Codex reports no per-run model usage here; the requested pair is recorded as is.
                     evidence['served_models_verified'] = False
-                result = subprocess.run(args, input=prompt, text=True, env=env, encoding='utf-8')
-                if result.returncode:
-                    return result.returncode
+                returncode, tail = stream_output(args, prompt.encode('utf-8'), env)
+                if returncode:
+                    matched = overflow_match('codex', tail[-CODEX_MATCH_BYTES:].decode('utf-8', 'replace'))
+                    return write_overflow(a, matched) if matched else returncode
                 if final.is_symlink():
                     raise ValueError('CLI result must not be a symlink')
                 output = final.read_text(encoding='utf-8')
         else:
             args = ['claude', '-p', '--no-session-persistence', '--model', a.model, '--output-format', 'json',
-                    '--permission-mode', 'plan' if a.mode == 'reviewer' else 'acceptEdits']
+                    '--permission-mode', 'acceptEdits' if a.mode == 'builder' else 'plan']
             transcript = None
             envelope = None
             if evidence is not None:
@@ -346,8 +411,8 @@ def run(a, evidence):
                     raise ValueError('Claude stream ended without a result message')
             elif not result.returncode:
                 envelope = json.loads(result.stdout)
-            elif evidence is not None:
-                with contextlib.suppress(ValueError):   # best effort: record what a failed run reported
+            else:
+                with contextlib.suppress(ValueError):   # best effort: what a failed run reported
                     envelope = json.loads(result.stdout)
             if evidence is not None and isinstance(envelope, dict):
                 served = served_models(envelope)
@@ -358,6 +423,10 @@ def run(a, evidence):
                 denials = envelope.get('permission_denials')
                 if isinstance(denials, list):
                     evidence['permission_denials'] = [str(d.get('tool_name')) for d in denials if isinstance(d, dict)]
+            if result.returncode or (isinstance(envelope, dict) and envelope.get('is_error')):
+                matched = overflow_match('claude', envelope)
+                if matched:
+                    return write_overflow(a, matched)
             if result.returncode:
                 return result.returncode
             if not isinstance(envelope, dict) or envelope.get('is_error'):

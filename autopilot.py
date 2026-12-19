@@ -199,12 +199,13 @@ def planning_items(con, c=None):
     return items
 
 
-def inbox(tickets, escalations, waiting=None, notes=None, planning=()):
+def inbox(tickets, escalations, waiting=None, notes=None, planning=(), context=()):
     """Everything that needs a person, with the next command, most urgent first.
 
-    `planning` holds (rank, item) pairs from planning_items: goal and proposal decisions."""
+    `planning` holds (rank, item) pairs from planning_items: goal and proposal decisions.
+    `context` holds (rank, item) pairs from context_window.inbox_items: open context breakers."""
     waiting, notes = waiting or {}, notes or {}
-    items = list(planning)
+    items = list(planning) + list(context)
     for t in tickets:
         tid, state = t['id'], t['state']
         if t.get('hold_reason') is not None:
@@ -308,6 +309,12 @@ class Autopilot:
         from records import connect
         with connect(self.home) as con:
             return planning_items(con, self.c)
+
+    def context(self):
+        from context_window import inbox_items
+        from records import connect
+        with connect(self.home) as con:
+            return inbox_items(con, self.c)
 
     def run_preview(self):
         code, stdout, stderr = self.factory('run', '--limit', str(self.c['max_parallel']))
@@ -417,7 +424,7 @@ class Autopilot:
         memory['escalations'] = escalations
         if self.execute:
             self.save_memory(memory)
-        items = inbox(final, escalations, waiting, policy_notes(final, memory), self.planning())
+        items = inbox(final, escalations, waiting, policy_notes(final, memory), self.planning(), self.context())
         summary = {'event': 'stop', 'reason': stop, 'rounds': rnd, 'agent_steps': self.steps,
                    'states': {t['id']: t['state'] for t in final}, 'inbox': items}
         self.journal(summary)
@@ -442,6 +449,6 @@ def show_inbox(repo, home, c, out=print):
     _, escalations = plan_round(tickets, memory, attempt_limit=pilot.attempt_limit,
                                 can_repair=pilot.can_repair, publish=False)
     _, waiting, _ = pilot.run_preview()
-    items = inbox(tickets, escalations, waiting, policy_notes(tickets, memory), pilot.planning())
+    items = inbox(tickets, escalations, waiting, policy_notes(tickets, memory), pilot.planning(), pilot.context())
     out(json.dumps({'inbox': items}, indent=2))
     return 0

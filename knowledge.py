@@ -275,7 +275,7 @@ def assets_merged(con, repo: Path, row: dict) -> int:
 def failed_approaches(con, ticket: dict, limit=10) -> list:
     """BLOCKED/REJECTED rows, newest first: the ticket's goal, or else tickets whose paths overlap its paths."""
     from runtime import overlap
-    keys = ('ticket_id', 'attempt', 'outcome', 'verdict', 'fingerprint', 'summary')
+    keys = ('id', 'ticket_id', 'attempt', 'outcome', 'verdict', 'fingerprint', 'summary')
     goal = ticket.get('goal')
     out = []
     if isinstance(goal, str):

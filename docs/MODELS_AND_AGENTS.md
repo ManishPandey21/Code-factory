@@ -25,6 +25,13 @@ Codex stays a supported provider for any role: `configure.py --route builder_rou
 Codex accepts `low`, `medium`, `high` (passed as `-c model_reasoning_effort=...`). Codex reports
 no per-run model usage to the bridge, so its evidence records `served_models_verified: false`.
 
+## Compactor command
+
+`commands.compactor` is optional. It runs `agent_bridge.py --mode compactor` to summarise a
+builder's old history when the prompt is over its context budget. It gets no tool grants, and
+its routing evidence is recorded as `compactor_routing`. Choose a cheap, fast model and a low
+effort. See [context-window management](CONTEXT_WINDOW.md#compactor-setup).
+
 ## Routing controls and validation limits
 
 The following Claude CLI observations were reported by the input v0.3.4 archive.
