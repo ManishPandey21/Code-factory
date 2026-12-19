@@ -25,6 +25,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from agent_skills import safe_command
@@ -187,6 +188,8 @@ def persist_refreshed_credential(source, target, copied):
 CLAUDE_OVERFLOW = re.compile(r'prompt is too long|context.{0,20}(?:length|window)', re.IGNORECASE)
 CODEX_OVERFLOW = re.compile(r'context_length_exceeded', re.IGNORECASE)
 OVERFLOW_EXIT = 3
+CODEX_TAIL_BYTES = 64 * 1024     # kept from the end of Codex output
+CODEX_MATCH_BYTES = 4 * 1024     # only the last few KB are searched for an overflow
 
 
 def overflow_match(provider, data):
@@ -197,6 +200,35 @@ def overflow_match(provider, data):
         text = data.get('result') if isinstance(data, dict) else None
         found = CLAUDE_OVERFLOW.search(text) if isinstance(text, str) else None
     return found.group(0)[:200] if found else None
+
+
+def stream_output(args, prompt, env):
+    """Run a CLI with stderr merged into stdout, copying its raw bytes to our stdout as they arrive
+    (the factory's log). The prompt is fed from a thread so neither pipe can deadlock.
+    Returns (exit code, the last CODEX_TAIL_BYTES of output)."""
+    sys.stdout.flush()
+    out = sys.stdout.buffer
+    tail = bytearray()
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          env=env) as proc:
+        def feed():
+            with contextlib.suppress(OSError):    # the CLI may exit without reading everything
+                proc.stdin.write(prompt)
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
+        writer = threading.Thread(target=feed, daemon=True)
+        writer.start()
+        while True:
+            chunk = proc.stdout.read1(65536)
+            if not chunk:
+                break
+            out.write(chunk)
+            out.flush()
+            tail += chunk
+            del tail[:-CODEX_TAIL_BYTES]
+        writer.join()
+        returncode = proc.wait()
+    return returncode, bytes(tail)
 
 
 def overflow_path(a):
@@ -329,13 +361,10 @@ def run(a, evidence):
                     evidence['effort_controls'] = {'codex_config': f'model_reasoning_effort={a.effort}'}
                     # Codex reports no per-run model usage here; the requested pair is recorded as is.
                     evidence['served_models_verified'] = False
-                result = subprocess.run(args, input=prompt, text=True, env=env, encoding='utf-8',
-                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                sys.stdout.write(result.stdout or '')    # keep the CLI output in the factory's log
-                sys.stdout.flush()
-                if result.returncode:
-                    matched = overflow_match('codex', result.stdout or '')
-                    return write_overflow(a, matched) if matched else result.returncode
+                returncode, tail = stream_output(args, prompt.encode('utf-8'), env)
+                if returncode:
+                    matched = overflow_match('codex', tail[-CODEX_MATCH_BYTES:].decode('utf-8', 'replace'))
+                    return write_overflow(a, matched) if matched else returncode
                 if final.is_symlink():
                     raise ValueError('CLI result must not be a symlink')
                 output = final.read_text(encoding='utf-8')

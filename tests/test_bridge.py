@@ -160,6 +160,80 @@ sys.stdin.read()
             self.assertEqual((marker['provider'], marker['matched']), ('codex', 'context_length_exceeded'))
             self.assertIn('context_length_exceeded', p.stdout)
 
+    def raw_bridge(self, d, provider, body, mode='builder', **kw):
+        fixture = d / provider
+        fixture.write_text('#!' + sys.executable + '\n' + body, encoding='utf-8')
+        fixture.chmod(0o755)
+        env = dict(os.environ, PATH=str(d) + os.pathsep + os.environ.get('PATH', ''))
+        args = [sys.executable, str(ROOT / 'agent_bridge.py'), '--provider', provider, '--mode', mode,
+                '--model', 'fixture', '--prompt-file', str(d / 'prompt.txt'), '--result-file', str(d / 'result.json')]
+        return args, env
+
+    def test_codex_invalid_utf8_output_reaches_log(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            body = ("import sys\nfrom pathlib import Path\nsys.stdin.read()\n"
+                    "sys.stdout.buffer.write(b'ok \\xff\\xfe \\xe2\\x9c\\x93 done\\n')\n"
+                    "Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text('Built')\n")
+            args, env = self.raw_bridge(d, 'codex', body)
+            p = subprocess.run(args, env=env, capture_output=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr[-2000:])
+            self.assertIn(b'ok \xff\xfe \xe2\x9c\x93 done', p.stdout)
+            self.assertEqual(json.loads((d / 'result.json').read_text(encoding='utf-8')), {'summary': 'Built'})
+
+    def test_codex_invalid_utf8_overflow_still_detected(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            body = "import sys\nsys.stdout.buffer.write(b'ok \\xff\\xfe context_length_exceeded')\nraise SystemExit(1)\n"
+            args, env = self.raw_bridge(d, 'codex', body)
+            p = subprocess.run(args, env=env, capture_output=True, timeout=60)
+            self.assertEqual(p.returncode, 3, p.stderr[-2000:])
+            marker = json.loads((d / 'result.overflow.json').read_text(encoding='utf-8'))
+            self.assertEqual(marker['matched'], 'context_length_exceeded')
+
+    def test_codex_overflow_text_early_in_output_is_not_overflow(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            body = ("print('cat agent_bridge.py: CODEX_OVERFLOW = context_length_exceeded')\n"
+                    "for i in range(400): print('other output line %04d ' % i + 'x' * 40)\n"
+                    "raise SystemExit(1)\n")
+            args, env = self.raw_bridge(d, 'codex', body)
+            p = subprocess.run(args, env=env, capture_output=True, timeout=60)
+            self.assertEqual(p.returncode, 1, p.stderr[-2000:])
+            self.assertFalse((d / 'result.overflow.json').exists())
+            self.assertIn(b'context_length_exceeded', p.stdout)
+
+    def test_codex_output_streams_before_exit(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            go = d / 'go'
+            body = ("import sys,time\nfrom pathlib import Path\nsys.stdin.read()\nprint('early', flush=True)\n"
+                    f"go = Path({str(go)!r})\n"
+                    "deadline = time.time() + 20\n"
+                    "while not go.exists() and time.time() < deadline: time.sleep(0.05)\n"
+                    "if not go.exists(): raise SystemExit(1)\n"
+                    "Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text('Built')\n")
+            args, env = self.raw_bridge(d, 'codex', body)
+            with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                first = proc.stdout.readline()
+                go.write_text('', encoding='utf-8')
+                rest, err = proc.communicate(timeout=60)
+            self.assertEqual(first, b'early\n')
+            self.assertEqual(proc.returncode, 0, err[-2000:])
+
+    def test_codex_large_prompt_and_output_do_not_deadlock(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            (d / 'prompt.txt').write_text('p' * 2_000_000, encoding='utf-8')
+            body = ("import sys\nfrom pathlib import Path\n"
+                    "sys.stdout.write('o' * 2_000_000)\nsys.stdout.flush()\n"
+                    "assert len(sys.stdin.read()) == 2_000_000\n"
+                    "Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text('Built')\n")
+            args, env = self.raw_bridge(d, 'codex', body)
+            p = subprocess.run(args, env=env, capture_output=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(p.stdout.count(b'o'), 2_000_000)
+
     def test_ordinary_failure_writes_no_marker(self):
         for provider in ('claude', 'codex'):
             with self.subTest(provider=provider), tempfile.TemporaryDirectory() as td:
