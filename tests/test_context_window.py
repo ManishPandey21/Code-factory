@@ -1018,13 +1018,17 @@ class OverflowTests(unittest.TestCase):
         c['commands']['compactor'] = {'argv': [sys.executable, str(ROOT / 'tests/fake_agent.py'), 'compactor',
                                                '{prompt_file}', '{result_file}', str(self.events), 'fail'],
                                       'stdin_prompt': False, 'model': 'fixture', 'primary_skill': str(self.skill)}
-        c['context'] = {'max_history_tokens': 100}
+        # Sized so the first pass reaches the compactor and still leaves the retry room to shrink, whatever the
+        # temp path: after collapse, history is the latest attempt (about 60 tokens plus its absolute logs path)
+        # and a digest of about 90 tokens. 135 is above "latest + one stub" and below "latest + digest" for paths
+        # from /tmp up to about 170 characters longer. A budget below the stubs makes the retry unable to shrink.
+        c['context'] = {'max_history_tokens': 135}
         self.cfg.write_text(json.dumps(c), encoding='utf-8')
         self.commit()
         self.add('A', title='Implement OVERFLOW_ONCE fixture')
         home = runtime.locations(self.repo)[1]
-        for k, what in enumerate(('import error in alpha', 'assertion failed in beta'), 1):
-            records.update(home, 'A', 'RUNNING', attempts=k, worktree=str(home / 'wt' / f'A-{k}'))
+        for k, what in enumerate(('import error in alpha: ' + 'y' * 1500, 'assertion failed in beta'), 1):
+            records.update(home, 'A', 'RUNNING', attempts=k, worktree=f'wt/A-{k}')
             records.update(home, 'A', 'BLOCKED', error=what)
         records.update(home, 'A', 'PENDING')
         try:
@@ -1038,6 +1042,7 @@ class OverflowTests(unittest.TestCase):
         self.assertEqual(len([e for e in events if e.get('action') == 'autocompact_failed']), 1)
         logs = sorted((home / 'logs').glob('A-*'))[-1]
         self.assertEqual(len(list(logs.glob('compactor-*-prompt.txt'))), 1)
+        self.assertTrue((logs / 'builder-retry-prompt.txt').is_file())  # the retry itself ran, without the compactor
 
     def test_stale_marker_refuses_the_run(self):
         tmp = Path(tempfile.mkdtemp())
