@@ -8,6 +8,8 @@ export type TicketState =
 export type Priority = 'critical' | 'high' | 'medium' | 'normal';
 
 export interface GateItem {
+  /** `${ticket}:${need}`, unique within one queue response; the console selects by it. */
+  key: string;
   /** A ticket id, or for goal and proposal decisions the same string as `subject`. */
   ticket: string;
   /** Set only on goal and proposal decisions: `proposal:<id>` or `goal:<id>`. */

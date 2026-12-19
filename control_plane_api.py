@@ -257,6 +257,10 @@ def queue(home, repo=None):
         items.append({**item, 'category': category, 'priority': PRIORITY.get(category, 'normal'),
                       'title': row['ticket']['title'], 'role': row['ticket']['role'], 'risk': risk.get('level'),
                       'head': row['head_sha'], 'attempts': row['attempts'], 'updated': row['updated']})
+    for item in items:
+        # One ticket can need several decisions at once (an open breaker and a risk review): the
+        # console selects by this key, never by ticket alone.
+        item['key'] = f"{item['ticket']}:{item['need']}"
     order = ['critical', 'high', 'medium', 'normal']
     items.sort(key=lambda i: (order.index(i['priority']), -(i['updated'] or 0)))
     out = {'items': items}

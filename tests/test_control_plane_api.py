@@ -55,6 +55,19 @@ class ControlPlaneApi(unittest.TestCase):
         self.assertTrue(api.ticket_detail(self.home_dir, self.repo, 'A')['head'])
         self.assertIsNone(api.ticket_detail(self.home_dir, self.repo, 'D')['head'])
 
+    def test_queue_keys_unique_for_breaker_and_risk_review(self):
+        import records
+        self.build()
+        with records.connect(self.home_dir) as con:
+            for _ in range(3):
+                records.record(con, 'A', 'AWAITING_HUMAN', {'action': 'autocompact_failed'})
+        items = api.queue(self.home_dir, self.repo)['items']
+        a = [i for i in items if i['ticket'] == 'A']
+        self.assertEqual(sorted(i['need'] for i in a), ['context breaker open', 'human risk review'])
+        self.assertEqual({i['key'] for i in a}, {'A:context breaker open', 'A:human risk review'})
+        keys = [i['key'] for i in items]
+        self.assertEqual(len(keys), len(set(keys)))
+
     def test_queue_roster_and_detail_reflect_the_ledger(self):
         self.build()
         states = {t: r['state'] for t, r in self.states().items()}

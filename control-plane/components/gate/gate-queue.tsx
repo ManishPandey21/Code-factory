@@ -27,17 +27,17 @@ function CategoryIcon({ category }: { category: string }) {
 
 export function GateQueue({
   items, selected, onSelect,
-}: { items: GateItem[]; selected: string | null; onSelect: (id: string) => void }) {
+}: { items: GateItem[]; selected: string | null; onSelect: (key: string) => void }) {
   return (
     <ul role="listbox" aria-label="Approval queue" className="divide-y divide-line">
       {items.map((item) => {
-        const active = item.ticket === selected;
+        const active = item.key === selected;
         const p = PRIORITY[item.priority];
         return (
-          <li key={`${item.ticket}:${item.need}`} role="option" aria-selected={active}>
+          <li key={item.key} role="option" aria-selected={active}>
             <button
               type="button"
-              onClick={() => onSelect(item.ticket)}
+              onClick={() => onSelect(item.key)}
               className={cn(
                 'relative flex w-full flex-col gap-1.5 py-3 pl-4 pr-3 text-left hover:bg-raised/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-live',
                 active && 'bg-raised',

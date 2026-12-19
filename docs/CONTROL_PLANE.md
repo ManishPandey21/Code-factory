@@ -107,7 +107,7 @@ app/layout.tsx
          │  ├─ RiskReport (level, rationale, digest, head)
          │  └─ Logs (builder / risk / review log tails)
          ├─ action bar: Approve & resume · Reject & reroute to planner · Escalate to senior engineer
-         └─ ActionDialog (reviewer, note, explicit confirmation → copyable command)
+         └─ ActionDialog (snapshot on open; reviewer, note, explicit confirmation → copyable command)
 ```
 
 Primitives in `components/ui/` follow shadcn conventions (Radix Dialog and Tabs, `cva` variants). The colours are semantic tokens defined in `app/globals.css`:
@@ -264,6 +264,10 @@ Every command shown includes `--repo`. The dialog fills in the reviewer and note
 
 A button is disabled when the API offers no matching command for the ticket's current state.
 
+The dialog is bound to what you reviewed. When it opens it takes a snapshot of the candidate: the head, the risk digest, the hold version and the command template. The copyable command is always rendered from that snapshot, never from a later refresh. If a refresh changes a field the action depends on (approve: head or risk digest; reject: head; escalate: hold version), the dialog clears your confirmation, hides the command and shows **Candidate changed — review again**. **Review again** takes a new snapshot of the live candidate, and you confirm afresh.
+
+The queue selects by decision, not by ticket. Each item carries a `key` (`<ticket>:<need>`, unique within one `/api/queue` response), so a ticket with two open decisions (for example an open context breaker and a human risk review) shows two rows that select, open and navigate with J/K independently. `/gate?ticket=ID` preselects that ticket's first item.
+
 ### Agents & Sandboxes
 
 The factory has no long-lived agent processes to watch. Each builder, risk assessor and review lens is a single CLI invocation in a git worktree, and it leaves files in `logs/<worktree>/`: a prompt, an output log and (when it finished) a result JSON. `/api/runs` rebuilds the run history from those retained files:
@@ -298,7 +302,7 @@ Sandbox CPU/RAM and per-tool-call traces are still not recorded, and the page sa
 - **Polling with TanStack Query, not WebSockets.** The factory API is a stdlib Python server bound to loopback, and the ledger changes only when a command runs, a few times a minute at most. Polling every 3 s (queue and snapshot) and every 6 s (ticket detail) is cheap, survives server restarts, and keeps the Python side dependency-free. Server-sent events from the ledger cursor would be the next step if latency ever matters.
 - **A BFF proxy** (`app/api/factory/[...path]/route.ts`) is GET-only and allowlists `snapshot`, `agents`, `queue`, `ticket`, `goal`, `goals`, `graph`, `floor`, `audit`, `worktrees`, `runs` and `run-log`. The browser never reaches the factory port directly, and the factory's Host and Origin checks stay intact.
 - **When the API is unreachable,** the last good data stays on screen and the status bar turns rose with "showing last data".
-- **Local state** covers only the selection, the open dialog, and the reviewer name (saved in `localStorage`).
+- **Local state** covers only the selection (an item `key`), the open dialog with its snapshot of the reviewed candidate, and the reviewer name (saved in `localStorage`).
 
 ### Data the factory does not record yet
 
@@ -321,6 +325,12 @@ cd control-plane && npm ci --ignore-scripts && npm run build && npm start
 ```
 
 Then open <http://127.0.0.1:3100>. Set `FACTORY_API_URL` if the factory API runs on a port other than 8765.
+
+The console's component tests (Vitest, Testing Library, jsdom; `vitest.config.mts`) cover the decision flows: the dialog's snapshot and refresh handling, and key-based queue selection.
+
+```bash
+cd control-plane && npm ci --ignore-scripts && npm test && npm run typecheck
+```
 
 The console serves diffs, prompts and agent logs, so it stays local in the same way as the factory API. `npm start` and `npm run dev` bind to 127.0.0.1 only. The proxy also answers only requests whose Host is a loopback name (`127.0.0.1`, `localhost`, `[::1]`) and that are not cross-site, so a LAN peer or a DNS-rebinding page gets 403 even if someone starts Next on another interface. To reach it from another machine, use an SSH tunnel rather than binding it wider.
 

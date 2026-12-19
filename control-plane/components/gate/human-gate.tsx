@@ -75,18 +75,21 @@ function GateDetail({ item, action, setAction }: { item: GateItem; action: GateA
 export function HumanGate() {
   const { data, isLoading, error, dataUpdatedAt } = useGateQueue();
   const items = data?.items ?? [];
-  // ?ticket=ID (from the Assembly Line) preselects that item if it is in the queue.
+  // ?ticket=ID (from the Assembly Line) preselects that ticket's first item if it is in the queue.
   const requested = useSearchParams().get('ticket');
-  const [selected, setSelected] = useState<string | null>(requested);
+  // The selected item's key (ticket and need): one ticket can need several decisions at once.
+  const [selected, setSelected] = useState<string | null>(null);
 
-  // Keep a valid selection as the queue changes under us.
   useEffect(() => { setAction(null); }, [selected]);
 
+  // Keep a valid selection as the queue changes under us.
   useEffect(() => {
     if (!data) return; // keep a ?ticket= preselection until the queue has loaded
-    if (!items.length) setSelected(null);
-    else if (!selected || !items.some((i) => i.ticket === selected)) setSelected(items[0].ticket);
-  }, [data, items, selected]);
+    if (!items.length) { setSelected(null); return; }
+    if (selected && items.some((i) => i.key === selected)) return;
+    const wanted = !selected && requested ? items.find((i) => i.ticket === requested) : undefined;
+    setSelected((wanted ?? items[0]).key);
+  }, [data, items, selected, requested]);
 
   const [action, setAction] = useState<GateAction | null>(null);
   const openAction = useCallback((a: GateAction) => setAction(a), []);
@@ -96,9 +99,9 @@ export function HumanGate() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement;
       if (target.closest('input, textarea, [role="dialog"]')) return;
-      const index = items.findIndex((i) => i.ticket === selected);
-      if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); setSelected(items[Math.min(items.length - 1, index + 1)]?.ticket ?? null); }
-      else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); setSelected(items[Math.max(0, index - 1)]?.ticket ?? null); }
+      const index = items.findIndex((i) => i.key === selected);
+      if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); setSelected(items[Math.min(items.length - 1, index + 1)]?.key ?? null); }
+      else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); setSelected(items[Math.max(0, index - 1)]?.key ?? null); }
       else if (e.key === 'a') openAction('approve');
       else if (e.key === 'r') openAction('reject');
       else if (e.key === 'e') openAction('escalate');
@@ -107,7 +110,7 @@ export function HumanGate() {
     return () => window.removeEventListener('keydown', onKey);
   }, [items, selected, openAction]);
 
-  const current = items.find((i) => i.ticket === selected) ?? null;
+  const current = items.find((i) => i.key === selected) ?? null;
   const counts = items.reduce<Record<string, number>>((acc, i) => ({ ...acc, [i.priority]: (acc[i.priority] ?? 0) + 1 }), {});
 
   return (
@@ -134,8 +137,8 @@ export function HumanGate() {
       </aside>
       <main className="min-h-0 min-w-0">
         {current ? (current.subject
-          ? <GoalGateDetail key={current.ticket} item={current} action={action} setAction={setAction} />
-          : <GateDetail key={current.ticket} item={current} action={action} setAction={setAction} />)
+          ? <GoalGateDetail key={current.key} item={current} action={action} setAction={setAction} />
+          : <GateDetail key={current.key} item={current} action={action} setAction={setAction} />)
           : <Empty icon={Inbox} title="Select a ticket" body="Pick an item from the queue to see the AI's justification beside the evidence." />}
       </main>
     </div>
