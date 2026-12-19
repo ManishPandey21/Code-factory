@@ -176,6 +176,29 @@ class FactoryTests(unittest.TestCase):
         # Rewind only this throwaway fixture to exercise a changed dispatch base.
         self.git('reset','--hard',initial)
         self.assertEqual(json.loads(self.cli('run').stdout)['selected'],[])
+    def test_uncommitted_config_cannot_lower_human_levels(self):
+        import test_assurance
+        test_assurance.AssuranceTests.configure(self)
+        c=json.loads(self.cfg.read_text(encoding='utf-8'))
+        c['review_policy']['risk']['human_review_levels']=['critical']
+        self.cfg.write_text(json.dumps(c), encoding='utf-8')
+        self.git('rm','-q','--cached','.infra-factory/config.json');self.git('commit','-qm','drop config')
+        self.assertIn('?? .infra-factory/config.json',self.git('status','--porcelain','--untracked-files=all'))
+        self.add('A')
+        p=self.cli('run','--execute',code=2)
+        self.assertIn('not committed',p.stderr)
+        self.assertEqual(self.states()['A']['state'],'PENDING')
+        self.cli('run')  # the preview stays allowed while the config is untracked
+    def test_committed_config_with_crlf_matches(self):
+        # A Windows checkout: CRLF in the working copy, LF in the blob, keys in another order.
+        self.git('config','core.autocrlf','true')
+        c=json.loads(self.cfg.read_text(encoding='utf-8'))
+        self.cfg.write_bytes(json.dumps(dict(reversed(list(c.items()))),indent=2).replace('\n','\r\n').encode('utf-8'))
+        self.commit()
+        self.assertNotIn('\r',self.git('show','HEAD:.infra-factory/config.json'))
+        self.assertIn(b'\r\n',self.cfg.read_bytes())
+        self.add('A');self.cli('run','--execute')
+        self.assertEqual(self.states()['A']['state'],'READY')
     def test_publish_dry_run(self):
         self.add('A');self.cli('run','--execute')
         result=json.loads(self.cli('publish','--ticket','A').stdout)

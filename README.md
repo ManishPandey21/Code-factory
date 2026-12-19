@@ -53,7 +53,9 @@ autopilot, configuration, audits) is indexed in [docs/](docs/README.md).
 
 - **Unreleased:** `factory.py autopilot --execute [--publish]` drives tickets through
   run, review repair and bounded retries, then stops at one `inbox` of human
-  decisions. It never approves or merges. Goals and a read-only planner propose
+  decisions. It never merges, and it approves a risk gate only under a standing
+  `approval_policy` committed in `.infra-factory/config.json`; every `--execute`
+  operation refuses an uncommitted or locally edited configuration. Goals and a read-only planner propose
   tickets that wait for `proposal approve`/`reject`. See [autopilot](docs/AUTOPILOT.md)
   and the [control plane](docs/CONTROL_PLANE.md).
 - **0.5.0:** diff-selected specialist reviews, independent risk and human-review

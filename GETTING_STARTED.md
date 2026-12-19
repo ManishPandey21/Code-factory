@@ -89,6 +89,9 @@ Also add `.factory-test-output/` to `.gitignore`.
 
 **2d. Commit the setup** to `base_ref` through your normal review, and remove the
 config backup `configure.py` made. The base checkout must be clean at `base_ref`.
+This step is required: every `--execute` command refuses (exit 2, "Configuration is
+not committed") until `.infra-factory/config.json` is committed and unchanged, so an
+unreviewed config can never approve or run work. Previews and `status` work before it.
 
 ## 3. First ticket
 

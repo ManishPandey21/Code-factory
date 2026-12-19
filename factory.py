@@ -19,7 +19,7 @@ from skill_inventory import helper_prompt
 from egm import validate_handoff
 from verification_policy import validate_policy
 
-from runtime import ACTIVE, CLI_SLOTS, COMPLEXITIES, FactoryError, GIT_LOCK, MAX_ATTEMPTS, STOP, TransientError, VERIFY_LOCK, alive, assert_committed_scope, attempt_limit, changed_entries, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, kill_tree, locations, lock, overlap, protected, reserved, run_agent, scoped, within
+from runtime import ACTIVE, CLI_SLOTS, COMPLEXITIES, FactoryError, GIT_LOCK, MAX_ATTEMPTS, STOP, TransientError, VERIFY_LOCK, alive, assert_committed_scope, attempt_limit, changed_entries, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, kill_tree, locations, lock, overlap, protected, require_committed_config, reserved, run_agent, scoped, within
 from records import add_ticket, connect, inherited_attempts, initialize_db, record, reject_dependency_cycle, update, validate_ticket
 from dispatch import builder_key, execute_ticket, reviewer_spec_for, routing_evidence, select_tickets, strict_routing
 from knowledge import assets_merged, set_asset_status
@@ -27,6 +27,8 @@ from evidence import MANIFESTS, TEST_DIRS, acceptance_items, check_evidence_file
 
 
 def publish(repo, home, c, ticket_id, execute):
+    if execute:
+        require_committed_config(repo, c)
     with connect(home) as con:
         require_unheld(con, ticket_id)
         row = con.execute('SELECT * FROM tickets WHERE id=?', (ticket_id,)).fetchone()
@@ -134,6 +136,8 @@ def publish(repo, home, c, ticket_id, execute):
 def policy_approve(repo, home, c, args):
     """Sign off a risk gate under the committed approval_policy. Caller holds the lock."""
     import approval_policy
+    if args.execute:
+        require_committed_config(repo, c)
     with connect(home) as con:
         require_unheld(con, args.ticket)
         row = con.execute('SELECT * FROM tickets WHERE id=?', (args.ticket,)).fetchone()
@@ -546,6 +550,7 @@ def dispatch_command(args, repo, home):
             print(json.dumps(intake(repo, home, c, args)))
             return 0
         if args.action == 'approve':
+            require_committed_config(repo, c)
             with connect(home) as con:
                 require_unheld(con, args.ticket)
                 row = con.execute('SELECT * FROM tickets WHERE id=?', (args.ticket,)).fetchone()
@@ -565,6 +570,8 @@ def dispatch_command(args, repo, home):
             return policy_approve(repo, home, c, args)
         if args.action == 'repair':
             from repair import repair_candidate
+            if args.execute:
+                require_committed_config(repo, c)
             return repair_candidate(sys.modules[__name__], repo, home, c, args)
         if args.action == 'reject':
             with connect(home) as con:
@@ -617,6 +624,8 @@ def dispatch_command(args, repo, home):
         base = git(repo, 'rev-parse', c['base_ref'])
         if git(repo, 'rev-parse', 'HEAD') != base or dirty(repo, allow_config=True):
             raise FactoryError('Base checkout must be clean and HEAD must equal configured base_ref')
+        if args.execute:
+            require_committed_config(repo, c, base)
         with connect(home) as con:
             # Manual merges are recognized only by exact candidate ancestry.
             rows = [dict(r) for r in con.execute('SELECT * FROM tickets ORDER BY updated,id')]

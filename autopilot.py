@@ -246,11 +246,20 @@ class Autopilot:
         self.max_rounds, self.max_steps, self.max_minutes = max_rounds, max_steps, max_minutes
         self.attempt_limit = attempt_limit(c)
         self.can_repair = c.get('repair_policy') is not None
-        self.policy_approve = c.get('approval_policy') is not None
+        # A standing policy decides only when it is the committed configuration (finding 01).
+        self.policy_approve = c.get('approval_policy') is not None and self.config_committed()
         self.state_dir = self.home / 'autopilot'
         self.out = out
         self.started = time.monotonic()
         self.steps = 0
+
+    def config_committed(self):
+        from runtime import FactoryError, require_committed_config
+        try:
+            require_committed_config(self.repo, self.c)
+        except FactoryError:
+            return False
+        return True
 
     # Persistence: memory survives runs so a second autopilot cannot re-enter a known loop.
     def load_memory(self):
