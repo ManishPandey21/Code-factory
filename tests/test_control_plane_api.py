@@ -34,6 +34,17 @@ class ControlPlaneApi(unittest.TestCase):
         self.cli('autopilot', '--execute')
         self.home_dir = locations(self.repo)[1]
 
+    def test_ticket_detail_includes_context(self):
+        import records
+        self.build()
+        detail = api.ticket_detail(self.home_dir, self.repo, 'B')
+        self.assertEqual(detail['context'], {'breaker': {'open': False, 'failures': 0}, 'boundaries': []})
+        with records.connect(self.home_dir) as con:
+            records.record(con, 'B', 'READY', {'action': 'compact_boundary', 'layer': 'snip', 'items': []})
+        context = api.ticket_detail(self.home_dir, self.repo, 'B')['context']
+        self.assertEqual([b['layer'] for b in context['boundaries']], ['snip'])
+        self.assertEqual(context['breaker'], {'open': False, 'failures': 0})
+
     def test_queue_roster_and_detail_reflect_the_ledger(self):
         self.build()
         states = {t: r['state'] for t, r in self.states().items()}
@@ -273,6 +284,29 @@ class ControlPlaneApi(unittest.TestCase):
         os.symlink(moved, self.home_dir / 'logs' / earlier, target_is_directory=True)
         builders = [r for r in api.runs(self.home_dir, self.repo)['runs'] if (r['ticket'], r['role']) == ('C', 'builder')]
         self.assertEqual([r['directory'] for r in builders], [run['directory']])  # linked directory skipped
+
+    def test_runs_include_builder_retry_and_compactor_runs(self):
+        self.build()
+        run = next(r for r in api.runs(self.home_dir, self.repo)['runs'] if (r['ticket'], r['role']) == ('A', 'builder'))
+        directory = self.home_dir / 'logs' / run['directory']
+        for prefix, result in (('builder-retry', '{}'), ('compactor-1', '{"summary": "s"}')):
+            (directory / f'{prefix}-prompt.txt').write_text('prompt ' + prefix, encoding='utf-8')
+            (directory / f'{prefix}.log').write_text('log ' + prefix, encoding='utf-8')
+            (directory / f'{prefix}-result.json').write_text(result, encoding='utf-8')
+        found = {r['prefix']: r for r in api.runs(self.home_dir, self.repo)['runs'] if r['directory'] == run['directory']}
+        self.assertEqual((found['builder-retry']['role'], found['builder-retry']['lens'], found['builder-retry']['agent']),
+                         ('builder', None, 'backend'))
+        self.assertEqual((found['compactor-1']['role'], found['compactor-1']['lens'], found['compactor-1']['agent']),
+                         ('compactor', None, 'compactor'))
+        self.assertEqual({found[p]['status'] for p in ('builder-retry', 'compactor-1')}, {'finished'})
+        for prefix in ('builder-retry', 'compactor-1'):
+            self.assertEqual(api.run_log(self.home_dir, run['directory'], prefix, 'log')['text'], 'log ' + prefix)
+            self.assertEqual(api.run_log(self.home_dir, run['directory'], prefix, 'prompt')['text'], 'prompt ' + prefix)
+        with self.assertRaises(ValueError):
+            api.run_log(self.home_dir, run['directory'], 'compactor-x', 'log')
+        tails = api.ticket_detail(self.home_dir, self.repo, 'A')['logs']['tails']
+        self.assertIn('builder-retry.log', tails)
+        self.assertIn('compactor-1.log', tails)
 
     def test_http_routes_are_loopback_only_and_read_only(self):
         self.build()

@@ -40,6 +40,7 @@
 
 ## Unreleased — Local pilot audit hardening
 
+- Add builder context-window management: typed prompt items under a token budget, Snip, MicroCompact, Context Collapse and AutoCompact layers, non-destructive `compact_boundary` ledger events, verbatim skill re-injection, a compactor circuit breaker (`context reset-breaker`), and one reactive retry on prompt-too-long. Add `context show [--expand N]`, a `context` field on `/api/ticket`, optional `context` config and `commands.compactor`. See `docs/CONTEXT_WINDOW.md`.
 - Auto-protect repository paths referenced by checks/verification argv, including base-only deleted inputs.
 - Require Git >= 2.29 before controller or cold-checkout work.
 - Use explicit UTF-8 text I/O and check path components below trusted roots, allowing OS temporary-root aliases while rejecting internal links/reparse points.

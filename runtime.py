@@ -137,6 +137,20 @@ def lock(home, filename='coordinator.lock'):
         target.unlink(missing_ok=True)
 
 
+def _positive_int(v):
+    return isinstance(v, int) and not isinstance(v, bool) and v > 0
+
+
+def validate_context(c):
+    block = c.get('context', {})
+    keys = ('max_history_tokens', 'breaker_failures', 'item_soft_cap_tokens')
+    if not isinstance(block, dict) or set(block) - set(keys) or not all(_positive_int(v) for v in block.values()):
+        raise FactoryError('context must be an object of positive integers: ' + ', '.join(keys))
+    for name, spec in c['commands'].items():
+        if 'max_history_tokens' in spec and not _positive_int(spec['max_history_tokens']):
+            raise FactoryError(f'command {name}: max_history_tokens must be a positive integer')
+
+
 def config(repo):
     c = json.loads((repo / '.infra-factory/config.json').read_text(encoding='utf-8'))
     if not isinstance(c, dict) or c.get('version') != 1 or not isinstance(c.get('base_ref'), str):
@@ -155,6 +169,7 @@ def config(repo):
     extra = c.get('protected_paths', [])
     if not isinstance(extra, list) or not all(isinstance(x, str) and x.strip() for x in extra):
         raise FactoryError('protected_paths must be a list of nonempty strings')
+    validate_context(c)
     policy = review_policy.validate(c.get('review_policy', {}))
     for role in review_policy.required_commands(policy):
         if role not in c['commands']:
@@ -320,10 +335,36 @@ def invoke(args, cwd, log, timeout, prompt=None, env=None, split_stderr=False):
             raise FactoryError(f'Command exited {p.returncode}; see {log}')
 
 
+class PromptTooLong(FactoryError):
+    """The CLI reported that the prompt exceeded its context window (an overflow marker was written)."""
+
+
+def overflow_marker(result_path):
+    return result_path.with_name(result_path.stem + '.overflow.json')
+
+
+def _valid_overflow_marker(path):
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get('schema') == 1
+
+
 def run_agent(spec, wt, prompt_path, result_path, log, timeout, prompt):
     # Exactly the prompt's UTF-8 bytes on every platform (text mode would write CRLF on Windows), so a recorded
     # sha256 of the prompt matches the retained file.
+    marker = overflow_marker(result_path)
+    if os.path.lexists(marker):
+        raise FactoryError(f'Stale overflow marker: {marker}')
     prompt_path.write_bytes(prompt.encode('utf-8'))
     args = command(spec, {'worktree': wt, 'prompt_file': prompt_path, 'result_file': result_path, 'model': spec.get('model', '')})
-    invoke(args, wt, log, timeout, prompt if spec.get('stdin_prompt', False) else None)
+    try:
+        invoke(args, wt, log, timeout, prompt if spec.get('stdin_prompt', False) else None)
+    except FactoryError:
+        if _valid_overflow_marker(marker):
+            raise PromptTooLong(f'Prompt too long for {prompt_path.name}') from None
+        raise
 

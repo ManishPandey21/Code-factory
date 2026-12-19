@@ -124,6 +124,179 @@ sys.stdin.read()
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertEqual(json.loads((d / 'result.json').read_text(encoding='utf-8')), {'summary': 'Built'})
 
+    def overflow_setup(self, td):
+        d = Path(td)
+        (d / 'prompt.txt').write_text('Build', encoding='utf-8')
+        return d
+
+    def test_claude_overflow_writes_marker(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            body = ("import json\nprint(json.dumps({'type':'result','is_error':True,'result':'Prompt is too long'}))\n"
+                    "raise SystemExit(1)\n")
+            p = self.fixture_run(d, 'claude', body, mode='builder')
+            self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+            marker = json.loads((d / 'result.overflow.json').read_text(encoding='utf-8'))
+            self.assertEqual(marker['schema'], 1)
+            self.assertEqual(marker['provider'], 'claude')
+            self.assertIn('rompt is too long', marker['matched'])
+            self.assertFalse((d / 'result.json').exists())
+
+    def test_claude_is_error_with_zero_exit_also_overflows(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            body = ("import json\nprint(json.dumps({'is_error':True,'result':'The context window is full'}))\n")
+            p = self.fixture_run(d, 'claude', body, mode='builder')
+            self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+            self.assertTrue((d / 'result.overflow.json').exists())
+
+    def test_codex_overflow_writes_marker(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            body = "import sys\nprint('error: context_length_exceeded')\nraise SystemExit(1)\n"
+            p = self.fixture_run(d, 'codex', body, mode='builder')
+            self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+            marker = json.loads((d / 'result.overflow.json').read_text(encoding='utf-8'))
+            self.assertEqual((marker['provider'], marker['matched']), ('codex', 'context_length_exceeded'))
+            self.assertIn('context_length_exceeded', p.stdout)
+
+    def raw_bridge(self, d, provider, body, mode='builder', **kw):
+        fixture = d / provider
+        fixture.write_text('#!' + sys.executable + '\n' + body, encoding='utf-8')
+        fixture.chmod(0o755)
+        env = dict(os.environ, PATH=str(d) + os.pathsep + os.environ.get('PATH', ''))
+        args = [sys.executable, str(ROOT / 'agent_bridge.py'), '--provider', provider, '--mode', mode,
+                '--model', 'fixture', '--prompt-file', str(d / 'prompt.txt'), '--result-file', str(d / 'result.json')]
+        return args, env
+
+    def test_codex_invalid_utf8_output_reaches_log(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            body = ("import sys\nfrom pathlib import Path\nsys.stdin.read()\n"
+                    "sys.stdout.buffer.write(b'ok \\xff\\xfe \\xe2\\x9c\\x93 done\\n')\n"
+                    "Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text('Built')\n")
+            args, env = self.raw_bridge(d, 'codex', body)
+            p = subprocess.run(args, env=env, capture_output=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr[-2000:])
+            self.assertIn(b'ok \xff\xfe \xe2\x9c\x93 done', p.stdout)
+            self.assertEqual(json.loads((d / 'result.json').read_text(encoding='utf-8')), {'summary': 'Built'})
+
+    def test_codex_invalid_utf8_overflow_still_detected(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            body = "import sys\nsys.stdout.buffer.write(b'ok \\xff\\xfe context_length_exceeded')\nraise SystemExit(1)\n"
+            args, env = self.raw_bridge(d, 'codex', body)
+            p = subprocess.run(args, env=env, capture_output=True, timeout=60)
+            self.assertEqual(p.returncode, 3, p.stderr[-2000:])
+            marker = json.loads((d / 'result.overflow.json').read_text(encoding='utf-8'))
+            self.assertEqual(marker['matched'], 'context_length_exceeded')
+
+    def test_codex_overflow_text_early_in_output_is_not_overflow(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            body = ("print('cat agent_bridge.py: CODEX_OVERFLOW = context_length_exceeded')\n"
+                    "for i in range(400): print('other output line %04d ' % i + 'x' * 40)\n"
+                    "raise SystemExit(1)\n")
+            args, env = self.raw_bridge(d, 'codex', body)
+            p = subprocess.run(args, env=env, capture_output=True, timeout=60)
+            self.assertEqual(p.returncode, 1, p.stderr[-2000:])
+            self.assertFalse((d / 'result.overflow.json').exists())
+            self.assertIn(b'context_length_exceeded', p.stdout)
+
+    def test_codex_output_streams_before_exit(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            go = d / 'go'
+            body = ("import sys,time\nfrom pathlib import Path\nsys.stdin.read()\nprint('early', flush=True)\n"
+                    f"go = Path({str(go)!r})\n"
+                    "deadline = time.time() + 20\n"
+                    "while not go.exists() and time.time() < deadline: time.sleep(0.05)\n"
+                    "if not go.exists(): raise SystemExit(1)\n"
+                    "Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text('Built')\n")
+            args, env = self.raw_bridge(d, 'codex', body)
+            with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                first = proc.stdout.readline()
+                go.write_text('', encoding='utf-8')
+                rest, err = proc.communicate(timeout=60)
+            self.assertEqual(first, b'early\n')
+            self.assertEqual(proc.returncode, 0, err[-2000:])
+
+    def test_codex_large_prompt_and_output_do_not_deadlock(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            (d / 'prompt.txt').write_text('p' * 2_000_000, encoding='utf-8')
+            body = ("import sys\nfrom pathlib import Path\n"
+                    "sys.stdout.write('o' * 2_000_000)\nsys.stdout.flush()\n"
+                    "assert len(sys.stdin.read()) == 2_000_000\n"
+                    "Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text('Built')\n")
+            args, env = self.raw_bridge(d, 'codex', body)
+            p = subprocess.run(args, env=env, capture_output=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(p.stdout.count(b'o'), 2_000_000)
+
+    def test_ordinary_failure_writes_no_marker(self):
+        for provider in ('claude', 'codex'):
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as td:
+                d = self.overflow_setup(td)
+                body = "print('something else broke')\nraise SystemExit(1)\n"
+                p = self.fixture_run(d, provider, body, mode='builder')
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertFalse((d / 'result.overflow.json').exists())
+
+    def test_existing_overflow_marker_refuses_to_start(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            (d / 'result.overflow.json').write_text('stale', encoding='utf-8')
+            p = self.fixture_run(d, 'codex', "raise RuntimeError('must never run')\n", mode='builder')
+            self.assertEqual(p.returncode, 2)
+            self.assertIn('Overflow marker path already exists', p.stderr)
+
+    def test_strict_claude_overflow_records_prompt_too_long(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            fixture = d / 'claude'
+            fixture.write_text('#!' + sys.executable + '\nimport json\nprint(json.dumps({"type":"result","is_error":True,'
+                               '"result":"Prompt is too long"}))\nraise SystemExit(1)\n', encoding='utf-8')
+            fixture.chmod(0o755)
+            env = dict(os.environ, PATH=str(d) + os.pathsep + os.environ['PATH'])
+            p = subprocess.run([sys.executable, str(ROOT / 'agent_bridge.py'), '--provider', 'claude', '--mode', 'builder',
+                                '--model', 'claude-opus-4-1-20250805', '--effort', 'high', '--strict-routing',
+                                '--prompt-file', str(d / 'prompt.txt'), '--result-file', str(d / 'result.json')],
+                               env=env, capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+            evidence = json.loads((d / 'result.routing.json').read_text(encoding='utf-8'))
+            self.assertEqual(evidence['outcome'], 'prompt_too_long')
+            self.assertTrue((d / 'result.overflow.json').exists())
+
+    def test_compactor_mode_returns_summary_and_refuses_grants(self):
+        for provider in ('claude', 'codex'):
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as td:
+                d = self.overflow_setup(td)
+                if provider == 'codex':
+                    body = ("import sys\nfrom pathlib import Path\nprompt = sys.stdin.read()\n"
+                            "assert 'Transport override' not in prompt\n"
+                            "assert sys.argv[sys.argv.index('--sandbox')+1]=='read-only'\n"
+                            "Path(sys.argv[sys.argv.index('--output-last-message')+1]).write_text('short summary')\n")
+                else:
+                    body = ("import json,sys\nassert 'Transport override' not in sys.stdin.read()\n"
+                            "assert sys.argv[sys.argv.index('--permission-mode')+1]=='plan'\n"
+                            "print(json.dumps({'is_error': False, 'result': 'short summary'}))\n")
+                p = self.fixture_run(d, provider, body, mode='compactor')
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                self.assertEqual(json.loads((d / 'result.json').read_text(encoding='utf-8')), {'summary': 'short summary'})
+        for flag in (['--allow-command', 'x'], ['--read-dir', '/tmp']):
+            with self.subTest(flag=flag), tempfile.TemporaryDirectory() as td:
+                d = self.overflow_setup(td)
+                (d / 'codex').write_text('#!' + sys.executable + '\nraise RuntimeError("must never run")\n', encoding='utf-8')
+                (d / 'codex').chmod(0o755)
+                p = subprocess.run([sys.executable, str(ROOT / 'agent_bridge.py'), '--provider', 'codex', '--mode', 'compactor',
+                                    '--model', 'fixture', '--prompt-file', str(d / 'prompt.txt'),
+                                    '--result-file', str(d / 'result.json'), *flag],
+                                   env=dict(os.environ, PATH=str(d) + os.pathsep + os.environ['PATH']),
+                                   capture_output=True, text=True, encoding='utf-8')
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertIn('the compactor gets no tool grants', p.stderr)
+
     def check(self,provider,broken=False):
         with tempfile.TemporaryDirectory() as td:
             d=Path(td); prompt=d/'prompt.txt';prompt.write_text('Review the candidate', encoding='utf-8')

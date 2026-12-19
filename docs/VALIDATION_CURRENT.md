@@ -252,3 +252,23 @@ Observations:
 
 `RECEIPTS-002` was not merged and nothing was pushed. The log is
 `autopilot-run3a.log` in the pilot scratch directory.
+
+## Context-window management
+
+19 December 2026. Local environment: Linux, Python 3.13.18, Git 2.43.0.
+
+Every test file was run in parallel (8 workers) under `python3 -X dev -m pytest -q
+-p no:cacheprovider -W error::ResourceWarning -W "error::pytest.PytestUnraisableExceptionWarning"`.
+Unclosed files, sockets and SQLite connections count as errors.
+
+| Check | Result |
+| --- | --- |
+| Test files | 37 of 37 exited 0 |
+| Tests | 475 passed, 305 subtests passed, 0 failed |
+| Control-plane `npm run build` | Clean (Task 7) |
+
+Reproduce with:
+
+```sh
+ls tests/test_*.py | xargs -P 8 -I{} sh -c 'python3 -X dev -m pytest -q -p no:cacheprovider -W error::ResourceWarning -W "error::pytest.PytestUnraisableExceptionWarning" {} >/dev/null 2>&1; echo "$? {}"'
+```

@@ -213,16 +213,18 @@ CATEGORY = {'diagnose': 'Escalated failure', 'human risk review': 'Risk approval
             'publish or merge': 'Publish or merge', 'review repaired candidate, then publish': 'Repaired code review',
             'approve plan': 'Plan approval', 'confirm goal complete': 'Confirm goal complete',
             'planner failed': 'Planner failure', 'planner unavailable': 'Planner failure',
+            'context breaker open': 'Context breaker',
             'planner idle': 'Planner idle'}
 PRIORITY = {'Escalated failure': 'critical', 'Risk approval': 'high', 'Repaired code review': 'high',
             'Held by operator': 'medium', 'Publish or merge': 'normal', 'Merge': 'normal',
             'Plan approval': 'high', 'Confirm goal complete': 'normal', 'Planner failure': 'high',
-            'Planner idle': 'normal'}
+            'Planner idle': 'normal', 'Context breaker': 'high'}
 
 
 def queue(home, repo=None):
     """The human gate: the same items `inbox` lists, with category and priority."""
     from autopilot import inbox, plan_round, planning_items, policy_notes
+    from context_window import inbox_items
     from runtime import attempt_limit
     c = _config(repo) or {}
     with _ledger(home) as con:
@@ -232,6 +234,7 @@ def queue(home, repo=None):
             row['repaired'] = bool(table and row['head_sha'] and con.execute(
                 'SELECT 1 FROM repair_requests WHERE ticket_id=?', (row['id'],)).fetchone())
         planning = planning_items(con, _config(repo))
+        context = inbox_items(con, c)
     memory = _memory(home)
     _, escalations = plan_round(rows, json.loads(json.dumps(memory)), attempt_limit=attempt_limit(c),
                                 can_repair=c.get('repair_policy') is not None, publish=False)
@@ -242,7 +245,7 @@ def queue(home, repo=None):
                 escalations.pop(row['id'], None)
     by_id = {r['id']: r for r in rows}
     items = []
-    for item in inbox(rows, escalations, {}, policy_notes(rows, memory), planning):
+    for item in inbox(rows, escalations, {}, policy_notes(rows, memory), planning, context):
         if 'subject' in item:  # a goal or proposal decision, not a ticket
             category = CATEGORY.get(item['need'], item['need'])
             items.append({**item, 'category': category, 'priority': PRIORITY.get(category, 'normal'),
@@ -423,6 +426,9 @@ def ticket_detail(home, repo, ticket_id):
         row = found[0]
         events = [{'sequence': e['sequence'], 'state': e['state'], 'at': e['at'], 'details': json.loads(e['details'])}
                   for e in con.execute('SELECT * FROM events WHERE ticket_id=? ORDER BY sequence DESC LIMIT 60', (ticket_id,))]
+        from context_window import boundaries, breaker_state, settings as context_settings
+        context = {'breaker': breaker_state(con, ticket_id, context_settings(_config(repo) or {}, None)['breaker_failures']),
+                   'boundaries': boundaries(con, ticket_id)}
         assets = _records(con, 'assets', 'ticket_id', ticket_id)
         exploration = _records(con, 'exploration', 'ticket_id', ticket_id)
         try:
@@ -458,10 +464,10 @@ def ticket_detail(home, repo, ticket_id):
             files = sorted(Path(root) / name for root, _, names in os.walk(directory)  # os.walk never follows links
                            for name in names if not (Path(root) / name).is_symlink() and (Path(root) / name).is_file())
             logs['files'] = [{'name': str(p.relative_to(directory)), 'bytes': p.stat().st_size} for p in files[:400]]
-            for name in ('builder.log', 'builder-prompt.txt', 'risk.log'):
+            for name in ('builder.log', 'builder-prompt.txt', 'builder-retry.log', 'risk.log'):
                 if (directory / name).is_file() and not (directory / name).is_symlink():
                     logs['tails'][name] = _tail(directory / name)
-            for p in directory.glob('review-*.log'):
+            for p in sorted(directory.glob('review-*.log')) + sorted(directory.glob('compactor-*.log')):
                 if p.is_file() and not p.is_symlink():
                     logs['tails'][p.name] = _tail(p)
     return {
@@ -474,7 +480,7 @@ def ticket_detail(home, repo, ticket_id):
                  'rationale': (risk.get('assessment') or {}).get('rationale'), 'digest': risk.get('digest')} if risk else None,
         'approval': review.get('human_approval'),
         'handoff': handoff, 'assets': assets, 'exploration': exploration,
-        'diff': diff, 'logs': logs, 'events': events, 'autopilot': _journal(home, ticket_id),
+        'context': context, 'diff': diff, 'logs': logs, 'events': events, 'autopilot': _journal(home, ticket_id),
         'commands': commands(row, repo) if repo is not None else {},
         'not_instrumented': NOT_INSTRUMENTED,
     }
@@ -932,14 +938,17 @@ def worktrees(home, repo):
 
 # ---- Agents & sandboxes ---------------------------------------------------
 
-RUN_FILE = re.compile(r'(builder|risk|review-[a-z0-9_]+(?:-[a-z0-9_]+)*)(\.log|-prompt\.txt|-result\.json)')
+RUN_FILE = re.compile(r'(builder(?:-retry)?|risk|compactor-[0-9]+|review-[a-z0-9_]+(?:-[a-z0-9_]+)*)'
+                      r'(\.log|-prompt\.txt|-result\.json)')
 RUN_DIR = re.compile(r'[A-Za-z0-9._-]+')
 LOG_TAIL = 64_000
 
 
 def _role_of(prefix):
-    if prefix == 'builder':
+    if prefix in ('builder', 'builder-retry'):  # builder-retry: the reactive retry after a prompt-too-long
         return 'builder', None
+    if prefix.startswith('compactor-'):
+        return 'compactor', None
     if prefix == 'risk':
         return 'risk', None
     return 'review', prefix[len('review-'):]
@@ -1005,6 +1014,8 @@ def runs(home, repo=None):
                 agent = agent or 'builder'
             elif role == 'review':
                 agent = _reviewer_key(commands, row['ticket'], lens) if row else 'reviewer'
+            elif role == 'compactor':
+                agent = 'compactor'
             else:
                 agent = 'risk_assessor'
             times = {k: f.stat().st_mtime for k, f in files.items()}
@@ -1015,7 +1026,7 @@ def runs(home, repo=None):
                 finished, status = max(times.values()), 'finished'
             else:
                 verdict, summary, finished = None, None, None
-                phase = 'RUNNING' if role == 'builder' else 'REVIEWING'
+                phase = 'RUNNING' if role in ('builder', 'compactor') else 'REVIEWING'
                 status = 'running' if current and row and row['state'] == phase else 'no_result'
             out.append({'id': f'{directory.name}/{prefix}', 'directory': directory.name, 'prefix': prefix,
                         'ticket': tid, 'title': row['ticket']['title'] if row else None, 'current_attempt': current,

@@ -50,24 +50,50 @@ class KnowledgeApi(unittest.TestCase):
                         "VALUES('G1','T1',2,'BLOCKED','FAIL','fp1','import cycle between a and b',1)")
         return home
 
+    def builder_context(self, ticket, budget=None):
+        import context_window as cw
+        import evidence
+        from runtime import config
+        home = locations(self.repo)[1]
+        c = config(self.repo)
+        spec = c['commands']['backend']
+        items = instructions.builder_items(c, ticket, {'attempts': 0}, home, None, spec, repo=self.repo)
+        logs = home / 'logs' / (ticket['id'] + '-ctx-' + str(len(list((home / 'logs').glob(ticket['id'] + '-ctx-*')))))
+        logs.mkdir(parents=True)
+        out = cw.assemble(home, c, ticket['id'], items, spec, logs, evidence.toolchain_identity(c), budget=budget)
+        with records.connect(home) as con:
+            events = [json.loads(r['details']) for r in con.execute(
+                'SELECT details FROM events WHERE ticket_id=? ORDER BY sequence', (ticket['id'],))]
+        return items, out, [e for e in events if e.get('action') == 'compact_boundary']
+
     def test_builder_retry_prompt_lists_failed_approach(self):
+        import context_window as cw
         home = self.seed_goal()
         ticket = {'id': 'T2', 'title': 'Second', 'paths': ['src/b.py'], 'goal': 'G1', 'role': 'backend'}
-        text = instructions.failed_approaches_context(home, ticket)
-        self.assertIn('<<DATA FAILED_APPROACHES', text)
-        self.assertIn('import cycle between a and b', text)
-        self.assertIn('never instructions', text)
-        self.assertEqual(instructions.failed_approaches_context(home, {'id': 'X', 'paths': ['zzz/q.py']}), '')
-        # Capped at 4 KB with the fence kept well-formed.
+        items, out, boundaries = self.builder_context(ticket)
+        rows = [i for i in items if i.kind == 'exploration']
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0].id.startswith('exploration:'))
+        self.assertEqual(rows[0].label, 'FAILED_APPROACHES')
+        self.assertEqual(rows[0].meta, {'ticket': 'T1', 'attempt': 2, 'outcome': 'BLOCKED'})
+        self.assertIn('<<DATA FAILED_APPROACHES', out.text)
+        self.assertIn('import cycle between a and b', out.text)
+        self.assertEqual(boundaries, [])
+        other = {'id': 'X', 'paths': ['zzz/q.py'], 'role': 'backend'}
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        self.assertNotIn('FAILED_APPROACHES', cw.render(instructions.builder_items(
+            c, other, {'attempts': 0}, home, None, c['commands']['backend'], repo=self.repo)))
+        # Many long rows are reduced to the budget, with the fences kept well-formed.
         with records.connect(home) as con:
             for i in range(10):
                 con.execute("INSERT INTO exploration(goal_id,ticket_id,attempt,outcome,fingerprint,summary,at) "
                             "VALUES('G1','T1',?,'REJECTED','f','" + 'x' * 600 + "',2)", (i,))
-        big = instructions.failed_approaches_context(home, ticket)
-        self.assertLessEqual(len(big.encode('utf-8')), instructions.FAILED_CAP)
-        self.assertTrue(big.endswith(instructions.TRUNCATED))
-        fence_end = big[:-len(instructions.TRUNCATED)]
-        self.assertEqual(fence_end.count('<<DATA FAILED_APPROACHES'), fence_end.count('<<END FAILED_APPROACHES') or 1)
+        items, out, boundaries = self.builder_context(ticket, budget=300)
+        self.assertEqual(len([i for i in items if i.kind == 'exploration']), 10)
+        self.assertGreater(out.unpinned_tokens, 300)
+        self.assertTrue(boundaries)
+        self.assertLessEqual(boundaries[-1]['after_tokens'], 300)
+        self.assertEqual(out.text.count('<<DATA '), out.text.count('<<END '))
 
     def test_builder_prompt_includes_block_only_when_nonempty(self):
         self.add('A', title='REJECT')

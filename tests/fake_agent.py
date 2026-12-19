@@ -7,6 +7,12 @@ import sys
 import time
 
 mode, prompt_path, result_path, event_dir = sys.argv[1:5]  # bridge grants may follow
+if mode == 'compactor':  # its prompt holds no ticket JSON; trailing argv picks a failure
+    if 'fail' in sys.argv[5:]:
+        sys.exit(1)
+    summary = 'x' * 6000 if 'huge' in sys.argv[5:] else 'fixture summary'
+    Path(result_path).write_text(json.dumps({'summary': summary}), encoding='utf-8')
+    sys.exit(0)
 prompt = Path(prompt_path).read_text(encoding='utf-8')
 ticket = json.JSONDecoder().raw_decode(prompt[prompt.index('{'):])[0]
 tid = ticket['id']
@@ -37,6 +43,12 @@ if mode == 'planner':
         result.update(complete=True, complete_rationale=None)
     Path(result_path).write_text('this is not JSON' if 'GARBAGE' in objective else json.dumps(result), encoding='utf-8')
 elif mode == 'builder':
+    flag = events / ('overflow-' + tid)
+    if 'OVERFLOW_ALWAYS' in ticket['title'] or ('OVERFLOW_ONCE' in ticket['title'] and not flag.exists()):
+        flag.write_text('1', encoding='utf-8')  # report a context overflow the way the bridge does
+        Path(result_path).with_name(Path(result_path).stem + '.overflow.json').write_text(json.dumps(
+            {'schema': 1, 'provider': 'fixture', 'matched': 'prompt is too long'}), encoding='utf-8')
+        sys.exit(3)
     time.sleep(.35)
     (Path.cwd()/ticket['paths'][0]).write_text('value = 42\n', encoding='utf-8')
     if 'HANDOFF' in ticket['title']:
@@ -70,4 +82,5 @@ else:
     if 'NO_ACCEPTANCE' in ticket['title']: result['acceptance_covered']=[]
     Path(result_path).write_text(json.dumps(result), encoding='utf-8')
 end = time.time()
-(events/(tid+'-'+mode+'-'+str(os.getpid())+'.json')).write_text(json.dumps({'ticket':tid,'mode':mode,'start':start,'end':end,'cwd':str(Path.cwd())}), encoding='utf-8')
+# the random part keeps names unique: Windows reuses pids quickly
+(events/(tid+'-'+mode+'-'+str(os.getpid())+'-'+os.urandom(4).hex()+'.json')).write_text(json.dumps({'ticket':tid,'mode':mode,'start':start,'end':end,'cwd':str(Path.cwd())}), encoding='utf-8')

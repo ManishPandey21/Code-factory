@@ -183,6 +183,15 @@ in `inbox` with the reason. Preview one decision by hand with
 Candidates below your `human_review_levels` never needed a person in the first
 place; the policy only applies to gates that do.
 
+## Context breaker
+
+A builder's prompt is kept under a token budget, and a compactor model summarises old
+history. If that compactor fails `breaker_failures` times in a row, the inbox shows
+**context breaker open** with the command
+`factory.py context reset-breaker --ticket ID --reviewer "NAME"`. Builders keep running
+meanwhile; only the summarising step is paused. Inspect boundaries with
+`factory.py context show`. See [context-window management](CONTEXT_WINDOW.md).
+
 ## Budgets
 
 | Option | Default | Meaning |
