@@ -1,0 +1,52 @@
+# Documentation index
+
+New here? Run the [5-minute quick experience](../README.md#5-minute-quick-experience),
+then follow [Getting started](../GETTING_STARTED.md). Everything below is reference.
+
+## Using the factory
+
+| Page | Read it when |
+|---|---|
+| [Getting started](../GETTING_STARTED.md) | Setting up a project: install → configure → first ticket → publish. |
+| [Ticket schema](TICKET_SCHEMA.md) | Writing or validating a ticket JSON file. |
+| [Recovery commands and limits](RECOVERY.md) | A ticket is BLOCKED or stuck, the lock is stale, or you need to know where state lives. |
+| [Ledger verification](LEDGER.md) | Checking the hash-chained event ledger, pinning its head. |
+| [Coordinator session](COORDINATOR.md) | Driving the factory from Claude Code or Codex Desktop; starting a project from scratch. |
+| [Autopilot](AUTOPILOT.md) | Running tickets unattended to a single inbox of human decisions; goals and the planner. |
+| [Ticket controls](TICKET_CONTROLS.md) | Holds, releases and idempotent adds. |
+| [Issue intake](ISSUE_INTAKE.md) | Creating tickets from GitHub Issues and keeping the link. |
+| [Usage tracing](USAGE_TRACING.md) | Inspecting the local per-invocation usage store. |
+
+## Configuration
+
+| Page | Read it when |
+|---|---|
+| [Hardening setup](HARDENING_SETUP.md) | Writing the mandatory verification policy; migrating from v0.2. |
+| [Named evidence](NAMED_EVIDENCE.md) | Configuring named test reports and negative controls. |
+| [Assurance and operations](ASSURANCE_OPERATIONS.md) | Specialist reviews, risk and human-review gates, repairs, the live dashboard. |
+| [Models and agents](MODELS_AND_AGENTS.md) | Choosing providers, models and effort per role. |
+| [Skill routing](SKILL_ROUTING.md) | The seven primary skills and when each is used. |
+| [Skill profiles](SKILL_PROFILES.md) | Verified skill inventories and builder helpers. |
+| [EGM workflow](EGM_WORKFLOW.md) | Design-to-implementation handoffs with approved design records. |
+| [Local hardening](LOCAL_HARDENING.md) | Path recognition, UTF-8 handling, trusted roots. |
+
+## Design and architecture
+
+| Page | Topic |
+|---|---|
+| [Design](DESIGN.md) | The decision contract. |
+| [Control Plane](CONTROL_PLANE.md) | Roles, the read-only console, how agents get their skills, ledger integrity. |
+| [Assurance design](ASSURANCE_DESIGN.md) | Why the assurance gates are shaped as they are. |
+| [Karpathy](KARPATHY.md) | Source-grounded design interpretation. |
+
+## Audits, reviews and validation
+
+| Page | Topic |
+|---|---|
+| [Audit](AUDIT.md) | Production release blockers. Read before any unattended use. |
+| [Audit v0.4.0](AUDIT_V040.md), [Reference audit](REFERENCE_AUDIT.md) | Earlier audits. |
+| [ARTEX review](ARTEX_REVIEW.md), [Machinist review](MACHINIST_REVIEW.md) | Comparisons that shaped autopilot and ticket controls. |
+| [Current validation](VALIDATION_CURRENT.md) | What has been executed and its limits. |
+| [Validation](VALIDATION.md), [v0.4.0](VALIDATION_V040.md), [v0.4.1](VALIDATION_V041.md), [v0.4.2](VALIDATION_V042.md), [v0.5.0](VALIDATION_V050.md), [hardening](VALIDATION_HARDENING.md) | Historical validation records. |
+
+Release history: [CHANGELOG](../CHANGELOG.md).

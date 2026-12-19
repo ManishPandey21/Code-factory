@@ -1,0 +1,47 @@
+# Recovery commands and limits
+
+What to run when a ticket or the controller is stuck. Every command takes
+`--repo PATH`; ticket commands also take `--ticket ID`. Nothing here deletes
+retained work, resets your base branch or kills processes the factory did not start.
+
+## Commands
+
+| Situation | Command | What it does |
+|---|---|---|
+| A ticket is BLOCKED and you have diagnosed why | `retry --repo PATH --ticket ID` | Requeues it. Old evidence is kept; the next run uses a fresh worktree. At most three attempts in total. Does not restart a running task. |
+| You do not want a candidate | `reject --repo PATH --ticket ID` | Marks an inactive, unmerged candidate REJECTED. Files and evidence stay; a published draft, its branch and your base are untouched. Close the draft through normal GitHub review. |
+| A ticket shows RUNNING or REVIEWING but its process is gone | `recover --repo PATH --ticket ID` | Recovers it only after confirming the local owner process is gone. It does not prove orphaned child processes exited: check them before reusing test resources. |
+| `coordinator.lock` was left by a killed controller | `unlock --repo PATH` | Removes the lock only if no ticket is in flight and the recorded owner is a dead process on this machine. |
+| Pause or resume an inactive ticket | `hold` / `release` | Durable, versioned holds. See [ticket controls](TICKET_CONTROLS.md). |
+| Resubmit after a lost `add` response | `add --idempotent` | Replays identical content; refuses a different ticket under the same ID. |
+| Publishing failed on network or auth | `publish --execute` again | Transport failures leave the ticket READY with an `error` note. A candidate, evidence or remote-base mismatch revokes READY instead. |
+
+Ctrl-C or SIGTERM stops the agents and checks the controller started, releases the
+lock and marks in-flight tickets BLOCKED. That counts as an attempt.
+
+## Where state lives
+
+- The SQLite ledger, prompts and logs live under the Git common directory's
+  `infra-factory/`. This is local state, not a backup: include it in your normal
+  local backups and do not publish prompts or logs blindly.
+- Builder and reviewer worktrees live beside the repository in
+  `<repo>.factory-worktrees/` (agent CLIs refuse to edit files under `.git`).
+  Set `INFRA_FACTORY_WORKTREES` to put them elsewhere.
+- Worktrees are kept for inspection and recovery. The toolkit never removes them;
+  clean them up with normal `git worktree` commands after delivery.
+- Each CLI invocation records start/finish metadata in a separate `usage.sqlite3`.
+  No prompts or credentials are stored and nothing is uploaded. See
+  [usage tracing](USAGE_TRACING.md).
+
+## Limits
+
+- `status` shows recorded state. READY is a historical local result, not a
+  production-readiness certificate; `publish` performs the current checks.
+- The coordinator lock stops two local runners allocating at once. An editor,
+  another OS account or another machine is outside its scope.
+- Squash and rebase merges change commit identity, so a dependency merged that way
+  does not count as merged. Prefer merges that keep candidate ancestry, or create a
+  new reviewed ticket against the new base. Never edit the ledger to fake success.
+- Whole-project CI, branch protection and deployment remain your project's job.
+  Local worktrees are not a security boundary. See
+  [AUDIT.md](AUDIT.md#production-release-blockers-and-required-acceptance).
