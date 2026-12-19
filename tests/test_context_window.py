@@ -280,6 +280,16 @@ class ReduceTests(unittest.TestCase):
         roomy = cw.reduce(items, cw.unpinned_tokens([a2]) + 40, 4000, boom)
         self.assertEqual(roomy.compactor_error, None)
 
+    def test_compactor_failure_during_stop_is_raised_not_reported(self):
+        a1, a2 = attempt(1, 'f1'), attempt(2, 'f2', latest=True)
+
+        def stopped(_):
+            raise FactoryError('Stopped by signal')
+        runtime.STOP.set()
+        self.addCleanup(runtime.STOP.clear)
+        with self.assertRaises(FactoryError):
+            cw.reduce([a1, a2], cw.unpinned_tokens([a2]) + 5, 4000, stopped)
+
     def test_tiny_budget_stubs_everything_and_terminates(self):
         a1, a2 = attempt(1, 'f1'), attempt(2, 'f2', latest=True)
         rep = cw.Item('repair:1', 'repair', 'REPAIR', 'fix ' * 100, False)
@@ -768,9 +778,20 @@ class AutoCompactTests(LedgerFixture):
         self.assertEqual(self.events('context_summary_unusable'), [{'action': 'context_summary_unusable',
                                                                     'file': str(path)}])
         self.assertIn(json.dumps(self.ticket, indent=2), out.text)
+        self.run_assemble(10 ** 6, compactor=None)
         path.unlink()
         self.run_assemble(10 ** 6, compactor=None)
-        self.assertEqual(len(self.events('context_summary_unusable')), 2)
+        # The same unusable summary is recorded once, not on every assemble.
+        self.assertEqual(len(self.events('context_summary_unusable')), 1)
+        # A new autocompact boundary starts afresh: its summary going bad is recorded again.
+        _, out = self.run_assemble(self.tight_budget(), compactor=lambda folded: 'second summary')
+        auto = [b for b in self.events('compact_boundary') if b['layer'] == 'autocompact']
+        self.assertEqual(len(auto), 2)
+        second = Path(auto[-1]['summary_file'])
+        second.write_bytes(b'tampered again')
+        self.run_assemble(10 ** 6, compactor=None)
+        self.run_assemble(10 ** 6, compactor=None)
+        self.assertEqual([d['file'] for d in self.events('context_summary_unusable')], [str(path), str(second)])
 
     def test_summary_with_fence_markers_stays_fenced(self):
         self.history(3)
@@ -839,6 +860,32 @@ class AutoCompactTests(LedgerFixture):
         with self.assertRaises(FactoryError):
             with unittest.mock.patch.object(factory, 'locations', return_value=(repo, self.home)):
                 factory.dispatch_command(factory_args('NOPE'), repo, self.home)
+
+    def test_inbox_skips_tickets_in_terminal_states(self):
+        import records
+        with records.connect(self.home) as con:
+            for _ in range(3):
+                records.record(con, 'T', 'RUNNING', {'action': 'autocompact_failed', 'error': 'x'})
+            self.assertEqual([i[1]['ticket'] for i in cw.inbox_items(con, self.c)], ['T'])
+        for state in ('READY', 'MERGED', 'REJECTED'):
+            with self.subTest(state=state):
+                records.update(self.home, 'T', state)
+                with records.connect(self.home) as con:
+                    self.assertEqual(cw.inbox_items(con, self.c), [])
+        records.update(self.home, 'T', 'BLOCKED')
+        with records.connect(self.home) as con:
+            self.assertEqual([i[1]['state'] for i in cw.inbox_items(con, self.c)], ['BLOCKED'])
+
+    def test_compactor_stopped_by_signal_records_no_failure(self):
+        self.history(3)
+
+        def stopped(_):
+            runtime.STOP.set()
+            raise FactoryError('Stopped by signal')
+        self.addCleanup(runtime.STOP.clear)
+        with self.assertRaises(FactoryError):
+            self.run_assemble(self.tight_budget(), compactor=stopped)
+        self.assertEqual(self.events('autocompact_failed'), [])
 
     def test_breaker_state_walk(self):
         import records

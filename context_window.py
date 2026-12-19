@@ -309,6 +309,9 @@ def reduce(items, budget: int, soft_cap: int, compactor=None) -> Reduction:
                     summary = compactor(folded)
                     error = _summary_error(summary)
                 except Exception as exc:  # the compactor is arbitrary caller code
+                    from runtime import STOP  # runtime imports this module
+                    if STOP.is_set():
+                        raise  # a stop is not a compactor failure: it must not count toward the breaker
                     summary, error = None, str(exc) or type(exc).__name__
                 if error is None:
                     done = replace(digest, label='SUMMARY', text=summary)
@@ -509,9 +512,13 @@ def latest_summary(con, home, tid):
     """The ticket's last autocompact summary as an item, or None; an unusable summary file is recorded."""
     from records import record
     last = None
+    reported = set()  # files already recorded unusable since the latest autocompact boundary
     for seq, d in _ticket_events(con, tid):
         if d.get('action') == 'compact_boundary' and d.get('layer') == 'autocompact' and d.get('summary_file'):
             last = (seq, d)
+            reported = set()
+        elif d.get('action') == 'context_summary_unusable':
+            reported.add(d.get('file'))
     if last is None:
         return None
     seq, d = last
@@ -525,7 +532,8 @@ def latest_summary(con, home, tid):
     except (OSError, UnicodeDecodeError):
         text = None
     if text is None:
-        record(con, tid, 'RUNNING', {'action': 'context_summary_unusable', 'file': str(path)})
+        if str(path) not in reported:
+            record(con, tid, 'RUNNING', {'action': 'context_summary_unusable', 'file': str(path)})
         return None
     covers = d.get('covers')
     if covers is None:
@@ -570,12 +578,16 @@ def compactor_for(home, c, tid, logs):
     return compact
 
 
+DONE_STATES = ('READY', 'MERGED', 'REJECTED')  # no further builder attempt: an open breaker needs no one
+
+
 def inbox_items(con, c) -> list:
-    """(rank, item) pairs for tickets whose context breaker is open."""
+    """(rank, item) pairs for tickets whose context breaker is open, unless the ticket is done."""
     threshold = settings(c, None)['breaker_failures']
     out = []
     rows = con.execute("SELECT id, state FROM tickets WHERE id IN (SELECT ticket_id FROM events "
-                       "WHERE details LIKE '%autocompact_failed%') ORDER BY id").fetchall()
+                       "WHERE details LIKE '%autocompact_failed%') AND state NOT IN (?, ?, ?) ORDER BY id",
+                       DONE_STATES).fetchall()
     for row in rows:
         state = breaker_state(con, row['id'], threshold)
         if state['open']:
