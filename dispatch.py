@@ -1,6 +1,7 @@
 """Ticket selection, worker routing and execution orchestration."""
 from __future__ import annotations
 import concurrent.futures
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ from cold_workspace import clone_candidate
 from handoff import read_handoff
 from knowledge import record_assets
 
-from runtime import FactoryError, PromptTooLong, GIT_LOCK, VERIFY_LOCK, assert_committed_scope, attempt_limit, config, config_hash, diff_paths, dirty, git, overlap, reserved, run_agent, scoped, worktree_root
+from runtime import FactoryError, PromptTooLong, GIT_LOCK, lock, VERIFY_LOCK, assert_committed_scope, attempt_limit, config, config_hash, diff_paths, dirty, git, overlap, reserved, run_agent, scoped, worktree_root
 from records import connect, record, update
 from evidence import check_evidence_files, cold_checks, guard_verification_inputs, sha_file, toolchain_identity, validate_review_evidence
 
@@ -100,12 +101,35 @@ def builder_memory(repo, home, c, ticket, base, builder_spec, logs):
     return selection, {'memory_snapshot': snapshot, 'memory_outbox': outbox}
 
 
+MEMORY_LOCK_WAIT_SECONDS = 30
+
+
 def ingest_memory(home, tid, base, outbox):
-    """Record the builder's RecordMemory proposals, whatever the outcome of its run."""
-    result = project_memory.ingest_outbox(home, outbox, tid, base)
-    if result['accepted'] or result['dropped']:
-        with connect(home) as con:
-            record(con, tid, 'RUNNING', {'action': 'memory_proposals', **result})
+    """Record the builder's RecordMemory proposals, whatever the outcome of its run.
+
+    Runs under memory.lock, which the owner's memory commands also take; another builder or owner
+    command holding it is waited for briefly. A failure here is recorded, never raised: it must not
+    replace the builder's own outcome. The proposals stay in the run's outbox folder.
+    """
+    deadline = time.monotonic() + MEMORY_LOCK_WAIT_SECONDS
+    try:
+        while True:
+            try:
+                with lock(home, 'memory.lock'):
+                    result = project_memory.ingest_outbox(home, outbox, tid, base)
+                break
+            except FactoryError:
+                if not (home / 'memory.lock').exists() or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.2)
+        if result['accepted'] or result['dropped']:
+            with connect(home) as con:
+                record(con, tid, 'RUNNING', {'action': 'memory_proposals', **result})
+    except Exception as exc:  # noqa: BLE001 - recorded on the ticket instead
+        with contextlib.suppress(Exception):
+            with connect(home) as con:
+                record(con, tid, 'RUNNING', {'action': 'memory_proposals_error', 'outbox': str(outbox),
+                                             'error': f'{type(exc).__name__}: {exc}'[:300]})
 
 
 def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None):

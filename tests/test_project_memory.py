@@ -494,5 +494,54 @@ class BuilderMemoryIntegration(unittest.TestCase):
         self.assertEqual(len([d for d in details if d.get('action') == 'memory_proposals']), 1)
 
 
+    def test_ingest_failure_is_recorded_and_does_not_replace_the_builder_error(self):
+        import unittest.mock
+        import dispatch
+        import runtime
+        self.enable_tools()
+        self.add('A', title='REMEMBER fixture value OVERFLOW_ALWAYS')
+        with unittest.mock.patch.object(dispatch.project_memory, 'ingest_outbox',
+                                        side_effect=OSError('disk went away')):
+            import factory
+            with unittest.mock.patch('sys.stdout'), unittest.mock.patch('sys.stderr'):
+                try:
+                    factory.main(['run', '--repo', str(self.repo), '--execute'])
+                except SystemExit:
+                    pass
+        row = self.states()['A']
+        self.assertEqual(row['state'], 'BLOCKED')
+        self.assertIn('prompt too long', row['error'])  # the builder's own outcome, not the ingest error
+        home = runtime.locations(self.repo)[1]
+        with connect(home) as con:
+            details = [json.loads(r['details']) for r in con.execute(
+                "SELECT details FROM events WHERE ticket_id='A' ORDER BY sequence")]
+        errors = [d for d in details if d.get('action') == 'memory_proposals_error']
+        self.assertEqual(len(errors), 1)
+        self.assertIn('disk went away', errors[0]['error'])
+        self.assertTrue(errors[0]['outbox'].endswith('memory-outbox'))
+
+    def test_ingest_waits_for_a_held_memory_lock(self):
+        import threading
+        import dispatch
+        import runtime
+        home = Path(self.tmp.name) / 'h'
+        home.mkdir()
+        initialize_db(home)
+        outbox = home / 'outbox'
+        outbox.mkdir()
+        seen = []
+        def fake_ingest(h, o, tid, base):
+            seen.append((home / 'memory.lock').exists())
+            return {'accepted': [], 'dropped': []}
+        holder = runtime.lock(home, 'memory.lock')
+        holder.__enter__()
+        threading.Timer(0.5, holder.__exit__, (None, None, None)).start()
+        with unittest.mock.patch.object(dispatch.project_memory, 'ingest_outbox', side_effect=fake_ingest):
+            started = time.monotonic()
+            dispatch.ingest_memory(home, 'A', 'base', outbox)
+        self.assertGreaterEqual(time.monotonic() - started, 0.4)
+        self.assertEqual(seen, [True])  # ran once, holding the lock itself
+
+
 if __name__ == '__main__':
     unittest.main()
