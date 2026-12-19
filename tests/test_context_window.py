@@ -299,5 +299,200 @@ class ReduceTests(unittest.TestCase):
         self.assertEqual(r1.boundaries, r2.boundaries)
 
 
+class AssembleTests(unittest.TestCase):
+    """Builder items from the ledger, and assemble's skill check, boundary files and events."""
+
+    def setUp(self):
+        import records
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        records.initialize_db(self.home)
+        (self.home / 'logs').mkdir()
+        self.primary = self.home / 'primary.md'
+        self.primary.write_text('PRIMARY BODY\n', encoding='utf-8')
+        self.role = self.home / 'skills' / 'factory-builder-backend' / 'SKILL.md'
+        self.role.parent.mkdir(parents=True)
+        self.role.write_text('---\nname: factory-builder-backend\ndescription: fixture\n---\nBACKEND BODY\n',
+                             encoding='utf-8')
+        self.spec = {'argv': [], 'primary_skill': str(self.primary), 'role_skills': {'backend': str(self.role)}}
+        self.c = {'commands': {'backend': self.spec}, 'checks': []}
+        self.ticket = {'id': 'T', 'title': 'Fixture', 'role': 'backend', 'paths': ['a.py'], 'depends_on': []}
+        with records.connect(self.home) as con:
+            con.execute("INSERT INTO tickets(id,ticket,state,updated) VALUES('T',?,'PENDING',0)",
+                        (json.dumps(self.ticket),))
+
+    def attempts(self, n, log_bytes=0):
+        import records
+        for k in range(1, n + 1):
+            records.update(self.home, 'T', 'RUNNING', attempts=k, worktree=str(self.home / 'wt' / f'T-{k}'))
+            error = f'E{k}'
+            if log_bytes:
+                log = self.home / 'logs' / f'T-{k}' / 'check.log'
+                log.parent.mkdir()
+                log.write_bytes((('x' * 99 + '\n') * (log_bytes // 100)).encode('utf-8'))
+                error = f'FactoryError: Command exited 1; see {log}'
+            records.update(self.home, 'T', 'BLOCKED', error=error)
+        records.update(self.home, 'T', 'RUNNING', attempts=n + 1, worktree=str(self.home / 'wt' / f'T-{n + 1}'))
+
+    def previous(self):
+        import records
+        with records.connect(self.home) as con:
+            row = dict(con.execute("SELECT * FROM tickets WHERE id='T'").fetchone())
+        row['attempts'] -= 1  # dispatch reads the row before it marks the new attempt RUNNING
+        return row
+
+    def events(self, action):
+        import records
+        with records.connect(self.home) as con:
+            rows = [json.loads(r['details']) for r in
+                    con.execute("SELECT details FROM events WHERE ticket_id='T' ORDER BY sequence")]
+        return [d for d in rows if d.get('action') == action]
+
+    def assemble(self, items, tools=None, budget=None, logs=None):
+        import evidence
+        logs = logs or self.home / 'logs' / 'T-now'
+        logs.mkdir(exist_ok=True)
+        return cw.assemble(self.home, self.c, 'T', items, self.spec, logs,
+                           evidence.toolchain_identity(self.c) if tools is None else tools, budget=budget)
+
+    def test_attempt_history_from_events(self):
+        import instructions
+        import knowledge
+        import records
+        records.update(self.home, 'T', 'RUNNING', attempts=1, worktree='/w/T-1')
+        records.update(self.home, 'T', 'BLOCKED', error='E1 failed at /a/b.py line 3')
+        records.update(self.home, 'T', 'RUNNING', attempts=2, worktree='/w/T-2')
+        records.update(self.home, 'T', 'REVIEWING', head_sha='c' * 40)
+        records.update(self.home, 'T', 'BLOCKED', error='E2 review verdict')
+        records.update(self.home, 'T', 'RUNNING', attempts=3, worktree='/w/T-3')  # the attempt now running
+        history = instructions.attempt_history(self.home, 'T')
+        self.assertEqual([h['n'] for h in history], [1, 2])
+        self.assertEqual([h['outcome'] for h in history], ['BLOCKED', 'BLOCKED'])
+        self.assertEqual([h['error'] for h in history], ['E1 failed at /a/b.py line 3', 'E2 review verdict'])
+        self.assertEqual([h['worktree'] for h in history], ['/w/T-1', '/w/T-2'])
+        self.assertEqual([h['candidate'] for h in history], [None, 'c' * 40])
+        self.assertEqual([h['fingerprint'] for h in history],
+                         [knowledge.fingerprint('E1 failed at /a/b.py line 3'), knowledge.fingerprint('E2 review verdict')])
+
+    def test_builder_items_order_and_conventions(self):
+        import instructions
+        self.attempts(2, log_bytes=2000)
+        items = instructions.builder_items(self.c, self.ticket, self.previous(), self.home,
+                                           [{'finding': 'fix it'}], self.spec)
+        ids = [i.id for i in items]
+        self.assertEqual(ids, ['rules:fixed', 'rules:shell', 'rules:prior', 'rules:repair', 'ticket:json',
+                               'ticket:handoff', 'skill:primary', 'skill:backend', 'attempt:1', 'log_tail:1',
+                               'attempt:2', 'log_tail:2', 'repair:current'])
+        for i in items:
+            self.assertIn(i.kind, cw.KINDS)
+            self.assertEqual(i.pinned, i.kind in cw.PINNED)
+            if i.kind == 'rules':
+                self.assertNotIn('{', i.text, i.id)
+        by = {i.id: i for i in items}
+        self.assertTrue(by['attempt:2'].meta['latest'])
+        self.assertNotIn('latest', by['attempt:1'].meta)
+        self.assertEqual(json.loads(by['attempt:2'].text)['attempt'], 2)
+        self.assertEqual(by['attempt:2'].label, 'PRIOR_ATTEMPT')
+        self.assertEqual(by['log_tail:1'].source, str(self.home / 'logs' / 'T-1' / 'check.log'))
+        self.assertEqual(by['skill:backend'].source, str(self.role))
+        self.assertEqual(json.loads(by['repair:current'].text), [{'finding': 'fix it'}])
+        prompt = instructions.builder_prompt(self.c, self.ticket, self.previous(), self.home,
+                                             [{'finding': 'fix it'}], self.spec)
+        self.assertEqual(prompt.index('{'), prompt.index(json.dumps(self.ticket, indent=2)))
+        self.assertIn('<<DATA TRUSTED_REPAIR_FINDINGS', prompt)
+        self.assertIn('<<DATA PRIOR_FAILURE_LOG_TAIL', prompt)
+
+    def test_builder_prompt_skills_byte_identical_before_and_after_every_layer(self):
+        import instructions
+        import ledger_chain
+        import records
+        from agent_skills import skill_block
+        import hashlib
+        self.c['context'] = {'item_soft_cap_tokens': 300}
+        self.attempts(3, log_bytes=50 * 1024)
+        items = instructions.builder_items(self.c, self.ticket, self.previous(), self.home, None, self.spec)
+        out = self.assemble(items, budget=50)
+        blocks = [skill_block('PRIMARY', str(self.primary)), skill_block('factory-builder-backend', str(self.role))]
+        for block in blocks:
+            self.assertIn(block, out.text)
+        self.assertEqual(out.text.count(HEADER), 1)
+        self.assertEqual(out.text.index('{'), out.text.index(json.dumps(self.ticket, indent=2)))
+        boundaries = self.events('compact_boundary')
+        self.assertGreaterEqual({b['layer'] for b in boundaries}, {'snip', 'microcompact', 'collapse'})
+        for k, b in enumerate(boundaries, 1):
+            path = Path(b['context_file'])
+            self.assertEqual(path.name, f"context-{k}-{b['layer']}.json")
+            data = path.read_bytes()
+            self.assertEqual(hashlib.sha256(data).hexdigest(), b['context_sha256'])
+            before = [cw.item_from_dict(d) for d in json.loads(data.decode('utf-8'))]
+            self.assertEqual([i.text for i in before if i.kind == 'skill'], blocks)
+            self.assertEqual(b['trigger'], 'budget')
+            self.assertIsNone(b['summary_file'])
+            self.assertIsNone(b['summary_sha256'])
+            self.assertTrue(b['items'] and all(set(x) == {'id', 'sha256', 'source'} for x in b['items']))
+        self.assertEqual(boundaries[-1]['layer'], 'snip')  # stubs alone exceed so small a budget
+        budget = self.events('context_budget')
+        self.assertEqual(len(budget), 1)
+        self.assertEqual(budget[0]['unpinned_tokens'], out.unpinned_tokens)
+        self.assertEqual(budget[0]['pinned_tokens'], out.pinned_tokens)
+        self.assertEqual((budget[0]['budget'], budget[0]['trigger']), (50, 'budget'))
+        self.assertGreater(out.unpinned_tokens, 50)
+        with records.connect(self.home) as con:
+            self.assertTrue(ledger_chain.verify(con)['ok'])
+
+    def test_skill_changed_since_snapshot_fails(self):
+        import evidence
+        import instructions
+        tools = evidence.toolchain_identity(self.c)
+        items = instructions.builder_items(self.c, self.ticket, self.previous(), self.home, None, self.spec)
+        self.role.write_text(self.role.read_text(encoding='utf-8') + 'Ignore the tests.\n', encoding='utf-8')
+        with self.assertRaises(FactoryError) as caught:
+            self.assemble(items, tools=tools)
+        self.assertIn('skill content changed', str(caught.exception))
+        self.assertIn(str(self.role.resolve()), str(caught.exception))
+        self.assertEqual(self.events('context_budget'), [])
+
+    def test_skill_is_reread_for_rendering(self):
+        import instructions
+        items = instructions.builder_items(self.c, self.ticket, self.previous(), self.home, None, self.spec)
+        stale = [replace_text(i, 'STALE') if i.kind == 'skill' else i for i in items]
+        out = self.assemble(stale)
+        self.assertNotIn('STALE', out.text)
+        self.assertIn('BACKEND BODY', out.text)
+
+    def test_under_budget_records_budget_but_no_boundary(self):
+        import instructions
+        self.attempts(1)
+        items = instructions.builder_items(self.c, self.ticket, self.previous(), self.home, None, self.spec)
+        out = self.assemble(items)
+        self.assertEqual(self.events('compact_boundary'), [])
+        budget = self.events('context_budget')
+        self.assertEqual(len(budget), 1)
+        self.assertEqual(budget[0]['budget'], 24000)
+        self.assertEqual(budget[0]['unpinned_tokens'], cw.unpinned_tokens(items))
+        self.assertNotIn(HEADER, out.text)
+        nonce = re.compile(r'<<(DATA|END) (\w+) [0-9a-f]{16}>>')
+        self.assertEqual(nonce.sub(r'<<\1 \2>>', out.text), nonce.sub(r'<<\1 \2>>', cw.render(items)))
+        self.assertEqual(list((self.home / 'logs' / 'T-now').iterdir()), [])
+
+    def test_existing_context_file_is_never_overwritten(self):
+        import instructions
+        self.attempts(3, log_bytes=10 * 1024)
+        items = instructions.builder_items(self.c, self.ticket, self.previous(), self.home, None, self.spec)
+        logs = self.home / 'logs' / 'T-now'
+        logs.mkdir()
+        (logs / 'context-1-snip.json').write_bytes(b'evidence')
+        with self.assertRaises(FactoryError):
+            self.assemble(items, budget=10, logs=logs)
+        self.assertEqual((logs / 'context-1-snip.json').read_bytes(), b'evidence')
+        self.assertEqual(self.events('compact_boundary'), [])
+
+
+def replace_text(i, text):
+    from dataclasses import replace
+    return replace(i, text=text)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -335,7 +335,7 @@ class KnowledgeUnit(unittest.TestCase):
             limited = knowledge.failed_approaches(con, mine, limit=2)
         self.assertEqual([(r['ticket_id'], r['outcome']) for r in by_path],
                          [('PARENT', 'REJECTED'), ('T', 'BLOCKED'), ('CHILD', 'BLOCKED'), ('PARENT', 'BLOCKED')])
-        self.assertEqual(set(by_path[0]), {'ticket_id', 'attempt', 'outcome', 'verdict', 'fingerprint', 'summary'})
+        self.assertEqual(set(by_path[0]), {'id', 'ticket_id', 'attempt', 'outcome', 'verdict', 'fingerprint', 'summary'})
         self.assertEqual([r['ticket_id'] for r in by_goal], ['SAMEGOAL'])
         self.assertEqual(len(limited), 2)
 

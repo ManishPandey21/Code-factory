@@ -44,29 +44,60 @@ class UpstreamContext(unittest.TestCase):
         self.assertIn('M A.py', prompt)
         self.assertIn('A test_added.py', prompt)
 
+    def builder_context(self, ticket, budget=None):
+        """Render ``ticket``'s builder items as dispatch would, returning the text and its boundary events."""
+        import context_window as cw
+        import evidence
+        from runtime import config
+        home = locations(self.repo)[1]
+        c = config(self.repo)
+        spec = c['commands']['backend']
+        items = instructions.builder_items(c, ticket, {'attempts': 0}, home, None, spec, repo=self.repo)
+        logs = home / 'logs' / (ticket['id'] + '-ctx')
+        logs.mkdir(parents=True)
+        out = cw.assemble(home, c, ticket['id'], items, spec, logs, evidence.toolchain_identity(c), budget=budget)
+        with records.connect(home) as con:
+            events = [json.loads(r['details']) for r in con.execute(
+                'SELECT details FROM events WHERE ticket_id=? ORDER BY sequence', (ticket['id'],))]
+        return items, out, [e for e in events if e.get('action') == 'compact_boundary']
+
     def test_upstream_without_evidence_does_not_fail(self):
+        import context_window as cw
         home = locations(self.repo)[1]
         with records.connect(home) as con:
             con.execute('INSERT INTO tickets (id, ticket, state, updated) VALUES (?, ?, ?, 0)',
                         ('OLD', json.dumps({'id': 'OLD', 'title': 'Old work'}), 'MERGED'))
-        text = instructions.upstream_context(home, self.repo, {'depends_on': ['OLD', 'GONE']})
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        spec = c['commands']['backend']
+        ticket = {'id': 'X', 'role': 'backend', 'paths': ['x.py'], 'depends_on': ['OLD', 'GONE']}
+        items = instructions.builder_items(c, ticket, {'attempts': 0}, home, None, spec, repo=self.repo)
+        upstream = [i for i in items if i.kind == 'upstream']
+        self.assertEqual([i.id for i in upstream], ['upstream:OLD', 'upstream:GONE'])
+        self.assertEqual(upstream[0].meta, {'title': 'Old work', 'files': []})
+        text = cw.render(items)
         self.assertIn('<<DATA UPSTREAM', text)
         self.assertIn('id: OLD', text)
         self.assertIn('no recorded candidate', text)
         self.assertIn('id: GONE', text)
-        self.assertEqual(instructions.upstream_context(home, self.repo, {'depends_on': []}), '')
+        ticket['depends_on'] = []
+        items = instructions.builder_items(c, ticket, {'attempts': 0}, home, None, spec, repo=self.repo)
+        self.assertNotIn('UPSTREAM', cw.render(items))
 
-    def test_upstream_is_capped(self):
+    def test_many_upstream_dependencies_are_reduced_under_budget(self):
         home = locations(self.repo)[1]
         handoff = {'schema': 1, 'summary': 's', 'interfaces': [], 'caveats': [('%02d' % i) * 150 for i in range(20)]}
-        ids = ['D%d' % n for n in range(5)]
+        ids = ['D%d' % n for n in range(40)]
         with records.connect(home) as con:
             for d in ids:
                 con.execute('INSERT INTO tickets (id, ticket, state, handoff_json, updated) VALUES (?, ?, ?, ?, 0)',
                             (d, json.dumps({'id': d, 'title': d}), 'MERGED', json.dumps(handoff)))
-        text = instructions.upstream_context(home, self.repo, {'depends_on': ids})
-        self.assertLessEqual(len(text.encode('utf-8')), 12 * 1024)
-        self.assertTrue(text.endswith('[truncated]'))
+        ticket = {'id': 'X', 'role': 'backend', 'paths': ['x.py'], 'depends_on': ids}
+        items, out, boundaries = self.builder_context(ticket, budget=300)
+        self.assertEqual(len([i for i in items if i.kind == 'upstream']), 40)
+        self.assertGreater(out.unpinned_tokens, 300)
+        self.assertTrue(boundaries)
+        self.assertLessEqual(boundaries[-1]['after_tokens'], 300)
+        self.assertEqual(out.text.index('{'), out.text.index(json.dumps(ticket, indent=2)))
 
     def test_candidate_tests_keeps_passing_tests_of_added_files(self):
         import knowledge

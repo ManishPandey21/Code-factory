@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field, replace
 import hashlib
 import json
+from pathlib import Path
 
 from fence import fenced
 
@@ -329,3 +330,83 @@ def reduce(items, budget: int, soft_cap: int, compactor=None) -> Reduction:
             record('snip', new, replaced)
             cur = new
     return Reduction(cur, boundaries, error)
+
+
+@dataclass
+class Assembled:
+    text: str
+    pinned_tokens: int
+    unpinned_tokens: int
+
+
+def _check_skill(item: Item, tools: dict):
+    from evidence import sha_file
+    from runtime import FactoryError
+    path = Path(item.source)
+    resolved = path.resolve()
+    expected = tools.get(str(resolved), tools.get(str(path)))
+    try:
+        actual = sha_file(resolved)
+    except FactoryError:
+        actual = None
+    if expected is None or actual != expected:
+        raise FactoryError(f'Builder skill content changed since the run started: {resolved}')
+
+
+def _reread_skills(items, tools: dict):
+    """Skill items re-read from disk, each checked against the run's toolchain snapshot before and after."""
+    from agent_skills import skill_block
+    from runtime import FactoryError
+    out = []
+    for i in items:
+        if i.kind != 'skill':
+            out.append(i)
+            continue
+        if not i.source:
+            raise FactoryError(f'Builder skill item has no source: {i.id}')
+        _check_skill(i, tools)
+        try:
+            text = skill_block(i.label, i.source)
+        except (OSError, ValueError) as exc:
+            raise FactoryError('Builder skill unavailable: ' + str(exc)) from exc
+        _check_skill(i, tools)  # an edit between the check and the read is caught here
+        out.append(replace(i, text=text))
+    return out
+
+
+def assemble(home, c, tid, items, spec, logs: Path, tools: dict, trigger='budget', budget=None,
+             compactor=None) -> Assembled:
+    """Render a builder prompt under the budget, writing each boundary's context and recording it on the ticket."""
+    from records import connect, record
+    from runtime import FactoryError
+    conf = settings(c, spec)
+    budget = conf['max_history_tokens'] if budget is None else budget
+    items = _reread_skills(items, tools)
+    before_pinned, before_unpinned = pinned_tokens(items), unpinned_tokens(items)
+    reduction = reduce(items, budget, conf['item_soft_cap_tokens'], compactor)
+    logs = Path(logs)
+    files = []
+    for k, b in enumerate(reduction.boundaries, 1):
+        taken = sorted(logs.glob(f'context-{k}-*.json')) + sorted(logs.glob(f'context-{k}-summary.txt'))
+        if taken:
+            raise FactoryError(f'Context file already exists, refusing to overwrite evidence: {taken[0]}')
+        data = json.dumps([item_dict(i) for i in b.before], indent=2).encode('utf-8')
+        summary = None if b.summary is None else b.summary.encode('utf-8')
+        files.append((logs / f'context-{k}-{b.layer}.json', data, logs / f'context-{k}-summary.txt', summary))
+    events = []
+    for b, (path, data, summary_path, summary) in zip(reduction.boundaries, files):
+        path.write_bytes(data)
+        if summary is not None:
+            summary_path.write_bytes(summary)
+        events.append({'action': 'compact_boundary', 'layer': b.layer, 'trigger': trigger,
+                       'before_tokens': b.before_tokens, 'after_tokens': b.after_tokens,
+                       'items': [{'id': i.id, 'sha256': i.sha256, 'source': i.source} for i in b.replaced],
+                       'context_file': str(path), 'context_sha256': hashlib.sha256(data).hexdigest(),
+                       'summary_file': None if summary is None else str(summary_path),
+                       'summary_sha256': None if summary is None else hashlib.sha256(summary).hexdigest()})
+    events.append({'action': 'context_budget', 'pinned_tokens': before_pinned, 'unpinned_tokens': before_unpinned,
+                   'budget': budget, 'trigger': trigger})
+    with connect(home) as con:
+        for details in events:
+            record(con, tid, 'RUNNING', details)
+    return Assembled(render(reduction.items, header=bool(reduction.boundaries)), before_pinned, before_unpinned)
