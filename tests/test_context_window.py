@@ -1027,7 +1027,11 @@ class OverflowTests(unittest.TestCase):
             records.update(home, 'A', 'RUNNING', attempts=k, worktree=str(home / 'wt' / f'A-{k}'))
             records.update(home, 'A', 'BLOCKED', error=what)
         records.update(home, 'A', 'PENDING')
-        self.cli('run', '--execute')
+        try:
+            self.cli('run', '--execute')
+        except AssertionError as failure:  # say why the ticket stopped, not only that the run exited 1
+            detail = [(e.get('action'), e.get('error') or e.get('trigger')) for e in self.ticket_events()]
+            raise AssertionError(f"{failure}\nticket: {dict(self.states()['A'])}\nevents: {detail}") from None
         events = self.ticket_events()
         self.assertEqual([e['trigger'] for e in events if e.get('action') == 'context_budget'],
                          ['budget', 'prompt_too_long'])
