@@ -57,7 +57,8 @@ autopilot, configuration, audits) is indexed in [docs/](docs/README.md).
   `approval_policy` committed in `.infra-factory/config.json`; every `--execute`
   operation refuses an uncommitted or locally edited configuration. Goals and a read-only planner propose
   tickets that wait for `proposal approve`/`reject`. See [autopilot](docs/AUTOPILOT.md)
-  and the [control plane](docs/CONTROL_PLANE.md).
+  and the [control plane](docs/CONTROL_PLANE.md). Branch protection for `main` is
+  described in [repository settings](docs/REPOSITORY_SETTINGS.md).
 - **0.5.0:** diff-selected specialist reviews, independent risk and human-review
   gates, bounded repairs, live read-only ledger dashboard.
   [Assurance and operations](docs/ASSURANCE_OPERATIONS.md).
