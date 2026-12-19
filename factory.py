@@ -494,6 +494,8 @@ def dispatch_command(args, repo, home):
             return show_inbox(repo, home, c)
         if args.max_rounds < 1 or args.max_steps < 0 or args.max_minutes <= 0:
             raise FactoryError('autopilot budgets must be positive')
+        if args.execute:
+            require_committed_config(repo, c)
         with lock(home, 'autopilot.lock'):
             return Autopilot(repo, home, c, execute=args.execute, publish=args.publish,
                              max_rounds=args.max_rounds, max_steps=args.max_steps,

@@ -128,10 +128,12 @@ class PolicyIntegration(unittest.TestCase):
         row = self.states()['B']
         self.assertEqual(row['state'], 'AWAITING_HUMAN')
         self.uncommit_config()
-        self.pilot()
+        p = self.cli('autopilot', '--execute', code=2)
+        self.assertIn('not committed', p.stderr)
         self.assertEqual(self.states()['B']['state'], 'AWAITING_HUMAN')
-        journal = (self.repo / '.git/infra-factory/autopilot/journal.jsonl').read_text(encoding='utf-8')
-        self.assertNotIn('"action": "policy-approve"', journal)  # not even attempted on an uncommitted policy
+        journal = self.repo / '.git/infra-factory/autopilot/journal.jsonl'
+        text = journal.read_text(encoding='utf-8') if journal.exists() else ''
+        self.assertNotIn('"action": "policy-approve"', text)  # not even attempted on an uncommitted policy
         p = self.cli('policy-approve', '--ticket', 'B', '--head', row['head_sha'],
                      '--risk-digest', row['review_json']['risk']['digest'], '--execute', code=2)
         self.assertIn('not committed', p.stderr)

@@ -179,7 +179,7 @@ policy invalidates every earlier candidate, so it cannot be widened retroactivel
 Builders cannot edit it (`.infra-factory` is protected).
 
 Only the committed policy counts. Every `--execute` operation (`run`, `approve`,
-`publish`, `repair`, `policy-approve`, and the commands autopilot runs) refuses unless
+`publish`, `repair`, `policy-approve`, `autopilot`) refuses unless
 `.infra-factory/config.json` is committed at the base and equal to the active
 configuration (compared as parsed JSON, so line endings and key order do not matter).
 An untracked config, as `init` leaves it, or a local edit never approves anything, and
