@@ -96,13 +96,13 @@ class FactoryTests(unittest.TestCase):
         self.assertIn('Verification-sensitive',self.states()['A']['error'])
     def test_reject_retains_work_and_base(self):
         self.add('A');base=self.git('rev-parse','HEAD');self.cli('run','--execute')
-        work=Path(self.states()['A']['worktree']);self.cli('reject','--ticket','A')
+        work=Path(self.states()['A']['worktree']);self.cli('reject','--ticket','A','--expect-head',self.states()['A']['head_sha'],'--reason','not wanted')
         self.assertEqual(self.git('rev-parse','HEAD'),base)
         self.assertTrue(work.exists());self.assertEqual(self.states()['A']['state'],'REJECTED')
         self.cli('publish','--ticket','A',code=2)
     def test_reject_merged_candidate_refused(self):
         self.add('A');self.cli('run','--execute');self.git('merge','--ff-only',self.states()['A']['head_sha'])
-        self.cli('reject','--ticket','A',code=2)
+        self.cli('reject','--ticket','A','--expect-head',self.states()['A']['head_sha'],'--reason','not wanted',code=2)
     def test_config_change_during_build_blocks(self):
         # A trusted fixture deliberately mutates controller config during builder invocation.
         script=self.home/'mutate.py'

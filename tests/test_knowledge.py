@@ -126,7 +126,7 @@ class KnowledgeIntegration(unittest.TestCase):
         self.cli('run', '--execute')
         self.assertEqual(self.states()['A']['state'], 'READY')
         self.assertEqual(status('A'), {'candidate'})
-        self.cli('reject', '--ticket', 'A')
+        self.cli('reject', '--ticket', 'A', '--expect-head', self.states()['A']['head_sha'], '--reason', 'not wanted')
         self.assertEqual(status('A'), {'withdrawn'})
         outcomes = [x['outcome'] for x in self.rows('exploration', 'A')]
         self.assertEqual(outcomes[0], 'READY')

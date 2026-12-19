@@ -89,7 +89,7 @@ export function ActionDialog({
               </div>
             )}
             <div className="space-y-1.5">
-              <Label htmlFor="note">{action === 'approve' ? 'Approval note (recorded in the ledger)' : action === 'reject' ? 'Why reject? (for the replacement ticket)' : 'Who should look, and why?'}</Label>
+              <Label htmlFor="note">{action === 'approve' ? 'Approval note (recorded in the ledger)' : action === 'reject' ? 'Why reject? (recorded in the ledger; used for the replacement ticket)' : 'Who should look, and why?'}</Label>
               <Textarea id="note" rows={3} value={note} onChange={(e) => setNote(e.target.value)} autoFocus />
             </div>
             <label className="flex items-start gap-2.5 text-[13px] text-muted">

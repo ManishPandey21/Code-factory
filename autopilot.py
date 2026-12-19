@@ -63,7 +63,7 @@ def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_ap
         if state == 'BLOCKED':
             error = t.get('error') or ''
             if t.get('attempts', 0) >= attempt_limit:
-                escalations[tid] = 'attempt budget exhausted; reject it or add a superseding ticket. Last error: ' + error
+                escalations[tid] = 'attempt budget exhausted; reject it (--expect-head HEAD --reason "...") or add a superseding ticket. Last error: ' + error
                 continue
             if error.lower().startswith(INSPECT_FIRST):
                 escalations[tid] = 'needs inspection before any retry: ' + error
@@ -214,7 +214,7 @@ def inbox(tickets, escalations, waiting=None, notes=None, planning=(), context=(
                               'command': f'factory.py release --ticket {tid} --hold-version {t.get("hold_version")} --reason "..."'}))
         elif tid in escalations:
             items.append((0, {'ticket': tid, 'state': state, 'need': 'diagnose', 'detail': escalations[tid],
-                              'command': f'factory.py status (inspect {tid}), then retry, reject or add a superseding ticket'}))
+                              'command': f'factory.py status (inspect {tid}), then retry, reject (--expect-head HEAD --reason "...") or add a superseding ticket'}))
         elif state == 'AWAITING_HUMAN':
             digest = ((t.get('review_json') or {}).get('risk') or {}).get('digest')
             items.append((1, {'ticket': tid, 'state': state, 'need': 'human risk review',

@@ -259,7 +259,7 @@ Every command shown includes `--repo`. The dialog fills in the reviewer and note
 | Button | Command shown | Effect |
 |---|---|---|
 | Approve & resume | `factory.py approve --ticket --head --risk-digest --reviewer --note` | AWAITING_HUMAN → READY. The approval is refused if the head or the assessment has changed since it was shown. |
-| Reject & reroute to planner | `factory.py reject --ticket` | The ticket becomes REJECTED. The coordinator then writes a superseding ticket using your reason. |
+| Reject & reroute to planner | `factory.py reject --ticket --expect-head --reason` | The ticket becomes REJECTED and your reason is recorded in the ledger. The reject is refused if the head has changed since it was shown. The coordinator then writes a superseding ticket using your reason. |
 | Escalate to senior engineer | `factory.py hold --ticket --hold-version --reason "Escalated to senior engineer: …"` | Autopilot skips the ticket until the hold is released. |
 
 A button is disabled when the API offers no matching command for the ticket's current state.

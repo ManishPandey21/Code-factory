@@ -241,6 +241,10 @@ def main(argv=None):
             p.add_argument('--head', required=True)
         if name in ('approve', 'policy-approve'):
             p.add_argument('--risk-digest', required=True)
+        if name == 'reject':
+            p.add_argument('--expect-head', required=True,
+                           help="head SHA of the candidate you reviewed, or 'none' for a ticket without one")
+            p.add_argument('--reason', required=True)
         if name == 'approve':
             p.add_argument('--reviewer', required=True)
             p.add_argument('--note', required=True)
@@ -576,16 +580,30 @@ def dispatch_command(args, repo, home):
                 require_committed_config(repo, c)
             return repair_candidate(sys.modules[__name__], repo, home, c, args)
         if args.action == 'reject':
+            reason = args.reason.strip()
+            if not reason:
+                raise FactoryError('Reject needs a nonempty --reason')
+            expected = None if args.expect_head == 'none' else args.expect_head
+
+            def reviewed(con):
+                head = con.execute('SELECT head_sha FROM tickets WHERE id=?', (args.ticket,)).fetchone()
+                if head is None or head['head_sha'] != expected:
+                    raise FactoryError('The candidate changed since you reviewed it; review the current candidate again '
+                                       '(status shows its head) and reject with its --expect-head')
+
             with connect(home) as con:
                 require_unheld(con, args.ticket)
                 row = con.execute('SELECT * FROM tickets WHERE id=?', (args.ticket,)).fetchone()
             if not row or row['state'] not in ('PENDING', 'BLOCKED', 'READY', 'AWAITING_HUMAN'):
                 raise FactoryError('Reject applies only to inactive unmerged tickets')
+            with connect(home) as con:
+                reviewed(con)
             if row['head_sha']:
                 merged = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', row['head_sha'], c['base_ref']], timeout=60).returncode
                 if merged != 1:
                     raise FactoryError('Candidate merged or ancestry unavailable; explicit revert ticket required')
-            update(home, args.ticket, 'REJECTED', error='Candidate rejected; base and evidence retained. Remote draft, if any, must be closed separately.')
+            update(home, args.ticket, 'REJECTED', error='Rejected: ' + reason, guard=reviewed,
+                   details={'action': 'reject', 'reason': reason, 'head': expected})
             print('Rejected without modifying base or deleting work. This is not a production rollback.')
             return 0
         if args.action == 'retry':

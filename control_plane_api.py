@@ -299,7 +299,7 @@ def commands(row, repo):
         out['approve'] = base + ['approve', *target, '--head', row['head_sha'], '--risk-digest', risk['digest'],
                                  '--reviewer', '{reviewer}', '--note', '{note}']
     if row['state'] in ('PENDING', 'BLOCKED', 'READY', 'AWAITING_HUMAN'):
-        out['reject'] = base + ['reject', *target]
+        out['reject'] = base + ['reject', *target, '--expect-head', row['head_sha'] or 'none', '--reason', '{reason}']
         if row['hold_reason'] is None:
             out['hold'] = base + ['hold', *target, '--hold-version', str(row['hold_version']), '--reason', '{reason}']
     if row['hold_reason'] is not None:
