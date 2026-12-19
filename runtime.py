@@ -335,10 +335,36 @@ def invoke(args, cwd, log, timeout, prompt=None, env=None, split_stderr=False):
             raise FactoryError(f'Command exited {p.returncode}; see {log}')
 
 
+class PromptTooLong(FactoryError):
+    """The CLI reported that the prompt exceeded its context window (an overflow marker was written)."""
+
+
+def overflow_marker(result_path):
+    return result_path.with_name(result_path.stem + '.overflow.json')
+
+
+def _valid_overflow_marker(path):
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get('schema') == 1
+
+
 def run_agent(spec, wt, prompt_path, result_path, log, timeout, prompt):
     # Exactly the prompt's UTF-8 bytes on every platform (text mode would write CRLF on Windows), so a recorded
     # sha256 of the prompt matches the retained file.
+    marker = overflow_marker(result_path)
+    if os.path.lexists(marker):
+        raise FactoryError(f'Stale overflow marker: {marker}')
     prompt_path.write_bytes(prompt.encode('utf-8'))
     args = command(spec, {'worktree': wt, 'prompt_file': prompt_path, 'result_file': result_path, 'model': spec.get('model', '')})
-    invoke(args, wt, log, timeout, prompt if spec.get('stdin_prompt', False) else None)
+    try:
+        invoke(args, wt, log, timeout, prompt if spec.get('stdin_prompt', False) else None)
+    except FactoryError:
+        if _valid_overflow_marker(marker):
+            raise PromptTooLong(f'Prompt too long for {prompt_path.name}') from None
+        raise
 

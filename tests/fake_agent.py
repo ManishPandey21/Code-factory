@@ -43,6 +43,12 @@ if mode == 'planner':
         result.update(complete=True, complete_rationale=None)
     Path(result_path).write_text('this is not JSON' if 'GARBAGE' in objective else json.dumps(result), encoding='utf-8')
 elif mode == 'builder':
+    flag = events / ('overflow-' + tid)
+    if 'OVERFLOW_ALWAYS' in ticket['title'] or ('OVERFLOW_ONCE' in ticket['title'] and not flag.exists()):
+        flag.write_text('1', encoding='utf-8')  # report a context overflow the way the bridge does
+        Path(result_path).with_name(Path(result_path).stem + '.overflow.json').write_text(json.dumps(
+            {'schema': 1, 'provider': 'fixture', 'matched': 'prompt is too long'}), encoding='utf-8')
+        sys.exit(3)
     time.sleep(.35)
     (Path.cwd()/ticket['paths'][0]).write_text('value = 42\n', encoding='utf-8')
     if 'HANDOFF' in ticket['title']:

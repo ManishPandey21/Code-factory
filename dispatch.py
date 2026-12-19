@@ -16,7 +16,7 @@ from cold_workspace import clone_candidate
 from handoff import read_handoff
 from knowledge import record_assets
 
-from runtime import FactoryError, GIT_LOCK, VERIFY_LOCK, assert_committed_scope, attempt_limit, config, config_hash, diff_paths, dirty, git, overlap, reserved, run_agent, scoped, worktree_root
+from runtime import FactoryError, PromptTooLong, GIT_LOCK, VERIFY_LOCK, assert_committed_scope, attempt_limit, config, config_hash, diff_paths, dirty, git, overlap, reserved, run_agent, scoped, worktree_root
 from records import connect, record, update
 from evidence import check_evidence_files, cold_checks, guard_verification_inputs, sha_file, toolchain_identity, validate_review_evidence
 
@@ -93,12 +93,25 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
             git(repo, 'worktree', 'add', '-b', branch, str(work), base)
         builder_spec = c['commands'][builder_key(c, ticket)]
         items = builder_items(c, ticket, previous, home, repair, builder_spec, repo=repo)
-        prompt = assemble(home, c, tid, items, builder_spec, logs, tools_before, trigger='budget',
-                          budget=settings(c, builder_spec)['max_history_tokens'],
-                          compactor=compactor_for(home, c, tid, logs)).text
-        run_agent(builder_spec, work, logs / 'builder-prompt.txt', logs / 'builder-result.json',
-                  logs / 'builder.log', c['timeout_seconds'], prompt)
-        builder_routing = routing_evidence(logs / 'builder-result.json', builder_spec)
+        assembled = assemble(home, c, tid, items, builder_spec, logs, tools_before, trigger='budget',
+                             budget=settings(c, builder_spec)['max_history_tokens'],
+                             compactor=compactor_for(home, c, tid, logs))
+        builder_result = logs / 'builder-result.json'
+        try:
+            run_agent(builder_spec, work, logs / 'builder-prompt.txt', builder_result,
+                      logs / 'builder.log', c['timeout_seconds'], assembled.text)
+        except PromptTooLong:
+            # One reactive retry with half the unpinned tokens; it does not spend an attempt.
+            retry = assemble(home, c, tid, items, builder_spec, logs, tools_before, trigger='prompt_too_long',
+                             budget=max(1, assembled.unpinned_tokens // 2),
+                             compactor=compactor_for(home, c, tid, logs))
+            builder_result = logs / 'builder-retry-result.json'
+            try:
+                run_agent(builder_spec, work, logs / 'builder-retry-prompt.txt', builder_result,
+                          logs / 'builder-retry.log', c['timeout_seconds'], retry.text)
+            except PromptTooLong:
+                raise FactoryError('prompt too long after reactive compaction') from None
+        builder_routing = routing_evidence(builder_result, builder_spec)
         if builder_routing:
             with connect(home) as con:
                 record(con, tid, 'RUNNING', {'action': 'builder_routing', 'command': builder_key(c, ticket),

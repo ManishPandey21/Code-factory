@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field, replace
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from fence import fenced
@@ -390,7 +391,10 @@ def assemble(home, c, tid, items, spec, logs: Path, tools: dict, trigger='budget
     reduction = reduce(items, budget, conf['item_soft_cap_tokens'], compactor)
     logs = Path(logs)
     files = []
-    for k, b in enumerate(reduction.boundaries, 1):
+    # Numbering continues after earlier calls (a reactive retry) so evidence is never overwritten.
+    start = 1 + max([int(m.group(1)) for p in logs.glob('context-*.json') if (m := re.match(r'context-(\d+)-', p.name))],
+                    default=0)
+    for k, b in enumerate(reduction.boundaries, start):
         taken = sorted(logs.glob(f'context-{k}-*.json')) + sorted(logs.glob(f'context-{k}-summary.txt'))
         if taken:
             raise FactoryError(f'Context file already exists, refusing to overwrite evidence: {taken[0]}')

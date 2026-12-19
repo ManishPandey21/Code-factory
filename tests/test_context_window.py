@@ -9,8 +9,10 @@ import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'tests'))
 
 import context_window as cw  # noqa: E402
+import test_factory  # noqa: E402
 import runtime  # noqa: E402
 from runtime import FactoryError  # noqa: E402
 
@@ -534,10 +536,23 @@ class AssembleTests(LedgerFixture):
         logs = self.home / 'logs' / 'T-now'
         logs.mkdir()
         (logs / 'context-1-snip.json').write_bytes(b'evidence')
-        with self.assertRaises(FactoryError):
-            self.assemble(items, budget=10, logs=logs)
+        self.assemble(items, budget=10, logs=logs)
         self.assertEqual((logs / 'context-1-snip.json').read_bytes(), b'evidence')
-        self.assertEqual(self.events('compact_boundary'), [])
+        self.assertTrue(list(logs.glob('context-2-*.json')))  # numbering continues past the existing file
+
+    def test_two_assembles_into_one_logs_dir_use_distinct_files(self):
+        import instructions
+        self.attempts(3, log_bytes=10 * 1024)
+        items = instructions.builder_items(self.c, self.ticket, self.previous(), self.home, None, self.spec)
+        logs = self.home / 'logs' / 'T-now'
+        self.assemble(items, budget=10, logs=logs)
+        first = sorted(p.name for p in logs.glob('context-*.json'))
+        self.assertTrue(first)
+        self.assemble(items, budget=5, logs=logs)
+        both = sorted(p.name for p in logs.glob('context-*.json'))
+        self.assertGreater(len(both), len(first))
+        self.assertEqual(len(both), len(set(both)))
+        self.assertEqual(len(self.events('compact_boundary')), len(both))
 
 
 class AutoCompactTests(LedgerFixture):
@@ -765,6 +780,88 @@ class AutoCompactTests(LedgerFixture):
         self.assertNotIn('autocompact', layers)
         self.assertEqual(self.events('autocompact_failed'), [])
         self.assertEqual(self.compactor_prompts(), [])
+
+
+class OverflowTests(unittest.TestCase):
+    """Reactive recovery from a prompt-too-long builder, end to end through factory.py."""
+
+    def setUp(self):
+        import test_factory
+        self.fixture = test_factory.FactoryTests
+        self.fixture.setUp(self)
+        self.addCleanup(self.tmp.cleanup)
+
+    git = test_factory.FactoryTests.git
+    commit = test_factory.FactoryTests.commit
+    cli = test_factory.FactoryTests.cli
+    add = test_factory.FactoryTests.add
+    states = test_factory.FactoryTests.states
+
+    def tearDown(self):
+        pass
+
+    def ticket_events(self, tid='A'):
+        import records
+        home = runtime.locations(self.repo)[1]
+        with records.connect(home) as con:
+            return [json.loads(r['details']) for r in con.execute(
+                'SELECT details FROM events WHERE ticket_id=? ORDER BY sequence', (tid,))]
+
+    def test_overflow_once_is_retried_without_spending_an_attempt(self):
+        self.add('A', title='Implement OVERFLOW_ONCE fixture')
+        self.cli('run', '--execute')
+        row = self.states()['A']
+        self.assertEqual(row['state'], 'READY')
+        self.assertEqual(row['attempts'], 1)
+        logs = next((runtime.locations(self.repo)[1] / 'logs').glob('A-*'))
+        self.assertTrue((logs / 'builder-prompt.txt').is_file())
+        self.assertTrue((logs / 'builder-retry-prompt.txt').is_file())
+        events = self.ticket_events()
+        budgets = [e for e in events if e.get('action') == 'context_budget']
+        self.assertEqual([e['trigger'] for e in budgets], ['budget', 'prompt_too_long'])
+        boundaries = [e for e in events if e.get('action') == 'compact_boundary']
+        self.assertTrue(all(e['trigger'] == 'prompt_too_long' for e in boundaries))
+
+    def test_second_overflow_fails_the_attempt_with_clear_reason(self):
+        self.add('A', title='Implement OVERFLOW_ALWAYS fixture')
+        self.cli('run', '--execute', code=1)
+        row = self.states()['A']
+        self.assertEqual(row['state'], 'BLOCKED')
+        self.assertIn('prompt too long after reactive compaction', row['error'])
+
+    def test_stale_marker_refuses_the_run(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__('shutil').rmtree(tmp, ignore_errors=True))
+        result = tmp / 'r.json'
+        (tmp / 'r.overflow.json').write_text('{"schema": 1}', encoding='utf-8')
+        with self.assertRaises(FactoryError) as caught:
+            runtime.run_agent({'argv': [sys.executable, '-c', 'pass']}, tmp, tmp / 'p.txt', result, tmp / 'l.log', 5, 'x')
+        self.assertIn('Stale overflow marker', str(caught.exception))
+        self.assertFalse((tmp / 'p.txt').exists())
+
+    def test_autocompact_end_to_end_with_failed_history(self):
+        import records
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        c['commands']['compactor'] = {'argv': [sys.executable, str(ROOT / 'tests/fake_agent.py'), 'compactor',
+                                               '{prompt_file}', '{result_file}', str(self.events)],
+                                      'stdin_prompt': False, 'model': 'fixture', 'primary_skill': str(self.skill)}
+        c['context'] = {'max_history_tokens': 100}
+        self.cfg.write_text(json.dumps(c), encoding='utf-8')
+        self.commit()
+        self.add('A')
+        home = runtime.locations(self.repo)[1]
+        for k, what in enumerate(('import error in alpha', 'assertion failed in beta'), 1):
+            # earlier failed attempts with distinct fingerprints, as dispatch would have left them
+            records.update(home, 'A', 'RUNNING', attempts=k, worktree=str(home / 'wt' / f'A-{k}'))
+            records.update(home, 'A', 'BLOCKED', error=what)
+        records.update(home, 'A', 'PENDING')  # as `factory.py retry` would
+        self.cli('run', '--execute')
+        events = self.ticket_events()
+        self.assertTrue([e for e in events if e.get('action') == 'compact_boundary' and e['layer'] == 'autocompact'])
+        logs = sorted((home / 'logs').glob('A-*'))[-1]
+        prompt = (logs / 'builder-prompt.txt').read_text(encoding='utf-8')
+        self.assertIn('fixture summary', prompt)
+        self.assertRegex(prompt, r'<<DATA SUMMARY[^\n]*>>\nfixture summary')
 
 
 def factory_args(ticket):
