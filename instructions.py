@@ -68,7 +68,11 @@ REPAIR_RULES = ('Rebuild the full ticket from this fresh base and correct these 
 
 
 def attempt_history(home, tid):
-    """Earlier attempts of a ticket, oldest first, rebuilt from its ledger events; the running one is left out."""
+    """Earlier attempts of a ticket, oldest first, rebuilt from its ledger events; the running one is left out.
+
+    Every event up to the next dispatch belongs to the attempt: its last outcome state, its last recorded
+    error and its last candidate win, so a later publication failure or recovery is not lost.
+    """
     from knowledge import fingerprint
     from records import connect
     with connect(home) as con:
@@ -82,21 +86,20 @@ def attempt_history(home, tid):
         if not isinstance(details, dict):
             continue
         state = row['state']
-        if state == 'RUNNING':
-            if type(details.get('attempts')) is int:
-                current = {'n': details['attempts'], 'outcome': None, 'error': None,
-                           'worktree': details.get('worktree'), 'candidate': None}
-                attempts.append(current)
+        if state == 'RUNNING' and type(details.get('attempts')) is int:
+            current = {'n': details['attempts'], 'outcome': None, 'error': None,
+                       'worktree': details.get('worktree'), 'candidate': None}
+            attempts.append(current)
             continue
         if current is None:
             continue
-        if state == 'REVIEWING':  # the candidate is under review: the attempt has no outcome yet
-            if details.get('head_sha'):
-                current['candidate'] = details['head_sha']
-            continue
-        current['outcome'] = state
-        current['error'] = details.get('error')
-        current = None
+        if details.get('head_sha'):
+            current['candidate'] = details['head_sha']
+        if 'error' in details and 'action' not in details:  # ticket updates, not side records such as assets_failed
+            current['error'] = details['error']
+        # RUNNING and REVIEWING are in progress; PENDING is a retry request, not how the attempt ended.
+        if state not in ('RUNNING', 'REVIEWING', 'PENDING'):
+            current['outcome'] = state
     done = [a for a in attempts if a['outcome'] is not None]
     for a in done:
         a['fingerprint'] = fingerprint(a['error'])
@@ -139,6 +142,7 @@ def _attempt_items(home, history):
 def builder_items(c, ticket, previous, home, repair, builder_spec, repo=None):
     """The builder prompt as typed context items, in the order the prompt is built from."""
     from context_window import Item
+    from knowledge import fingerprint
     home = Path(home)
     items = [Item('rules:fixed', 'rules', 'RULES', FIXED_RULES % builder_spec['primary_skill'], True),
              Item('rules:shell', 'rules', 'RULES', shell_rules(builder_spec).strip('\n'), True)]
@@ -146,6 +150,10 @@ def builder_items(c, ticket, previous, home, repair, builder_spec, repo=None):
     if helpers:
         items.append(Item('rules:helpers', 'rules', 'RULES', helpers.strip('\n'), True))
     history = attempt_history(home, ticket['id']) if previous.get('attempts') else []
+    if history and previous.get('error'):
+        # Some writers (recover) put the reason on the ticket row only; the row always has the latest one.
+        history[-1] = {**history[-1], 'error': previous['error'],
+                       'fingerprint': fingerprint(previous['error'])}
     if history:
         items.append(Item('rules:prior', 'rules', 'RULES', PRIOR_RULES, True))
     if repair:

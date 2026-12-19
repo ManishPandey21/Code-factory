@@ -375,6 +375,51 @@ class AssembleTests(unittest.TestCase):
         self.assertEqual([h['fingerprint'] for h in history],
                          [knowledge.fingerprint('E1 failed at /a/b.py line 3'), knowledge.fingerprint('E2 review verdict')])
 
+    def row(self):
+        import records
+        with records.connect(self.home) as con:
+            return dict(con.execute("SELECT * FROM tickets WHERE id='T'").fetchone())
+
+    def test_publication_failure_after_ready_is_the_attempts_error(self):
+        import instructions
+        import knowledge
+        import records
+        records.update(self.home, 'T', 'RUNNING', attempts=1, worktree='/w/T-1')
+        records.update(self.home, 'T', 'REVIEWING', head_sha='d' * 40)
+        records.update(self.home, 'T', 'READY', error=None)
+        with records.connect(self.home) as con:
+            records.record(con, 'T', 'READY', {'action': 'assets_failed', 'error': 'asset noise'})
+        self.assertIsNone(instructions.attempt_history(self.home, 'T')[0]['error'])
+        message = 'Publication failed before confirmed push. remote refused'
+        records.update(self.home, 'T', 'BLOCKED', error=message)
+        with records.connect(self.home) as con:
+            con.execute("UPDATE tickets SET state='PENDING' WHERE id='T'")
+            records.record(con, 'T', 'PENDING', {'action': 'retry', 'attempts_used': 1})
+        history = instructions.attempt_history(self.home, 'T')
+        self.assertEqual(len(history), 1)
+        self.assertEqual((history[0]['outcome'], history[0]['error'], history[0]['candidate']),
+                         ('BLOCKED', message, 'd' * 40))
+        self.assertEqual(history[0]['fingerprint'], knowledge.fingerprint(message))
+        items = instructions.builder_items(self.c, self.ticket, self.row(), self.home, None, self.spec)
+        prior = json.loads(next(i for i in items if i.id == 'attempt:1').text)
+        self.assertEqual((prior['outcome'], prior['error']), ('BLOCKED', message))
+
+    def test_recovered_attempt_shows_the_recovery_reason(self):
+        import instructions
+        import knowledge
+        import records
+        records.update(self.home, 'T', 'RUNNING', attempts=1, worktree='/w/T-1')
+        message = 'Recovered stale task; inspect retained worktree and logs manually. No process was killed.'
+        with records.connect(self.home) as con:  # as factory.py recover writes it: the error on the row only
+            con.execute("UPDATE tickets SET state='BLOCKED', error=? WHERE id='T'", (message,))
+            records.record(con, 'T', 'BLOCKED', {'action': 'recover', 'from': 'RUNNING'})
+        items = instructions.builder_items(self.c, self.ticket, self.row(), self.home, None, self.spec)
+        attempt = next(i for i in items if i.id == 'attempt:1')
+        self.assertEqual(json.loads(attempt.text)['error'], message)
+        self.assertEqual(attempt.meta['error'], message)
+        self.assertEqual(attempt.meta['fingerprint'], knowledge.fingerprint(message))
+        self.assertEqual(attempt.meta['outcome'], 'BLOCKED')
+
     def test_builder_items_order_and_conventions(self):
         import instructions
         self.attempts(2, log_bytes=2000)

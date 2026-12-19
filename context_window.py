@@ -395,9 +395,14 @@ def assemble(home, c, tid, items, spec, logs: Path, tools: dict, trigger='budget
         files.append((logs / f'context-{k}-{b.layer}.json', data, logs / f'context-{k}-summary.txt', summary))
     events = []
     for b, (path, data, summary_path, summary) in zip(reduction.boundaries, files):
-        path.write_bytes(data)
-        if summary is not None:
-            summary_path.write_bytes(summary)
+        for target, payload in ((path, data), (summary_path, summary)):
+            if payload is None:
+                continue
+            try:
+                with open(target, 'xb') as stream:  # exclusive create: evidence is never overwritten
+                    stream.write(payload)
+            except FileExistsError as exc:
+                raise FactoryError(f'Context file already exists, refusing to overwrite evidence: {target}') from exc
         events.append({'action': 'compact_boundary', 'layer': b.layer, 'trigger': trigger,
                        'before_tokens': b.before_tokens, 'after_tokens': b.after_tokens,
                        'items': [{'id': i.id, 'sha256': i.sha256, 'source': i.source} for i in b.replaced],
