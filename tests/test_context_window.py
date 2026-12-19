@@ -1060,14 +1060,14 @@ class OverflowTests(unittest.TestCase):
         c['commands']['compactor'] = {'argv': [sys.executable, str(ROOT / 'tests/fake_agent.py'), 'compactor',
                                                '{prompt_file}', '{result_file}', str(self.events)],
                                       'stdin_prompt': False, 'model': 'fixture', 'primary_skill': str(self.skill)}
-        c['context'] = {'max_history_tokens': 100}
+        c['context'] = {'max_history_tokens': 135}  # sized as in test_failed_compactor_is_not_run_again_by_the_retry
         self.cfg.write_text(json.dumps(c), encoding='utf-8')
         self.commit()
         self.add('A')
         home = runtime.locations(self.repo)[1]
-        for k, what in enumerate(('import error in alpha', 'assertion failed in beta'), 1):
+        for k, what in enumerate(('import error in alpha: ' + 'y' * 1500, 'assertion failed in beta'), 1):
             # earlier failed attempts with distinct fingerprints, as dispatch would have left them
-            records.update(home, 'A', 'RUNNING', attempts=k, worktree=str(home / 'wt' / f'A-{k}'))
+            records.update(home, 'A', 'RUNNING', attempts=k, worktree=f'wt/A-{k}')
             records.update(home, 'A', 'BLOCKED', error=what)
         records.update(home, 'A', 'PENDING')  # as `factory.py retry` would
         self.cli('run', '--execute')
