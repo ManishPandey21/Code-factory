@@ -337,7 +337,8 @@ def reduce(items, budget: int, soft_cap: int, compactor=None) -> Reduction:
 class Assembled:
     text: str
     pinned_tokens: int
-    unpinned_tokens: int
+    unpinned_tokens: int  # before reduction
+    sent_unpinned_tokens: int = 0  # after reduction: what the prompt actually carries
 
 
 def _check_skill(item: Item, tools: dict):
@@ -432,7 +433,8 @@ def assemble(home, c, tid, items, spec, logs: Path, tools: dict, trigger='budget
             failures = prior['failures'] + 1
             if not prior['open'] and failures >= conf['breaker_failures']:
                 record(con, tid, 'RUNNING', {'action': 'context_breaker_open', 'failures': failures})
-    return Assembled(render(reduction.items, header=bool(reduction.boundaries)), before_pinned, before_unpinned)
+    return Assembled(render(reduction.items, header=bool(reduction.boundaries)), before_pinned, before_unpinned,
+                     unpinned_tokens(reduction.items))
 
 
 COMPACTOR_INSTRUCTION = (

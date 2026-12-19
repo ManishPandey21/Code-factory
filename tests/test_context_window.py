@@ -807,20 +807,50 @@ class OverflowTests(unittest.TestCase):
             return [json.loads(r['details']) for r in con.execute(
                 'SELECT details FROM events WHERE ticket_id=? ORDER BY sequence', (tid,))]
 
+    def seed_failed_attempt(self, lines):
+        import records
+        home = runtime.locations(self.repo)[1]
+        records.update(home, 'A', 'RUNNING', attempts=1, worktree=str(home / 'wt' / 'A-1'))
+        log = home / 'seed-logs' / 'check.log'
+        log.parent.mkdir(parents=True)
+        log.write_bytes((('x' * 99 + '\n') * lines).encode('utf-8'))
+        records.update(home, 'A', 'BLOCKED', error=f'FactoryError: Command exited 1; see {log}')
+        records.update(home, 'A', 'PENDING')
+
     def test_overflow_once_is_retried_without_spending_an_attempt(self):
         self.add('A', title='Implement OVERFLOW_ONCE fixture')
+        self.seed_failed_attempt(100)
         self.cli('run', '--execute')
         row = self.states()['A']
         self.assertEqual(row['state'], 'READY')
-        self.assertEqual(row['attempts'], 1)
-        logs = next((runtime.locations(self.repo)[1] / 'logs').glob('A-*'))
+        self.assertEqual(row['attempts'], 2)  # the seeded attempt plus one; the retry spent none
+        logs = sorted((runtime.locations(self.repo)[1] / 'logs').glob('A-*'))[-1]
         self.assertTrue((logs / 'builder-prompt.txt').is_file())
         self.assertTrue((logs / 'builder-retry-prompt.txt').is_file())
         events = self.ticket_events()
         budgets = [e for e in events if e.get('action') == 'context_budget']
         self.assertEqual([e['trigger'] for e in budgets], ['budget', 'prompt_too_long'])
         boundaries = [e for e in events if e.get('action') == 'compact_boundary']
+        self.assertTrue(boundaries)
         self.assertTrue(all(e['trigger'] == 'prompt_too_long' for e in boundaries))
+
+    def test_retry_budget_is_half_of_what_was_sent_not_the_raw_history(self):
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        c['context'] = {'max_history_tokens': 100}
+        self.cfg.write_text(json.dumps(c), encoding='utf-8')
+        self.commit()
+        self.add('A', title='Implement OVERFLOW_ONCE fixture')
+        self.seed_failed_attempt(2000)  # raw history above the 100-token budget
+        self.cli('run', '--execute')
+        budgets = [e for e in self.ticket_events() if e.get('action') == 'context_budget']
+        self.assertEqual([e['trigger'] for e in budgets], ['budget', 'prompt_too_long'])
+        raw = budgets[0]['unpinned_tokens']
+        self.assertGreater(raw, 100)
+        self.assertTrue([e for e in self.ticket_events() if e.get('action') == 'compact_boundary'
+                         and e['trigger'] == 'budget'])
+        self.assertLess(budgets[1]['budget'], raw // 2)  # half of what was sent, not of the raw history
+        self.assertLessEqual(budgets[1]['budget'], 100 // 2 + 10)
+        self.assertGreaterEqual(budgets[1]['budget'], 1)
 
     def test_second_overflow_fails_the_attempt_with_clear_reason(self):
         self.add('A', title='Implement OVERFLOW_ALWAYS fixture')

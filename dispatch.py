@@ -103,7 +103,7 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
         except PromptTooLong:
             # One reactive retry with half the unpinned tokens; it does not spend an attempt.
             retry = assemble(home, c, tid, items, builder_spec, logs, tools_before, trigger='prompt_too_long',
-                             budget=max(1, assembled.unpinned_tokens // 2),
+                             budget=max(1, assembled.sent_unpinned_tokens // 2),
                              compactor=compactor_for(home, c, tid, logs))
             builder_result = logs / 'builder-retry-result.json'
             try:
