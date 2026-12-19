@@ -96,12 +96,20 @@ Builder prompts are kept under a token budget with four reduction layers, record
 Inspect with `factory.py context show --repo R --ticket T [--expand SEQUENCE]`. See
 [context-window management](docs/CONTEXT_WINDOW.md).
 
+## Project memory
+
+Owner-approved markdown notes give builders the conventions, lessons and decisions of earlier
+work, with staleness warnings and the `RecallMemory` / `RecordMemory` tools. Manage them with
+`factory.py memory list|show|add|approve|reject|retire|verify|reindex --repo R`. See
+[project memory](docs/PROJECT_MEMORY.md).
+
 ## Further reading
 
 - [Decision contract](docs/DESIGN.md)
 - [Seven-skill registry](docs/SKILL_ROUTING.md)
 - [Model and agent allocation](docs/MODELS_AND_AGENTS.md)
 - [Context-window management](docs/CONTEXT_WINDOW.md)
+- [Project memory](docs/PROJECT_MEMORY.md)
 - [Karpathy: source-grounded design interpretation](docs/KARPATHY.md)
 Tests create disposable repositories. They do not call paid model providers or
 publish to GitHub.

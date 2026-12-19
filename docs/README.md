@@ -16,6 +16,7 @@ then follow [Getting started](../GETTING_STARTED.md). Everything below is refere
 | [Ticket controls](TICKET_CONTROLS.md) | Holds, releases and idempotent adds. |
 | [Issue intake](ISSUE_INTAKE.md) | Creating tickets from GitHub Issues and keeping the link. |
 | [Usage tracing](USAGE_TRACING.md) | Inspecting the local per-invocation usage store. |
+| [Project memory](PROJECT_MEMORY.md) | Giving builders owner-approved notes from earlier work; reviewing memory proposals. |
 
 ## Configuration
 
@@ -25,6 +26,7 @@ then follow [Getting started](../GETTING_STARTED.md). Everything below is refere
 | [Named evidence](NAMED_EVIDENCE.md) | Configuring named test reports and negative controls. |
 | [Assurance and operations](ASSURANCE_OPERATIONS.md) | Specialist reviews, risk and human-review gates, repairs, the live dashboard. |
 | [Models and agents](MODELS_AND_AGENTS.md) | Choosing providers, models and effort per role. |
+| [Context-window management](CONTEXT_WINDOW.md) | Builder prompt budgets, compaction layers, the circuit breaker. |
 | [Skill routing](SKILL_ROUTING.md) | The seven primary skills and when each is used. |
 | [Skill profiles](SKILL_PROFILES.md) | Verified skill inventories and builder helpers. |
 | [EGM workflow](EGM_WORKFLOW.md) | Design-to-implementation handoffs with approved design records. |

@@ -168,10 +168,49 @@ def policy_approve(repo, home, c, args):
     return 0
 
 
+def memory_command(args, repo, home, c):
+    """Owner commands for project memory. Changes take memory.lock, not the coordinator lock,
+    so the owner can review proposals while a run is in flight."""
+    import project_memory as pm
+    base = git(repo, 'rev-parse', c['base_ref'])
+    needs_name = args.op in ('show', 'approve', 'reject', 'retire', 'verify')
+    if needs_name and not args.name:
+        raise FactoryError(f'memory {args.op} needs --name')
+    if args.op == 'add' and not args.file:
+        raise FactoryError('memory add needs --file')
+    try:
+        if args.op == 'list':
+            print(json.dumps({'memories': pm.listing(home, args.status)}, indent=2))
+            return 0
+        if args.op == 'show':
+            print(json.dumps(pm.show(repo, home, c, args.name, base), indent=2))
+            return 0
+        home.mkdir(parents=True, exist_ok=True)
+        with lock(home, 'memory.lock'):
+            if args.op == 'add':
+                result = pm.add(home, args.file, base, reviewer=(args.reviewer or 'owner').strip() or 'owner')
+            elif args.op == 'approve':
+                result = pm.move(home, args.name, 'proposed', 'active', 'approve', args.reviewer, args.note)
+            elif args.op == 'reject':
+                result = pm.move(home, args.name, 'proposed', 'rejected', 'reject', args.reviewer, args.note)
+            elif args.op == 'retire':
+                result = pm.move(home, args.name, 'active', 'retired', 'retire', args.reviewer, args.note)
+            elif args.op == 'verify':
+                result = pm.verify(home, args.name, base, args.reviewer, args.note)
+            else:
+                with connect(home) as con:
+                    pm.write_index(home, con)
+                result = {'index': str(pm.root(home) / 'MEMORY.md')}
+    except pm.MemoryRefused as exc:
+        raise FactoryError(str(exc)) from exc
+    print(json.dumps(result))
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest='action', required=True)
-    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue', 'autopilot', 'inbox', 'policy-approve', 'ledger-verify'):
+    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue', 'autopilot', 'inbox', 'policy-approve', 'ledger-verify', 'memory'):
         p = subs.add_parser(name)
         p.add_argument('--repo', required=True)
         if name == 'init':
@@ -215,6 +254,13 @@ def main(argv=None):
             p.add_argument('--port', type=int, default=8765)
         if name == 'run':
             p.add_argument('--limit', type=int, default=2)
+        if name == 'memory':
+            p.add_argument('op', choices=('list', 'show', 'add', 'approve', 'reject', 'retire', 'verify', 'reindex'))
+            p.add_argument('--name')
+            p.add_argument('--file', type=Path, help='memory markdown file to add (memory add)')
+            p.add_argument('--status', choices=('active', 'proposed', 'rejected', 'retired'))
+            p.add_argument('--reviewer')
+            p.add_argument('--note')
     p = subs.add_parser('goal')
     p.add_argument('goal_action', choices=('add', 'list', 'show', 'close', 'abandon', 'reopen', 'replan'))
     p.add_argument('--repo', required=True)
@@ -448,6 +494,8 @@ def dispatch_command(args, repo, home):
             return Autopilot(repo, home, c, execute=args.execute, publish=args.publish,
                              max_rounds=args.max_rounds, max_steps=args.max_steps,
                              max_minutes=args.max_minutes).loop()
+    if args.action == 'memory':
+        return memory_command(args, repo, home, c)
     if args.action == 'unlock':
         # A killed controller can leave coordinator.lock behind with no RUNNING ticket
         # (for example during add/retry/publish); recover cannot clear that case.

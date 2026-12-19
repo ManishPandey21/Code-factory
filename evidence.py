@@ -46,6 +46,15 @@ def toolchain_identity(c):
             if path.is_absolute() and path.is_file():
                 path = path.resolve()
                 files[str(path)] = sha_file(path)
+        argv = spec.get('argv', [])
+        if '--memory-snapshot' in argv:
+            # The bridge starts memory_mcp.py beside itself; pin it and the module it imports.
+            for arg in argv:
+                if Path(arg).name == 'agent_bridge.py' and Path(arg).is_absolute():
+                    for name in ('memory_mcp.py', 'project_memory.py', 'fence.py'):
+                        sibling = Path(arg).resolve().with_name(name)
+                        if sibling.is_file():
+                            files[str(sibling)] = sha_file(sibling)
         skill = spec.get('primary_skill')
         if skill and Path(skill).is_file():
             path = Path(skill).resolve();files[str(path)] = sha_file(path)

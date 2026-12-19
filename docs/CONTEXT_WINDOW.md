@@ -11,7 +11,8 @@ Design: [the spec](superpowers/specs/2026-12-18-context-window-management-design
 
 The token estimate is `ceil(len(text.encode('utf-8')) / 3)`.
 
-- **Pinned** items are always included and never reduced: `rules`, `ticket`, `skill`.
+- **Pinned** items are always included and never reduced: `rules`, `ticket`, `skill` and
+  `memory` (the [project-memory](PROJECT_MEMORY.md) block, rendered verbatim after the skills).
 - **Unpinned** items are the history: `summary`, `attempt`, `log_tail`, `repair`,
   `upstream` (dependency handoffs) and `exploration` (failed approaches).
 - The budget (`max_history_tokens`) covers unpinned items only.
@@ -131,5 +132,6 @@ ticket record, so `ledger-verify` stays green.
 ## Scope
 
 Builders only: planner prompts keep their fixed 48 KB budget. Upstream handoffs and failed
-approaches are unpinned items. There is no `memory` kind yet. The console gets an API field
+approaches are unpinned items. The project-memory block is a pinned `memory` item, and the
+reactive retry keeps it and the memory tools. The console gets an API field
 only. See the spec's section 9.

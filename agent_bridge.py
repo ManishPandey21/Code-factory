@@ -255,6 +255,41 @@ def validate_grants(a):
     for folder in a.read_dir:
         if not folder.is_absolute() or folder.is_symlink() or not folder.is_dir():
             raise ValueError(f'--read-dir must be an existing absolute folder: {folder}')
+    if (a.memory_snapshot is None) != (a.memory_outbox is None):
+        raise ValueError('--memory-snapshot and --memory-outbox go together')
+    if a.memory_snapshot is not None:
+        if a.mode != 'builder':
+            raise ValueError('memory tools are for builders only; reviewers judge the candidate cold')
+        if (not a.memory_snapshot.is_absolute() or a.memory_snapshot.is_symlink()
+                or not a.memory_snapshot.is_file()):
+            raise ValueError(f'--memory-snapshot must be an existing absolute file: {a.memory_snapshot}')
+        if not a.memory_outbox.is_absolute() or a.memory_outbox.is_symlink() or not a.memory_outbox.is_dir():
+            raise ValueError(f'--memory-outbox must be an existing absolute folder: {a.memory_outbox}')
+
+
+MEMORY_SERVER = 'factory_memory'
+MEMORY_TOOLS = ('RecallMemory', 'RecordMemory')
+
+
+def memory_server(a):
+    """The command that starts this run's memory MCP server (see memory_mcp.py)."""
+    script = Path(__file__).resolve().with_name('memory_mcp.py')
+    return sys.executable, [str(script), '--snapshot', str(a.memory_snapshot), '--outbox', str(a.memory_outbox)]
+
+
+def claude_memory_config(a, folder):
+    command, args = memory_server(a)
+    path = Path(folder) / 'factory-memory-mcp.json'
+    path.write_text(json.dumps({'mcpServers': {MEMORY_SERVER: {'type': 'stdio', 'command': command, 'args': args}}}),
+                    encoding='utf-8')
+    return ['--mcp-config', str(path), '--strict-mcp-config']
+
+
+def codex_memory_config(a):
+    command, args = memory_server(a)
+    # JSON strings and arrays are valid TOML values, so -c takes them as they are.
+    return ['-c', f'mcp_servers.{MEMORY_SERVER}.command={json.dumps(command)}',
+            '-c', f'mcp_servers.{MEMORY_SERVER}.args={json.dumps(args)}']
 
 
 def read_rule(folder):
@@ -270,7 +305,10 @@ def read_rule(folder):
 
 
 def claude_tool_rules(a):
-    return [read_rule(d) for d in a.read_dir] + [f'Bash({c}:*)' for c in a.allow_command]
+    rules = [read_rule(d) for d in a.read_dir] + [f'Bash({c}:*)' for c in a.allow_command]
+    if a.memory_snapshot is not None:
+        rules += [f'mcp__{MEMORY_SERVER}__{tool}' for tool in MEMORY_TOOLS]
+    return rules
 
 
 def parse_review(text):
@@ -302,6 +340,10 @@ def main():
                    help='folder the agent may read (never write), e.g. a skill folder; repeatable')
     p.add_argument('--allow-command', action='append', default=[],
                    help='builder only: shell command prefix the agent may run, e.g. "python3 -m pytest"; repeatable')
+    p.add_argument('--memory-snapshot', type=Path,
+                   help='builder only: project-memory snapshot for the RecallMemory/RecordMemory tools')
+    p.add_argument('--memory-outbox', type=Path,
+                   help='builder only: folder where RecordMemory proposals are written for the controller')
     a = p.parse_args()
     validate_grants(a)
     if a.result_file.exists() or a.result_file.is_symlink():
@@ -317,6 +359,8 @@ def main():
     evidence = {'schema': 1, 'provider': a.provider, 'mode': a.mode, 'requested_model': a.model,
                 'requested_effort': a.effort, 'started_at': time.time(), 'outcome': 'error',
                 'tool_grants': {'read_dirs': [str(d) for d in a.read_dir], 'commands': list(a.allow_command)}}
+    if a.memory_snapshot is not None:
+        evidence['tool_grants']['memory_tools'] = list(MEMORY_TOOLS)
     try:
         if a.effort is None:
             raise RoutingError('--strict-routing requires --effort')
@@ -349,13 +393,15 @@ def run(a, evidence):
                    'as your final answer; the local adapter will save it at the designated result path. '
                    'Do not mutate repository files or spawn agents.')
     profile = reviewer_environment(a.provider) if a.mode != 'builder' else contextlib.nullcontext(None)
-    with profile as env:
+    with profile as env, tempfile.TemporaryDirectory(prefix='infra-memory-mcp-') as mcp_folder:
         if a.provider == 'codex':
             with tempfile.TemporaryDirectory(prefix='infra-final-') as tmp:
                 final = Path(tmp)/'final.txt'
                 args = ['codex', 'exec', '--ephemeral', '--model', a.model, '--sandbox',
                         'workspace-write' if a.mode == 'builder' else 'read-only',
                         '--output-last-message', str(final), '-']
+                if a.memory_snapshot is not None:
+                    args[2:2] = codex_memory_config(a)
                 if evidence is not None:
                     args[2:2] = ['-c', f'model_reasoning_effort="{a.effort}"']
                     evidence['effort_controls'] = {'codex_config': f'model_reasoning_effort={a.effort}'}
@@ -390,6 +436,8 @@ def run(a, evidence):
                     args[args.index('json')] = 'stream-json'
                     args.append('--verbose')
                     transcript = a.result_file.with_name(a.result_file.stem + '.transcript.jsonl')
+            if a.memory_snapshot is not None:
+                args += claude_memory_config(a, mcp_folder)
             rules = claude_tool_rules(a)
             if rules:
                 # Variadic flag: keep it last so no later option is read as a tool rule.

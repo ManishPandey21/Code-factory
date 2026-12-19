@@ -178,6 +178,8 @@ def config(repo):
     validate_repair_policy(c.get('repair_policy'))
     from approval_policy import validate as validate_approval_policy
     validate_approval_policy(c.get('approval_policy'), policy)
+    from project_memory import validate_settings as validate_memory_settings
+    validate_memory_settings(c.get('memory'))
     return c
 
 
@@ -353,14 +355,15 @@ def _valid_overflow_marker(path):
     return isinstance(data, dict) and data.get('schema') == 1
 
 
-def run_agent(spec, wt, prompt_path, result_path, log, timeout, prompt):
+def run_agent(spec, wt, prompt_path, result_path, log, timeout, prompt, extra=None):
     # Exactly the prompt's UTF-8 bytes on every platform (text mode would write CRLF on Windows), so a recorded
     # sha256 of the prompt matches the retained file.
     marker = overflow_marker(result_path)
     if os.path.lexists(marker):
         raise FactoryError(f'Stale overflow marker: {marker}')
     prompt_path.write_bytes(prompt.encode('utf-8'))
-    args = command(spec, {'worktree': wt, 'prompt_file': prompt_path, 'result_file': result_path, 'model': spec.get('model', '')})
+    args = command(spec, {'worktree': wt, 'prompt_file': prompt_path, 'result_file': result_path,
+                          'model': spec.get('model', ''), **(extra or {})})
     try:
         invoke(args, wt, log, timeout, prompt if spec.get('stdin_prompt', False) else None)
     except FactoryError:
