@@ -7,8 +7,8 @@ from pathlib import Path
 
 from fence import fenced
 
-KINDS = ('rules', 'ticket', 'skill', 'summary', 'attempt', 'log_tail', 'repair', 'upstream', 'exploration')
-PINNED = ('rules', 'ticket', 'skill')
+KINDS = ('rules', 'ticket', 'skill', 'memory', 'summary', 'attempt', 'log_tail', 'repair', 'upstream', 'exploration')
+PINNED = ('rules', 'ticket', 'skill', 'memory')
 DEFAULTS = {'max_history_tokens': 24000, 'breaker_failures': 3, 'item_soft_cap_tokens': 4000}
 SKILL_HEADER = 'Skills in force (verbatim, re-injected after summary):'
 
@@ -57,6 +57,7 @@ def render(items, header: bool = False) -> str:
         parts.append(fenced('SUMMARY', latest_summary.text))
     for n, i in enumerate(i for i in items if i.kind == 'skill'):
         parts.append(f'{SKILL_HEADER}\n{i.text}' if header and n == 0 else i.text)
+    parts += [i.text for i in items if i.kind == 'memory']  # already fenced by project_memory.prompt_block
     rest = [i for i in items if not i.pinned and i is not latest_summary]
     parts += [fenced(i.label, i.text) for i in rest if not i.meta.get('latest')]
     parts += [fenced(i.label, i.text) for i in rest if i.meta.get('latest')]

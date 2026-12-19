@@ -474,11 +474,17 @@ class AssembleTests(LedgerFixture):
         import hashlib
         self.c['context'] = {'item_soft_cap_tokens': 300}
         self.attempts(3, log_bytes=50 * 1024)
-        items = instructions.builder_items(self.c, self.ticket, self.previous(), self.home, None, self.spec)
+        memory = '\nPROJECT MEMORY: test notes.\n' + cw.fenced('memory', 'use tabs; see docs/STYLE.md')
+        items = instructions.builder_items(self.c, self.ticket, self.previous(), self.home, None, self.spec,
+                                           memory=memory)
+        self.assertEqual([i.id for i in items if i.kind == 'memory'], ['memory:project'])
         out = self.assemble(items, budget=50)
         blocks = [skill_block('PRIMARY', str(self.primary)), skill_block('factory-builder-backend', str(self.role))]
         for block in blocks:
             self.assertIn(block, out.text)
+        # The memory block is pinned: verbatim, once, right after the last skill.
+        self.assertEqual(out.text.count(memory.strip('\n')), 1)
+        self.assertEqual(out.text.index(memory.strip('\n')), out.text.index(blocks[-1]) + len(blocks[-1]) + 1)
         self.assertEqual(out.text.count(HEADER), 1)
         self.assertEqual(out.text.index('{'), out.text.index(json.dumps(self.ticket, indent=2)))
         boundaries = self.events('compact_boundary')
@@ -490,6 +496,7 @@ class AssembleTests(LedgerFixture):
             self.assertEqual(hashlib.sha256(data).hexdigest(), b['context_sha256'])
             before = [cw.item_from_dict(d) for d in json.loads(data.decode('utf-8'))]
             self.assertEqual([i.text for i in before if i.kind == 'skill'], blocks)
+            self.assertEqual([i.text for i in before if i.kind == 'memory'], [memory.strip('\n')])
             self.assertEqual(b['trigger'], 'budget')
             self.assertIsNone(b['summary_file'])
             self.assertIsNone(b['summary_sha256'])
