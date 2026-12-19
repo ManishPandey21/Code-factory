@@ -77,7 +77,8 @@ Each failed compactor run (an error, an empty or non-string summary, or one over
 tokens) is recorded as `autocompact_failed`. A successful AutoCompact resets the count.
 After `breaker_failures` failures in a row the breaker opens (`context_breaker_open`):
 the compactor stops being called, and layers 1 to 3 still run. An open breaker shows in
-`inbox` as **context breaker open**. Close it, after fixing the compactor, with:
+`inbox` as **context breaker open** while the ticket is not READY, MERGED or REJECTED. A
+compactor interrupted by a stop signal is not counted as a failure. Close it, after fixing the compactor, with:
 
 ```bash
 python factory.py context reset-breaker --repo /path/to/project --ticket T-1 --reviewer "NAME"
@@ -95,7 +96,9 @@ output containing `context_length_exceeded`. The bridge writes
 
 The retry budget is half of the unpinned tokens actually sent in the failed prompt,
 after reduction, not of the raw history. A second overflow fails the attempt with
-`prompt too long after reactive compaction`.
+`prompt too long after reactive compaction`, and so does a retry that would not send
+fewer unpinned tokens than the failed prompt: the builder is not run again on the same
+prompt. A compactor that failed on the first prompt is not run again for the retry.
 
 ## Compactor setup
 
@@ -115,7 +118,8 @@ AutoCompact runs only when `commands.compactor` is configured. It uses the same 
 
 Without it, layers 1 to 3 still run. Its runs are logged as `compactor-<k>-*` files, and
 its routing evidence as `compactor_routing`. A summary file that was deleted or edited
-between attempts is not reused: the run goes on and `context_summary_unusable` is recorded.
+between attempts is not reused: the run goes on and `context_summary_unusable` is recorded,
+once per summary file.
 
 ## Ledger events
 
