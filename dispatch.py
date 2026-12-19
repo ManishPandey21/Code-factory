@@ -102,9 +102,13 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
                       logs / 'builder.log', c['timeout_seconds'], assembled.text)
         except PromptTooLong:
             # One reactive retry with half the unpinned tokens; it does not spend an attempt.
+            # A compactor that just failed is not run again: one attempt counts one failure.
             retry = assemble(home, c, tid, items, builder_spec, logs, tools_before, trigger='prompt_too_long',
                              budget=max(1, assembled.sent_unpinned_tokens // 2),
-                             compactor=compactor_for(home, c, tid, logs))
+                             compactor=None if assembled.compactor_error is not None
+                             else compactor_for(home, c, tid, logs))
+            if retry.sent_unpinned_tokens >= assembled.sent_unpinned_tokens:
+                raise FactoryError('prompt too long after reactive compaction') from None  # same prompt again
             builder_result = logs / 'builder-retry-result.json'
             try:
                 run_agent(builder_spec, work, logs / 'builder-retry-prompt.txt', builder_result,

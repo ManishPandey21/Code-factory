@@ -342,6 +342,7 @@ class Assembled:
     pinned_tokens: int
     unpinned_tokens: int  # before reduction
     sent_unpinned_tokens: int = 0  # after reduction: what the prompt actually carries
+    compactor_error: str | None = None  # the compactor ran and failed (recorded as autocompact_failed)
 
 
 def _check_skill(item: Item, tools: dict):
@@ -437,7 +438,7 @@ def assemble(home, c, tid, items, spec, logs: Path, tools: dict, trigger='budget
             if not prior['open'] and failures >= conf['breaker_failures']:
                 record(con, tid, 'RUNNING', {'action': 'context_breaker_open', 'failures': failures})
     return Assembled(render(reduction.items, header=bool(reduction.boundaries)), before_pinned, before_unpinned,
-                     unpinned_tokens(reduction.items))
+                     unpinned_tokens(reduction.items), reduction.compactor_error)
 
 
 COMPACTOR_INSTRUCTION = (

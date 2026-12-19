@@ -979,7 +979,10 @@ class OverflowTests(unittest.TestCase):
         self.commit()
         self.add('A', title='Implement OVERFLOW_ONCE fixture')
         self.seed_failed_attempt(2000)  # raw history above the 100-token budget
-        self.cli('run', '--execute')
+        # Everything that can be reduced already is, so the halved budget cannot shrink the prompt:
+        # the retry is refused rather than sent again unchanged.
+        self.cli('run', '--execute', code=1)
+        self.assertIn('prompt too long after reactive compaction', self.states()['A']['error'])
         budgets = [e for e in self.ticket_events() if e.get('action') == 'context_budget']
         self.assertEqual([e['trigger'] for e in budgets], ['budget', 'prompt_too_long'])
         raw = budgets[0]['unpinned_tokens']
@@ -996,6 +999,41 @@ class OverflowTests(unittest.TestCase):
         row = self.states()['A']
         self.assertEqual(row['state'], 'BLOCKED')
         self.assertIn('prompt too long after reactive compaction', row['error'])
+
+    def test_retry_that_cannot_shrink_is_not_run(self):
+        self.add('A', title='Implement OVERFLOW_ONCE fixture')  # no history: nothing unpinned to reduce
+        self.cli('run', '--execute', code=1)
+        row = self.states()['A']
+        self.assertEqual(row['state'], 'BLOCKED')
+        self.assertIn('prompt too long after reactive compaction', row['error'])
+        logs = sorted((runtime.locations(self.repo)[1] / 'logs').glob('A-*'))[-1]
+        self.assertTrue((logs / 'builder-prompt.txt').is_file())
+        self.assertFalse((logs / 'builder-retry-prompt.txt').exists())  # the same prompt is not sent again
+        budgets = [e for e in self.ticket_events() if e.get('action') == 'context_budget']
+        self.assertEqual([e['trigger'] for e in budgets], ['budget', 'prompt_too_long'])
+
+    def test_failed_compactor_is_not_run_again_by_the_retry(self):
+        import records
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        c['commands']['compactor'] = {'argv': [sys.executable, str(ROOT / 'tests/fake_agent.py'), 'compactor',
+                                               '{prompt_file}', '{result_file}', str(self.events), 'fail'],
+                                      'stdin_prompt': False, 'model': 'fixture', 'primary_skill': str(self.skill)}
+        c['context'] = {'max_history_tokens': 100}
+        self.cfg.write_text(json.dumps(c), encoding='utf-8')
+        self.commit()
+        self.add('A', title='Implement OVERFLOW_ONCE fixture')
+        home = runtime.locations(self.repo)[1]
+        for k, what in enumerate(('import error in alpha', 'assertion failed in beta'), 1):
+            records.update(home, 'A', 'RUNNING', attempts=k, worktree=str(home / 'wt' / f'A-{k}'))
+            records.update(home, 'A', 'BLOCKED', error=what)
+        records.update(home, 'A', 'PENDING')
+        self.cli('run', '--execute')
+        events = self.ticket_events()
+        self.assertEqual([e['trigger'] for e in events if e.get('action') == 'context_budget'],
+                         ['budget', 'prompt_too_long'])
+        self.assertEqual(len([e for e in events if e.get('action') == 'autocompact_failed']), 1)
+        logs = sorted((home / 'logs').glob('A-*'))[-1]
+        self.assertEqual(len(list(logs.glob('compactor-*-prompt.txt'))), 1)
 
     def test_stale_marker_refuses_the_run(self):
         tmp = Path(tempfile.mkdtemp())
