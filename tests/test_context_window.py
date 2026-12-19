@@ -201,7 +201,16 @@ class ReduceTests(unittest.TestCase):
         self.assertEqual(set(data), {'a', 'b'})
         self.assertEqual(data['b'], 1)
         self.assertLess(len(data['a']), 50000)
-        self.assertLessEqual(cw.tokens(out.items[0].text), 100 + 20 + cw.tokens('[… 0 lines elided, see ledger …]'))
+        self.assertLessEqual(cw.tokens(out.items[0].text), 100 + cw.tokens('[… 0 lines elided, see ledger …]'))
+
+    def test_microcompact_json_with_many_long_strings_stays_valid(self):
+        data = {f'k{i}': 'y' * 500 for i in range(40)}
+        it = cw.Item('r', 'repair', 'R', json.dumps(data), False, meta={'json': True})
+        out = cw.reduce([it], 3000, 100)
+        self.assertEqual([b.layer for b in out.boundaries], ['microcompact'])
+        got = json.loads(out.items[0].text)
+        self.assertEqual(set(got), set(data))
+        self.assertLess(len(out.items[0].text), len(it.text))
 
     def test_collapse_line_format(self):
         a1 = attempt(1, 'fp1', 'failed', 'E' * 300)

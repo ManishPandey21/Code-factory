@@ -187,12 +187,15 @@ def _microcompact_item(item: Item, soft_cap: int) -> Item:
         except ValueError:
             data = None
         if isinstance(data, (dict, list)):
-            share = max(30, allowed // max(1, _count_strings(data)))
-            while share >= 30:
+            n = max(1, _count_strings(data))
+            overhead = len(_marker(10 ** 9, path).encode('utf-8')) + 2
+            share = max(12, (allowed - n * overhead) // n)
+            while True:
                 text = json.dumps(_shorten_json(data, share, path), ensure_ascii=False)
-                if tokens(text) <= limit:
+                if tokens(text) <= limit or share <= 12:
+                    # Valid JSON with every key wins over the soft cap when the two conflict.
                     return replace(item, text=text)
-                share //= 2
+                share = max(12, share // 2)
     return replace(item, text=_cut_text(item.text, allowed, path))
 
 
