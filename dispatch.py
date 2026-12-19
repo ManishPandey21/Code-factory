@@ -114,12 +114,15 @@ def ingest_memory(home, tid, base, outbox):
     deadline = time.monotonic() + MEMORY_LOCK_WAIT_SECONDS
     try:
         while True:
+            acquired = False
             try:
                 with lock(home, 'memory.lock'):
+                    acquired = True
                     result = project_memory.ingest_outbox(home, outbox, tid, base)
                 break
             except FactoryError:
-                if not (home / 'memory.lock').exists() or time.monotonic() >= deadline:
+                # Only a failure to take the lock is retried; the holder may release it at any moment.
+                if acquired or time.monotonic() >= deadline:
                     raise
                 time.sleep(0.2)
         if result['accepted'] or result['dropped']:

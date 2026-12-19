@@ -543,5 +543,42 @@ class BuilderMemoryIntegration(unittest.TestCase):
         self.assertEqual(seen, [True])  # ran once, holding the lock itself
 
 
+    def test_ingest_retries_when_the_lock_is_released_between_attempt_and_check(self):
+        # The holder can release memory.lock after our attempt fails but before we look again.
+        import contextlib
+        import dispatch
+        home = Path(self.tmp.name) / 'h'
+        home.mkdir()
+        initialize_db(home)
+        calls, seen = [], []
+        @contextlib.contextmanager
+        def flaky_lock(h, filename):
+            calls.append(filename)
+            if len(calls) == 1:
+                raise dispatch.FactoryError(f'{filename} exists')  # already released: no file on disk now
+            yield
+        def fake_ingest(h, o, tid, base):
+            seen.append(tid)
+            return {'accepted': [], 'dropped': []}
+        with unittest.mock.patch.object(dispatch, 'lock', flaky_lock), \
+             unittest.mock.patch.object(dispatch.project_memory, 'ingest_outbox', side_effect=fake_ingest):
+            dispatch.ingest_memory(home, 'A', 'base', home / 'outbox')
+        self.assertEqual(calls, ['memory.lock', 'memory.lock'])
+        self.assertEqual(seen, ['A'])
+
+    def test_ingest_error_inside_the_lock_is_not_retried(self):
+        import dispatch
+        home = Path(self.tmp.name) / 'h'
+        home.mkdir()
+        initialize_db(home)
+        with unittest.mock.patch.object(dispatch.project_memory, 'ingest_outbox',
+                                        side_effect=dispatch.FactoryError('bad outbox')) as ingest:
+            started = time.monotonic()
+            dispatch.ingest_memory(home, 'A', 'base', home / 'outbox')
+        self.assertEqual(ingest.call_count, 1)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertFalse((home / 'memory.lock').exists())
+
+
 if __name__ == '__main__':
     unittest.main()
