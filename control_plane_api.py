@@ -464,10 +464,10 @@ def ticket_detail(home, repo, ticket_id):
             files = sorted(Path(root) / name for root, _, names in os.walk(directory)  # os.walk never follows links
                            for name in names if not (Path(root) / name).is_symlink() and (Path(root) / name).is_file())
             logs['files'] = [{'name': str(p.relative_to(directory)), 'bytes': p.stat().st_size} for p in files[:400]]
-            for name in ('builder.log', 'builder-prompt.txt', 'risk.log'):
+            for name in ('builder.log', 'builder-prompt.txt', 'builder-retry.log', 'risk.log'):
                 if (directory / name).is_file() and not (directory / name).is_symlink():
                     logs['tails'][name] = _tail(directory / name)
-            for p in directory.glob('review-*.log'):
+            for p in sorted(directory.glob('review-*.log')) + sorted(directory.glob('compactor-*.log')):
                 if p.is_file() and not p.is_symlink():
                     logs['tails'][p.name] = _tail(p)
     return {
@@ -938,14 +938,17 @@ def worktrees(home, repo):
 
 # ---- Agents & sandboxes ---------------------------------------------------
 
-RUN_FILE = re.compile(r'(builder|risk|review-[a-z0-9_]+(?:-[a-z0-9_]+)*)(\.log|-prompt\.txt|-result\.json)')
+RUN_FILE = re.compile(r'(builder(?:-retry)?|risk|compactor-[0-9]+|review-[a-z0-9_]+(?:-[a-z0-9_]+)*)'
+                      r'(\.log|-prompt\.txt|-result\.json)')
 RUN_DIR = re.compile(r'[A-Za-z0-9._-]+')
 LOG_TAIL = 64_000
 
 
 def _role_of(prefix):
-    if prefix == 'builder':
+    if prefix in ('builder', 'builder-retry'):  # builder-retry: the reactive retry after a prompt-too-long
         return 'builder', None
+    if prefix.startswith('compactor-'):
+        return 'compactor', None
     if prefix == 'risk':
         return 'risk', None
     return 'review', prefix[len('review-'):]
@@ -1011,6 +1014,8 @@ def runs(home, repo=None):
                 agent = agent or 'builder'
             elif role == 'review':
                 agent = _reviewer_key(commands, row['ticket'], lens) if row else 'reviewer'
+            elif role == 'compactor':
+                agent = 'compactor'
             else:
                 agent = 'risk_assessor'
             times = {k: f.stat().st_mtime for k, f in files.items()}
@@ -1021,7 +1026,7 @@ def runs(home, repo=None):
                 finished, status = max(times.values()), 'finished'
             else:
                 verdict, summary, finished = None, None, None
-                phase = 'RUNNING' if role == 'builder' else 'REVIEWING'
+                phase = 'RUNNING' if role in ('builder', 'compactor') else 'REVIEWING'
                 status = 'running' if current and row and row['state'] == phase else 'no_result'
             out.append({'id': f'{directory.name}/{prefix}', 'directory': directory.name, 'prefix': prefix,
                         'ticket': tid, 'title': row['ticket']['title'] if row else None, 'current_attempt': current,

@@ -390,7 +390,7 @@ export interface AgentRun {
   ticket: string;
   title: string | null;
   current_attempt: boolean;
-  role: 'builder' | 'review' | 'risk';
+  role: 'builder' | 'review' | 'risk' | 'compactor';
   lens: string | null;
   agent: string;
   started: number;
