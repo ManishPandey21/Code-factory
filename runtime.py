@@ -137,6 +137,20 @@ def lock(home, filename='coordinator.lock'):
         target.unlink(missing_ok=True)
 
 
+def _positive_int(v):
+    return isinstance(v, int) and not isinstance(v, bool) and v > 0
+
+
+def validate_context(c):
+    block = c.get('context', {})
+    keys = ('max_history_tokens', 'breaker_failures', 'item_soft_cap_tokens')
+    if not isinstance(block, dict) or set(block) - set(keys) or not all(_positive_int(v) for v in block.values()):
+        raise FactoryError('context must be an object of positive integers: ' + ', '.join(keys))
+    for name, spec in c['commands'].items():
+        if 'max_history_tokens' in spec and not _positive_int(spec['max_history_tokens']):
+            raise FactoryError(f'command {name}: max_history_tokens must be a positive integer')
+
+
 def config(repo):
     c = json.loads((repo / '.infra-factory/config.json').read_text(encoding='utf-8'))
     if not isinstance(c, dict) or c.get('version') != 1 or not isinstance(c.get('base_ref'), str):
@@ -155,6 +169,7 @@ def config(repo):
     extra = c.get('protected_paths', [])
     if not isinstance(extra, list) or not all(isinstance(x, str) and x.strip() for x in extra):
         raise FactoryError('protected_paths must be a list of nonempty strings')
+    validate_context(c)
     policy = review_policy.validate(c.get('review_policy', {}))
     for role in review_policy.required_commands(policy):
         if role not in c['commands']:
