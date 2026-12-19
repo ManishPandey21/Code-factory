@@ -151,6 +151,21 @@ export interface TicketSpec {
   spec?: Record<string, { impact?: string; acceptance?: string[]; not_applicable?: string }>;
 }
 
+export interface ContextBoundary {
+  sequence: number;
+  action: 'compact_boundary';
+  layer: 'snip' | 'microcompact' | 'collapse' | 'autocompact';
+  trigger: 'budget' | 'prompt_too_long';
+  before_tokens: number;
+  after_tokens: number;
+  items: { id: string; sha256: string; source: string | null }[];
+  context_file: string;
+  context_sha256: string;
+  summary_file: string | null;
+  summary_sha256: string | null;
+  covers?: string[];
+}
+
 export interface TicketDetail {
   id: string;
   state: TicketState;
@@ -173,6 +188,7 @@ export interface TicketDetail {
     digest: string | null;
   } | null;
   approval: Approval | null;
+  context: { breaker: { open: boolean; failures: number }; boundaries: ContextBoundary[] };
   diff: { files: string[]; stat: string; patch: string; truncated: boolean };
   logs: { directory: string | null; files: { name: string; bytes: number }[]; tails: Record<string, string | null> };
   events: LedgerEvent[];

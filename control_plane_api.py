@@ -426,6 +426,9 @@ def ticket_detail(home, repo, ticket_id):
         row = found[0]
         events = [{'sequence': e['sequence'], 'state': e['state'], 'at': e['at'], 'details': json.loads(e['details'])}
                   for e in con.execute('SELECT * FROM events WHERE ticket_id=? ORDER BY sequence DESC LIMIT 60', (ticket_id,))]
+        from context_window import boundaries, breaker_state, settings as context_settings
+        context = {'breaker': breaker_state(con, ticket_id, context_settings(_config(repo) or {}, None)['breaker_failures']),
+                   'boundaries': boundaries(con, ticket_id)}
         assets = _records(con, 'assets', 'ticket_id', ticket_id)
         exploration = _records(con, 'exploration', 'ticket_id', ticket_id)
         try:
@@ -477,7 +480,7 @@ def ticket_detail(home, repo, ticket_id):
                  'rationale': (risk.get('assessment') or {}).get('rationale'), 'digest': risk.get('digest')} if risk else None,
         'approval': review.get('human_approval'),
         'handoff': handoff, 'assets': assets, 'exploration': exploration,
-        'diff': diff, 'logs': logs, 'events': events, 'autopilot': _journal(home, ticket_id),
+        'context': context, 'diff': diff, 'logs': logs, 'events': events, 'autopilot': _journal(home, ticket_id),
         'commands': commands(row, repo) if repo is not None else {},
         'not_instrumented': NOT_INSTRUMENTED,
     }

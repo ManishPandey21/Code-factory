@@ -555,6 +555,97 @@ class AssembleTests(LedgerFixture):
         self.assertEqual(len(self.events('compact_boundary')), len(both))
 
 
+class ContextShowTests(LedgerFixture):
+    """`context show` and `--expand` over the boundaries a tiny budget produces."""
+
+    def setUp(self):
+        super().setUp()
+        import instructions
+        self.attempts(3, log_bytes=3000)
+        self.items = instructions.builder_items(self.c, self.ticket, self.previous(), self.home, None, self.spec)
+        self.assemble(self.items, budget=1)
+        repo = self.home / 'repo'
+        repo.mkdir()
+        import subprocess
+        git = lambda *a: subprocess.run(['git', *a], cwd=repo, check=True, capture_output=True)
+        git('init', '-q')
+        git('-c', 'user.email=f@x', '-c', 'user.name=f', 'commit', '-q', '--allow-empty', '-m', 'init')
+        self.repo = repo
+
+    def show(self, *extra, code=0):
+        import factory
+        with unittest.mock.patch.object(factory, 'locations', return_value=(self.repo, self.home)), \
+                unittest.mock.patch('sys.stdout', new_callable=io.StringIO) as stdout:
+            if code:
+                with self.assertRaises(FactoryError) as caught:
+                    factory.main(['context', 'show', '--repo', str(self.repo), '--ticket', 'T', *extra])
+                return str(caught.exception)
+            self.assertEqual(factory.main(['context', 'show', '--repo', str(self.repo), '--ticket', 'T', *extra]), 0)
+        return json.loads(stdout.getvalue())
+
+    def test_context_show_lists_boundaries_and_expand_round_trips(self):
+        shown = self.show()
+        self.assertEqual(shown['ticket'], 'T')
+        self.assertEqual(shown['breaker'], {'open': False, 'failures': 0})
+        self.assertTrue(shown['boundaries'])
+        self.assertEqual([b['sequence'] for b in shown['boundaries']], sorted(b['sequence'] for b in shown['boundaries']))
+        by_id = {i.id: i for i in self.items}
+        originals = set()
+        for b in shown['boundaries']:
+            expanded = self.show('--expand', str(b['sequence']))
+            self.assertEqual([d['id'] for d in expanded], [i['id'] for i in b['items']])
+            self.assertEqual([cw.item_from_dict(d).sha256 for d in expanded], [i['sha256'] for i in b['items']])
+            for d in expanded:
+                if d['id'] in by_id and d['id'] not in originals:  # the first reduction of an item holds its original text
+                    originals.add(d['id'])
+                    self.assertEqual(d['text'], by_id[d['id']].text)
+        self.assertTrue(originals)
+
+    def test_expand_detects_a_tampered_context_file(self):
+        boundary = self.show()['boundaries'][0]
+        path = Path(boundary['context_file'])
+        data = bytearray(path.read_bytes())
+        data[len(data) // 2] ^= 1
+        path.write_bytes(bytes(data))
+        message = self.show('--expand', str(boundary['sequence']), code=1)
+        self.assertIn('does not match', message)
+
+    def test_expand_refuses_a_context_file_outside_logs_or_a_link(self):
+        import os
+        import records
+        boundary = self.show()['boundaries'][0]
+        path = Path(boundary['context_file'])
+        outside = self.home / 'outside.json'
+        outside.write_bytes(path.read_bytes())
+        path.unlink()
+        if os.name == 'posix':
+            os.symlink(outside, path)
+            self.assertIn('does not match boundary', self.show('--expand', str(boundary['sequence']), code=1))
+            path.unlink()
+        path.write_bytes(outside.read_bytes())
+        with records.connect(self.home) as con:
+            self.assertEqual(len(cw.expand(con, self.home, 'T', boundary['sequence'])), len(boundary['items']))
+            con.execute("UPDATE events SET details=replace(details, ?, ?) WHERE sequence=?",
+                        (json.dumps(str(path)), json.dumps(str(outside)), boundary['sequence']))
+            with self.assertRaisesRegex(FactoryError, 'does not match boundary'):
+                cw.expand(con, self.home, 'T', boundary['sequence'])
+
+    def test_autocompact_boundary_carries_covers(self):
+        import records
+        with records.connect(self.home) as con:
+            records.record(con, 'T', 'RUNNING', {'action': 'compact_boundary', 'layer': 'autocompact',
+                                                 'covers': ['attempt:1']})
+            last = cw.boundaries(con, 'T')[-1]
+        self.assertEqual(last['covers'], ['attempt:1'])
+
+    def test_show_rejects_unknown_ticket_and_sequence(self):
+        import factory
+        with unittest.mock.patch.object(factory, 'locations', return_value=(self.repo, self.home)):
+            with self.assertRaisesRegex(FactoryError, 'Unknown ticket'):
+                factory.main(['context', 'show', '--repo', str(self.repo), '--ticket', 'NOPE'])
+        self.assertIn('Unknown context boundary', self.show('--expand', '999999', code=1))
+
+
 class AutoCompactTests(LedgerFixture):
     """The compactor run, summary reuse and the circuit breaker, over the ledger."""
 

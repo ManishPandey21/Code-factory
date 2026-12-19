@@ -231,11 +231,12 @@ def main(argv=None):
     p.add_argument('--id')
     p.add_argument('--reviewer')
     p.add_argument('--note')
-    p = subs.add_parser('context', help='reset a ticket\'s context circuit breaker')
-    p.add_argument('context_action', choices=('reset-breaker',))
+    p = subs.add_parser('context', help='show a ticket\'s context boundaries, or reset its circuit breaker')
+    p.add_argument('context_action', choices=('reset-breaker', 'show'))
     p.add_argument('--repo', required=True)
     p.add_argument('--ticket', required=True)
-    p.add_argument('--reviewer', required=True)
+    p.add_argument('--reviewer', help='reset-breaker: who resets it')
+    p.add_argument('--expand', type=int, help='show: print the items boundary SEQUENCE replaced')
     p = subs.add_parser('plan', help='preview or run the planner for one goal; proposals wait for a person')
     p.add_argument('--repo', required=True)
     p.add_argument('--goal', required=True)
@@ -318,8 +319,29 @@ def plan_command(args, repo, home, c):
     return 1 if result['error'] else 0
 
 
-def context_command(args, home):
-    if not args.reviewer.strip():
+def context_show(args, home, repo):
+    import context_window
+    try:
+        c = config(repo)
+    except (FactoryError, OSError, ValueError, KeyError, TypeError):
+        c = {}
+    with connect(home) as con:
+        if con.execute('SELECT 1 FROM tickets WHERE id=?', (args.ticket,)).fetchone() is None:
+            raise FactoryError('Unknown ticket: ' + args.ticket)
+        if args.expand is not None:
+            items = context_window.expand(con, home, args.ticket, args.expand)
+            print(json.dumps([context_window.item_dict(i) for i in items], indent=2))
+        else:
+            threshold = context_window.settings(c, None)['breaker_failures']
+            print(json.dumps({'ticket': args.ticket, 'breaker': context_window.breaker_state(con, args.ticket, threshold),
+                              'boundaries': context_window.boundaries(con, args.ticket)}, indent=2))
+    return 0
+
+
+def context_command(args, home, repo=None):
+    if args.context_action == 'show':
+        return context_show(args, home, repo)
+    if not (args.reviewer or '').strip():
         raise FactoryError('context reset-breaker requires a nonempty --reviewer')
     with lock(home):
         initialize_db(home)
@@ -379,7 +401,7 @@ def dispatch_command(args, repo, home):
         print(json.dumps({'id': args.ticket, **controls}))
         return 0
     if args.action == 'context':
-        return context_command(args, home)
+        return context_command(args, home, repo)
     config_error = None
     try:
         c = config(repo)

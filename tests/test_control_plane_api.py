@@ -34,6 +34,17 @@ class ControlPlaneApi(unittest.TestCase):
         self.cli('autopilot', '--execute')
         self.home_dir = locations(self.repo)[1]
 
+    def test_ticket_detail_includes_context(self):
+        import records
+        self.build()
+        detail = api.ticket_detail(self.home_dir, self.repo, 'B')
+        self.assertEqual(detail['context'], {'breaker': {'open': False, 'failures': 0}, 'boundaries': []})
+        with records.connect(self.home_dir) as con:
+            records.record(con, 'B', 'READY', {'action': 'compact_boundary', 'layer': 'snip', 'items': []})
+        context = api.ticket_detail(self.home_dir, self.repo, 'B')['context']
+        self.assertEqual([b['layer'] for b in context['boundaries']], ['snip'])
+        self.assertEqual(context['breaker'], {'open': False, 'failures': 0})
+
     def test_queue_roster_and_detail_reflect_the_ledger(self):
         self.build()
         states = {t: r['state'] for t, r in self.states().items()}

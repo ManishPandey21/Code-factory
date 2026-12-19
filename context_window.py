@@ -465,6 +465,46 @@ def breaker_state(con, tid, threshold) -> dict:
     return {'open': failures >= threshold, 'failures': failures}
 
 
+def boundaries(con, tid) -> list:
+    """Every compact_boundary of a ticket, oldest first, each with its ledger sequence and recorded details."""
+    return [{'sequence': seq, **d} for seq, d in _ticket_events(con, tid) if d.get('action') == 'compact_boundary']
+
+
+def expand(con, home, tid, sequence) -> list:
+    """The items a boundary replaced, read back from its context file and checked against the ledger."""
+    from runtime import FactoryError
+    mismatch = FactoryError(f'Context file does not match boundary {sequence}')
+    found = [b for b in boundaries(con, tid) if b['sequence'] == sequence]
+    if not found:
+        raise FactoryError(f'Unknown context boundary {sequence} for ticket {tid}')
+    event = found[0]
+    try:
+        path = Path(event['context_file'])
+        if not path.is_absolute():
+            path = Path(home) / path
+        if path.is_symlink():
+            raise mismatch
+        resolved = path.resolve()
+        resolved.relative_to((Path(home) / 'logs').resolve())
+        if not resolved.is_file():
+            raise mismatch
+        data = resolved.read_bytes()
+        if hashlib.sha256(data).hexdigest() != event.get('context_sha256'):
+            raise mismatch
+        by_id = {d['id']: item_from_dict(d) for d in json.loads(data.decode('utf-8'))}
+        out = []
+        for entry in event.get('items') or []:
+            original = by_id.get(entry['id'])
+            if original is None or original.sha256 != entry['sha256']:
+                raise mismatch
+            out.append(original)
+        return out
+    except FactoryError:
+        raise
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise mismatch from exc
+
+
 def latest_summary(con, home, tid):
     """The ticket's last autocompact summary as an item, or None; an unusable summary file is recorded."""
     from records import record

@@ -200,9 +200,18 @@ python -m unittest discover -s /path/to/infra-code-factory/tests -v
 
 Tests create disposable repositories; they do not call paid model providers or publish to GitHub. See [current validation](docs/VALIDATION_CURRENT.md) for executed results and limits.
 
+## Context-window management
+
+Builder prompts are kept under a token budget with four reduction layers, recorded as
+`compact_boundary` events. Optional config:
+`"context": {"max_history_tokens": 24000, "breaker_failures": 3, "item_soft_cap_tokens": 4000}`.
+Inspect with `factory.py context show --repo R --ticket T [--expand SEQUENCE]`. See
+[context-window management](docs/CONTEXT_WINDOW.md).
+
 ## Further reading
 
 - [Decision contract](docs/DESIGN.md)
 - [Seven-skill registry](docs/SKILL_ROUTING.md)
 - [Model and agent allocation](docs/MODELS_AND_AGENTS.md)
+- [Context-window management](docs/CONTEXT_WINDOW.md)
 - [Karpathy: source-grounded design interpretation](docs/KARPATHY.md)
