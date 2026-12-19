@@ -82,4 +82,5 @@ else:
     if 'NO_ACCEPTANCE' in ticket['title']: result['acceptance_covered']=[]
     Path(result_path).write_text(json.dumps(result), encoding='utf-8')
 end = time.time()
-(events/(tid+'-'+mode+'-'+str(os.getpid())+'.json')).write_text(json.dumps({'ticket':tid,'mode':mode,'start':start,'end':end,'cwd':str(Path.cwd())}), encoding='utf-8')
+# the random part keeps names unique: Windows reuses pids quickly
+(events/(tid+'-'+mode+'-'+str(os.getpid())+'-'+os.urandom(4).hex()+'.json')).write_text(json.dumps({'ticket':tid,'mode':mode,'start':start,'end':end,'cwd':str(Path.cwd())}), encoding='utf-8')
