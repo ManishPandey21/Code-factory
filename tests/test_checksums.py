@@ -100,6 +100,23 @@ class ChecksumsTests(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn('changed: with space/c d.txt', r.stdout)
 
+    def test_deleted_from_disk_is_reported(self):
+        self.write()
+        (self.root / 'a.txt').unlink()
+        r = self.run_script('--check')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('changed: a.txt (deleted from disk)', r.stdout)
+
+    def test_write_refuses_deleted_file(self):
+        self.write()
+        before = (self.root / 'SHA256SUMS').read_bytes()
+        (self.root / 'a.txt').unlink()
+        r = self.run_script('--write')
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('a.txt', r.stderr)
+        self.assertIn('git rm', r.stderr)
+        self.assertEqual((self.root / 'SHA256SUMS').read_bytes(), before)
+
     def test_write_then_check(self):
         self.write()
         self.put('a.txt', b'edit\n')

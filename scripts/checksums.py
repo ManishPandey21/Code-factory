@@ -32,7 +32,14 @@ def digest(root, raw):
 
 
 def current(root):
-    return {p: digest(root, p) for p in tracked(root)}
+    """Return ({path: sha256}, [paths tracked but deleted from disk])."""
+    digests, deleted = {}, []
+    for p in tracked(root):
+        try:
+            digests[p] = digest(root, p)
+        except FileNotFoundError:
+            deleted.append(p)
+    return digests, deleted
 
 
 def read_manifest(root):
@@ -59,11 +66,16 @@ def main(argv=None):
     args = ap.parse_args(argv)
     root = Path(args.root)
     try:
-        now = current(root)
+        now, deleted = current(root)
     except (OSError, subprocess.CalledProcessError) as exc:
         print(f'error: cannot read tracked files: {exc}', file=sys.stderr)
         return 2
     if args.write:
+        if deleted:
+            for p in deleted:
+                print(f'error: {show(p)} is tracked but deleted from disk: '
+                      f'git rm it or restore it, then rerun --write', file=sys.stderr)
+            return 2
         body = b''.join(d.encode() + b'  ' + p + b'\n' for p, d in sorted(now.items()))
         (root / MANIFEST).write_bytes(body)
         print(f'wrote {MANIFEST}: {len(now)} files')
@@ -76,6 +88,7 @@ def main(argv=None):
     problems = [f'missing: {show(p)}' for p in sorted(set(now) - set(listed))]
     problems += [f'extra: {show(p)}' for p in sorted(set(listed) - set(now))]
     problems += [f'changed: {show(p)}' for p in sorted(set(now) & set(listed)) if now[p] != listed[p]]
+    problems += [f'changed: {show(p)} (deleted from disk)' for p in sorted(deleted)]
     if problems:
         print('\n'.join(problems))
         print(f'{MANIFEST} is out of date: run python scripts/checksums.py --write', file=sys.stderr)
