@@ -8,17 +8,21 @@ agent starts, so a failing planner is not retried until the goal changes.
 """
 from __future__ import annotations
 import copy
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import time
 
 import goals
 from agent_skills import ROLE_SKILLS, skill_block
-from cold_workspace import clone_candidate
+from cold_workspace import bootstrap_homes, clone_candidate, remove_checkout
+from evidence import toolchain_identity
 from fence import fenced
 from records import add_ticket as records_add_ticket, connect, inherited_attempts, record, subject, validate_ticket
-from runtime import FactoryError, config_hash, dirty, git, overlap, run_agent, worktree_root
+from runtime import FactoryError, config, config_hash, dirty, git, overlap, run_agent, worktree_root
+from skill_inventory import skill_files
 
 PROPOSAL_STATES = ('PROPOSED', 'APPROVED', 'REJECTED', 'INVALID')
 PROPOSALS_SCHEMA = '''CREATE TABLE IF NOT EXISTS proposals (
@@ -30,6 +34,10 @@ MAX_CONTEXT_BYTES = 48 * 1024
 MAX_GOAL_TEXT = 2000
 MAX_ERROR_CHARS = 500
 TICKET_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
+# planner-<home tag>-<goal>-<stamp>: the tag ties a clone to the factory home (ledger) that made it, so a run
+# sweeps only its own home's clones when INFRA_FACTORY_WORKTREES gives several repositories one worktree root.
+PLANNER_CLONE = re.compile(r'planner-([0-9a-f]{8})-([A-Za-z0-9][A-Za-z0-9_-]{0,63})-([0-9]+)')
+LEGACY_PLANNER_CLONE = re.compile(r'planner-([A-Za-z0-9][A-Za-z0-9_-]{0,63})-([0-9]+)')  # before the home tag
 CLOSED_TICKET_STATES = ('MERGED', 'REJECTED')
 IN_FLIGHT = ('RUNNING', 'REVIEWING')
 OWNER_REPLANS = ('reopen', 'replan')  # owner goal events that wake the planner with a note
@@ -309,22 +317,34 @@ def _cycles(edges):
 
 def _assign_ids(goal_id, entries, taken):
     """Final ids: the planner's own when new, else <GOAL>-P<n>. Ids that collide with an existing ticket or
-    proposal are rewritten in every sibling's depends_on and supersedes."""
-    items, used, renames, n = [], set(), {}, 0
+    proposal are rewritten in every sibling's depends_on and supersedes.
+
+    Deterministic: the result depends only on the order of entries and on which ids are taken. Every id the
+    planner chose that is kept is reserved first, so a generated id never takes the id of a later sibling
+    (whose references would then point at the wrong proposal). Returns (items, renames), renames mapping each
+    colliding id to the id that replaced it in the references."""
+    tickets, originals, kept = [], [], set()
     for entry in entries:
         raw = entry.get('ticket') if isinstance(entry, dict) else None
         t = copy.deepcopy(raw) if isinstance(raw, dict) else None
         original = t.get('id') if t is not None and isinstance(t.get('id'), str) else None
-        if original and TICKET_ID.fullmatch(original) and original not in taken and original not in used:
+        keep = bool(original and TICKET_ID.fullmatch(original) and original not in taken and original not in kept)
+        if keep:
+            kept.add(original)
+        tickets.append((entry, raw, t))
+        originals.append((original, keep))
+    items, used, renames, n = [], set(kept), {}, 0
+    for (entry, raw, t), (original, keep) in zip(tickets, originals):
+        if keep:
             final = original
         else:
             n += 1
             while f'{goal_id}-P{n}' in taken or f'{goal_id}-P{n}' in used:
                 n += 1
             final = f'{goal_id}-P{n}'
+            used.add(final)
             if original in taken and original not in renames:
                 renames[original] = final
-        used.add(final)
         if t is not None:
             t['id'] = final
         items.append({'entry': entry, 'raw': raw, 'ticket': t, 'id': final,
@@ -334,7 +354,7 @@ def _assign_ids(goal_id, entries, taken):
         for key in ('depends_on', 'supersedes'):
             if t is not None and isinstance(t.get(key), list):
                 t[key] = [renames.get(x, x) if isinstance(x, str) else x for x in t[key]]
-    return items
+    return items, renames
 
 
 def check_proposals(con, goal: dict, result: dict) -> tuple[list[dict], list[dict]]:
@@ -345,7 +365,12 @@ def check_proposals(con, goal: dict, result: dict) -> tuple[list[dict], list[dic
     tickets = {row['id']: (row, t) for row, t in _ticket_rows(con)}
     foreign_open = {row['id'] for row, _ in _overlapping_tickets(con, goal_id)}
     stored = [dict(r) for r in con.execute('SELECT * FROM proposals')]
-    items = _assign_ids(goal_id, entries, set(tickets) | {p['id'] for p in stored})
+    items, renames = _assign_ids(goal_id, entries, set(tickets) | {p['id'] for p in stored})
+    renamed = [{'index': i, 'proposed': item['renamed_from'], 'assigned': item['id']}
+               for i, item in enumerate(items) if item['renamed_from'] is not None]
+    if renamed:  # one event per run: the reference rewrite and every id the controller replaced
+        record(con, subject('goal', goal_id), goals.get_goal(con, goal_id)['state'],
+               {'action': 'proposal_ids', 'run': run, 'mapping': renames, 'renamed': renamed})
     siblings = {item['id'] for item in items}
     open_prints = {}
     for tid, (row, t) in tickets.items():
@@ -482,44 +507,151 @@ def unavailable(c: dict) -> str | None:
     return None
 
 
+def home_tag(home) -> str:
+    """Eight hex digits naming one factory home in its planner clones' directory names."""
+    return hashlib.sha256(str(Path(home).resolve()).encode('utf-8')).hexdigest()[:8]
+
+
+def _try_remove(path, failed):
+    try:
+        remove_checkout(path)
+        return True
+    except Exception as exc:  # noqa: BLE001 - cleanup is best-effort and never fails a planner run
+        failed.append({'path': str(path), 'error': f'{type(exc).__name__}: {exc}'[:MAX_ERROR_CHARS]})
+        return False
+
+
+def _remove_clone(checkout, base, homes_before, failed):
+    """Remove one run's clone and the private Git home clone_candidate made beside it. Never raises;
+    what could not be removed is appended to failed."""
+    try:
+        homes = sorted(bootstrap_homes(checkout, base) - homes_before) if base else []
+    except Exception as exc:  # noqa: BLE001
+        homes = []
+        failed.append({'path': str(checkout.parent), 'error': f'{type(exc).__name__}: {exc}'[:MAX_ERROR_CHARS]})
+    for path in [checkout] + homes:
+        _try_remove(path, failed)
+
+
+def sweep_planner_clones(root: Path, tag: str, goal_ids, ticket_worktrees, legacy: bool, failed: list) -> list[str]:
+    """Remove planner clones an earlier run of this home left in root. Never raises; what could not be
+    removed is appended to failed.
+
+    A clone is planner-<tag>-<known goal>-<stamp> with this home's tag, not a ticket's recorded worktree, not a
+    link, and not a git worktree (whose .git is a file); its .git may be missing when a run was killed before
+    git init. With legacy (a worktree root only this home uses), untagged planner-<known goal>-<stamp> clones
+    of earlier versions that hold a .git directory go too. The caller holds this home's coordinator lock, so
+    none of these is in use."""
+    removed = []
+    try:
+        entries = sorted(root.iterdir()) if root.is_dir() else []
+    except Exception as exc:  # noqa: BLE001
+        failed.append({'path': str(root), 'error': f'{type(exc).__name__}: {exc}'[:MAX_ERROR_CHARS]})
+        return removed
+    for entry in entries:
+        try:
+            m = PLANNER_CLONE.fullmatch(entry.name)
+            if m is not None:
+                if m.group(1) != tag or m.group(2) not in goal_ids:
+                    continue
+                need_git_dir = False
+            else:
+                m = LEGACY_PLANNER_CLONE.fullmatch(entry.name) if legacy else None
+                if m is None or m.group(1) not in goal_ids:
+                    continue
+                need_git_dir = True
+            if entry.name in ticket_worktrees or entry.is_symlink() or not entry.is_dir():
+                continue
+            git_dir = entry / '.git'
+            if git_dir.is_symlink() or git_dir.is_file() or (need_git_dir and not git_dir.is_dir()):
+                continue
+        except Exception:  # noqa: BLE001 - an entry that cannot be inspected is left alone
+            continue
+        if _try_remove(entry, failed):
+            removed.append(entry.name)
+    return removed
+
+
+def _record_cleanup(home, goal_id, run, failed):
+    """Record cleanup failures on the goal. Never raises: the run's outcome stands."""
+    if not failed:
+        return
+    try:
+        with connect(home) as con:
+            record(con, subject('goal', goal_id), goals.get_goal(con, goal_id)['state'],
+                   {'action': 'planner_cleanup_failed', 'run': run, 'failed': failed[:20]})
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
     """One counted planner run for an eligible goal. Agent faults are recorded and returned, never raised."""
     spec = c['commands'].get('planner')
     if not isinstance(spec, dict):
         raise FactoryError('No planner command is configured (commands.planner)')
+    skill = (spec.get('role_skills') or {}).get('planner')
     with connect(home) as con:
         reason = eligible(con, goal_id)
         if reason is not None:
             raise FactoryError(reason)
         row = goals.get_goal(con, goal_id)
         goal = json.loads(row['goal_json'])
+        # What the planner runs with, pinned like a builder's: the exact prompt, its skill files and the
+        # toolchain. A toolchain that changes while the agent runs fails the run (see below).
+        prompt = tools_before = None
+        identity = {'prompt_sha256': None, 'skill_files': None, 'toolchain_sha256': None,
+                    'config_sha256': config_hash(c)}
         try:
-            prompt, prompt_error = planner_prompt(goal, planner_context(con, goal_id),
-                                                  (spec.get('role_skills') or {}).get('planner')), None
-        except FactoryError as exc:  # an unreadable skill counts like any other fault, so it is not retried blindly
-            prompt, prompt_error = None, f'{type(exc).__name__}: {exc}'
+            tools_before = toolchain_identity(c)  # pinned before the prompt reads the skill
+            prompt = planner_prompt(goal, planner_context(con, goal_id), skill)
+            identity['prompt_sha256'] = hashlib.sha256(prompt.encode('utf-8')).hexdigest()
+            identity['skill_files'] = skill_files(skill) if skill else {}
+            identity['toolchain_sha256'] = config_hash(tools_before)
+            if toolchain_identity(c) != tools_before:
+                raise FactoryError('External commands or skill content changed while the planner prompt was built')
+            prompt_error = None
+        except (FactoryError, OSError, ValueError) as exc:  # an unreadable skill or tool counts like any other fault
+            prompt_error = f'{type(exc).__name__}: {exc}'
         run = row['planner_runs'] + 1
         con.execute('UPDATE goals SET planner_runs=?, last_digest=?, updated=? WHERE id=?',
                     (run, goal_digest(con, goal_id), time.time(), goal_id))
-        record(con, subject('goal', goal_id), row['state'], {'action': 'planner_run', 'run': run})
+        record(con, subject('goal', goal_id), row['state'], {'action': 'planner_run', 'run': run, **identity})
+        goal_ids = {r['id'] for r in con.execute('SELECT id FROM goals')}
+        ticket_worktrees = {Path(r['worktree']).name for r in con.execute('SELECT worktree FROM tickets WHERE worktree IS NOT NULL')}
+    tag, cleanup_failed = home_tag(home), []
+    # Untagged clones of earlier versions are this home's only when no other repository shares the root.
+    sweep_planner_clones(worktree_root(home), tag, goal_ids, ticket_worktrees,
+                         not os.environ.get('INFRA_FACTORY_WORKTREES'), cleanup_failed)
     if prompt_error is not None:
+        _record_cleanup(home, goal_id, run, cleanup_failed)
         return _fail(home, goal_id, run, prompt_error)
     stamp = str(time.time_ns())
-    checkout = worktree_root(home) / f'planner-{goal_id}-{stamp}'
+    checkout = worktree_root(home) / f'planner-{tag}-{goal_id}-{stamp}'
     logs = home / 'logs' / f'planner-{goal_id}-{stamp}'
+    base, homes_before, ours = None, set(), False
     try:
         logs.mkdir(parents=True)
         base = git(repo, 'rev-parse', c['base_ref'])
+        homes_before = bootstrap_homes(checkout, base)
+        ours = not (checkout.exists() or checkout.is_symlink())  # clone_candidate refuses a path that exists
         clone_candidate(repo, checkout, base, base)
         result_path = logs / 'planner-result.json'
         run_agent(spec, checkout, logs / 'planner-prompt.txt', result_path, logs / 'planner.log',
                   c['timeout_seconds'], prompt)
         if dirty(checkout) or git(checkout, 'rev-parse', 'HEAD') != base:
             raise FactoryError('Planner changed its read-only checkout')
+        if config_hash(config(repo)) != config_hash(c):
+            raise FactoryError('Configuration changed during the planner run')
+        if toolchain_identity(c) != tools_before:
+            raise FactoryError('External commands or skill content changed during the planner run')
         result = read_result(result_path)
         _shape(result, goal_id)
     except Exception as exc:  # noqa: BLE001 - timeouts, exits, bad output: the run counts and is recorded
         return _fail(home, goal_id, run, f'{type(exc).__name__}: {exc}')
+    finally:  # the clone is scratch; the prompt, result and log stay in logs. Cleanup never fails the run.
+        if ours:
+            _remove_clone(checkout, base, homes_before, cleanup_failed)
+        _record_cleanup(home, goal_id, run, cleanup_failed)
     with connect(home) as con:
         valid, invalid = check_proposals(con, goal, result)
         rationale = result.get('complete_rationale')
@@ -574,14 +706,25 @@ def approve_proposal(con, c, proposal_id, reviewer, note) -> dict:
         raise FactoryError(f'Proposal {proposal_id} holds an invalid ticket: {exc}') from exc
     if ticket.get('id') != proposal_id or ticket.get('goal') != goal_id:
         raise FactoryError(f'Proposal {proposal_id} ticket must have id {proposal_id} and goal {goal_id}')
+    tickets = {r['id']: (r, t) for r, t in _ticket_rows(con)}
+    foreign_open = {r['id'] for r, _ in _overlapping_tickets(con, goal_id)}
+    # Every dependency again, as the ledger is now: it may have been rejected, superseded or removed since
+    # the planner proposed this ticket. An approved sibling is a ticket now and is checked as one.
     for dep in ticket['depends_on']:
         sibling = con.execute('SELECT state FROM proposals WHERE id=?', (dep,)).fetchone()
-        if sibling is None or sibling['state'] == 'APPROVED':
-            continue  # an approved sibling is a ticket now; add_ticket checks that it exists
-        if sibling['state'] == 'PROPOSED':
+        if sibling is not None and sibling['state'] == 'PROPOSED':
             raise FactoryError(f'Proposal {proposal_id} depends on proposal {dep}, which is still PROPOSED; decide {dep} first')
-        raise FactoryError(f'Proposal {proposal_id} depends on proposal {dep}, which is {sibling["state"]}')
-    tickets = {r['id']: (r, t) for r, t in _ticket_rows(con)}
+        if sibling is not None and sibling['state'] != 'APPROVED':
+            raise FactoryError(f'Proposal {proposal_id} depends on proposal {dep}, which is {sibling["state"]}')
+        dep_row, dt = tickets.get(dep, (None, {}))
+        if dep_row is None:
+            raise FactoryError(f'Proposal {proposal_id} depends on ticket {dep}, which does not exist')
+        if dep_row['state'] == 'REJECTED':
+            why = f' ({dep_row["error"]})' if dep_row['error'] else ''
+            raise FactoryError(f'Proposal {proposal_id} depends on ticket {dep}, which is REJECTED{why}')
+        if dt.get('goal') != goal_id and dep_row['state'] != 'MERGED' and dep not in foreign_open:
+            raise FactoryError(f'Proposal {proposal_id} depends on ticket {dep}, which is {dep_row["state"]} outside goal '
+                               f'{goal_id} and neither MERGED nor an open ticket overlapping the goal paths')
     for old in ticket.get('supersedes', []):
         target, ot = tickets.get(old, (None, {}))
         if target is None or ot.get('goal') != goal_id or target['state'] not in ('BLOCKED', 'REJECTED'):

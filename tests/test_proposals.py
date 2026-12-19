@@ -100,6 +100,71 @@ class ProposalDecisionTests(unittest.TestCase):
         self.refused('G-X', 'REJECTED')
         self.refused('G-Y', 'INVALID')
 
+    def event_count(self):
+        with records.connect(self.home) as con:
+            return con.execute('SELECT COUNT(*) FROM events').fetchone()[0]
+
+    def refused_quietly(self, pid, *texts):
+        events = self.event_count()
+        with self.assertRaises(FactoryError) as ctx:
+            self.approve(pid)
+        for text in texts:
+            self.assertIn(text, str(ctx.exception))
+        self.assertEqual(self.row(pid)['state'], 'PROPOSED')
+        self.assertEqual(self.event_count(), events)
+        with records.connect(self.home) as con:
+            self.assertIsNone(con.execute('SELECT 1 FROM tickets WHERE id=?', (pid,)).fetchone())
+
+    def test_approve_rechecks_ticket_dependencies_as_they_are_now(self):
+        self.add_ticket(ticket('G-1', ['src/one.py']))
+        self.propose(ticket('G-A', ['src/a.py'], depends_on=['G-1']))
+        with records.connect(self.home) as con:  # the dependency was rejected after the proposal
+            con.execute("UPDATE tickets SET state='REJECTED' WHERE id='G-1'")
+        self.refused_quietly('G-A', 'G-1', 'REJECTED')
+
+    def test_approve_refuses_a_dependency_superseded_since_the_proposal(self):
+        self.add_ticket(ticket('G-1', ['src/one.py']), state='BLOCKED')
+        self.propose(ticket('G-A', ['src/a.py'], depends_on=['G-1']))
+        self.add_ticket(ticket('G-2', ['src/one.py'], title='Redo one', supersedes=['G-1']))
+        self.refused_quietly('G-A', 'G-1', 'REJECTED', 'Superseded by G-2')
+
+    def test_approve_refuses_a_dependency_that_no_longer_exists(self):
+        self.propose(ticket('G-A', ['src/a.py'], depends_on=['GONE']))
+        self.refused_quietly('G-A', 'GONE', 'does not exist')
+
+    def test_approve_refuses_a_foreign_dependency_that_no_longer_qualifies(self):
+        for tid, path, state in (('X-1', 'src/shared.py', None), ('X-2', 'lib/other.py', None),
+                                 ('X-3', 'lib/merged.py', 'MERGED')):
+            t = ticket(tid, [path]); del t['goal']  # tickets outside any goal
+            self.add_ticket(t, state=state)
+        self.propose(ticket('G-A', ['src/a.py'], depends_on=['X-1']))
+        self.propose(ticket('G-B', ['src/b.py'], depends_on=['X-2']))
+        self.propose(ticket('G-C', ['src/c.py'], depends_on=['X-3']))
+        self.refused_quietly('G-B', 'X-2', 'PENDING', 'outside goal G')
+        self.approve('G-A')  # open and overlapping the goal paths
+        self.approve('G-C')  # merged
+        with records.connect(self.home) as con:
+            con.execute("UPDATE tickets SET state='BLOCKED' WHERE id='X-1'")
+        self.propose(ticket('G-D', ['src/d.py'], depends_on=['X-1']))
+        self.approve('G-D')  # still open
+        with records.connect(self.home) as con:
+            con.execute("UPDATE tickets SET state='REJECTED' WHERE id='X-1'")
+        self.propose(ticket('G-E', ['src/e.py'], depends_on=['X-1']))
+        self.refused_quietly('G-E', 'X-1', 'REJECTED')
+
+    def test_approve_keeps_open_goal_tickets_and_approved_siblings_as_dependencies(self):
+        self.add_ticket(ticket('G-1', ['src/one.py']), state='BLOCKED')
+        self.propose(ticket('G-A', ['src/a.py'], depends_on=['G-1']))
+        self.approve('G-A')
+        self.propose(ticket('G-B', ['src/b.py'], depends_on=['G-A']))
+        with records.connect(self.home) as con:
+            con.execute("UPDATE tickets SET state='RUNNING' WHERE id='G-A'")
+        self.approve('G-B')
+        self.propose(ticket('G-C', ['src/c.py'], depends_on=['G-A']))
+        with records.connect(self.home) as con:  # the approved sibling's ticket was rejected since
+            con.execute("UPDATE tickets SET state='REJECTED' WHERE id='G-A'")
+        self.refused_quietly('G-C', 'G-A', 'REJECTED')
+
     def test_reject_cascades_invalid_to_dependents(self):
         self.propose(ticket('G-A', ['src/a.py']))
         self.propose(ticket('G-B', ['src/b.py'], depends_on=['G-A']))

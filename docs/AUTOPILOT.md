@@ -68,6 +68,21 @@ not wait on a BLOCKED or REJECTED ticket), and `planner_runs < max_planner_runs`
 Each run counts against `--max-steps` and the goal's budget, whether it succeeds or
 fails. `factory.py plan --goal G --execute` runs it by hand under the same checks.
 
+Each run's `planner_run` event on `goal:<id>` pins what the planner ran with, as a
+builder is pinned: `prompt_sha256` (the exact prompt bytes, kept as
+`planner-prompt.txt` in the run's logs), `skill_files` (sha256 of each file of the
+planner skill), `toolchain_sha256` (a hash of the external commands and skills the
+factory pins) and `config_sha256`. If a pinned command, skill or the configuration
+changes while the planner runs, the run fails and none of its proposals are stored.
+
+The read-only clone (`planner-<home tag>-<goal>-<stamp>` under the worktree root,
+where the tag is eight hex digits naming this factory home) is removed when the run
+ends, whether it succeeded or failed; its logs stay. A run also removes clones this
+home's earlier runs left behind, and, when no `INFRA_FACTORY_WORKTREES` is set (so
+no other repository shares the root), untagged `planner-<goal>-<stamp>` clones of
+earlier versions. Cleanup never fails a run: what could not be removed is recorded
+as a `planner_cleanup_failed` goal event.
+
 The planner's records also list **overlapping** tickets: open tickets outside the
 goal (no goal, or another goal) whose paths touch the goal's paths. A goal ticket
 on those paths cannot start until that ticket is merged or rejected, so the planner
@@ -80,6 +95,14 @@ with nothing else approved waiting). A chain of three tickets approved at once
 costs about four runs. The default `max_planner_runs` is 8; raise it per goal in
 goal.json, or later with `goal replan --extra-runs N`.
 
+A proposal whose id is taken by a ticket or an earlier proposal (or is not a valid
+id, or repeats a sibling's) gets `<GOAL>-P<n>`; the ids the planner chose that are
+kept are reserved first, so the result depends only on the answer and the ledger.
+Sibling `depends_on` and `supersedes` that named a taken id are rewritten to the new
+one. Each renamed proposal records `renamed_from`, and the run records one
+`proposal_ids` event on `goal:<id>` with the whole `mapping` used for the rewrite and
+every `renamed` entry.
+
 The planner only proposes. Each proposal waits in `inbox` and in the console's
 Human Gate as **approve plan**, until you decide:
 
@@ -89,10 +112,15 @@ python factory.py proposal reject  --repo /path/to/project --id P --reviewer "NA
 ```
 
 An approved proposal becomes a normal PENDING ticket, linked to its goal; autopilot
-builds it on the next round. A rejection note is shown to the planner on its next
-run, and proposals that depend on a rejected one become INVALID. When the planner
-says every acceptance criterion is met, the goal moves to COMPLETE_PROPOSED and the
-inbox asks you to **confirm goal complete**:
+builds it on the next round. Approval checks every `depends_on` again as the ledger
+is then: it is refused, and nothing is written, when a dependency is a ticket that
+has since been rejected or superseded, no longer exists, or lies outside the goal and
+is neither MERGED nor an open ticket overlapping the goal paths, or when it is a
+proposal that is not APPROVED. Open tickets of the same goal stay valid
+dependencies. A rejection note is shown to the planner on its next run, and
+proposals that depend on a rejected one become INVALID. When the planner says every
+acceptance criterion is met, the goal moves to COMPLETE_PROPOSED and the inbox asks
+you to **confirm goal complete**:
 
 ```bash
 python factory.py goal close  --repo /path/to/project --goal G --reviewer "NAME" --note "..."

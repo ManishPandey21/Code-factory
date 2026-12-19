@@ -1,6 +1,7 @@
 import http.client
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import threading
 import unittest
@@ -317,6 +318,7 @@ class GoalConsole(unittest.TestCase):
     cli = test_factory.FactoryTests.cli
     add = test_factory.FactoryTests.add
     add_goal = test_planner.PlannerRunTests.add_goal
+    states = test_factory.FactoryTests.states
 
     def setUp(self):
         test_planner.PlannerRunTests.setUp(self)
@@ -352,6 +354,43 @@ class GoalConsole(unittest.TestCase):
         self.assertEqual(list(detail['commands']), ['replan', 'abandon'])  # a person replans or abandons an OPEN goal
         self.assertEqual(detail['commands']['abandon'][2:4], ['goal', 'abandon'])
         self.assertEqual(detail['commands']['replan'][2:4], ['goal', 'replan'])
+
+    def test_goal_detail_resolves_each_derived_from_reference_to_its_row(self):
+        self.add('X')
+        self.add_goal('G')
+        self.cli('plan', '--goal', 'G', '--execute')
+        con = sqlite3.connect(self.home_dir / 'ledger.sqlite3')
+        with con:
+            asset = con.execute("INSERT INTO assets(goal_id,ticket_id,head_sha,kind,name,path,source,status,at) "
+                                "VALUES('G','X','abc','symbol','price','pricing/core.py','ast','merged',1)").lastrowid
+            tried = con.execute("INSERT INTO exploration(goal_id,ticket_id,attempt,head_sha,outcome,verdict,fingerprint,"
+                                "summary,at) VALUES('G','X',2,'abc','BLOCKED','CHANGES_REQUIRED','fp1',"
+                                "'<b>rounding</b> failed',1)").lastrowid
+            refs = [f'asset:{asset}', f'exploration:{tried}', 'ticket:X', 'asset:999', 'exploration:x1', 'ticket:NOPE',
+                    'commit:abc', 7, 'asset:\u00b2', 'exploration:' + '9' * 20, 'asset:\u0661']
+            con.execute("UPDATE proposals SET derived_from=? WHERE id='G-A'", (json.dumps(refs),))
+        con.close()
+        before = self.states()
+        detail = api.goal_detail(self.home_dir, self.repo, 'G')
+        derived = {d['ref']: d for d in {x['id']: x for x in detail['proposals']}['G-A']['derived']}
+        self.assertEqual(list(derived), ['asset:%d' % asset, 'exploration:%d' % tried, 'ticket:X', 'asset:999',
+                                         'exploration:x1', 'ticket:NOPE', 'commit:abc', '7', 'asset:\u00b2',
+                                         'exploration:' + '9' * 20, 'asset:\u0661'])
+        self.assertEqual(derived[f'asset:{asset}'], {
+            'ref': f'asset:{asset}', 'kind': 'asset', 'id': str(asset), 'found': True,
+            'record': {'id': asset, 'goal_id': 'G', 'ticket_id': 'X', 'kind': 'symbol', 'name': 'price',
+                       'path': 'pricing/core.py', 'source': 'ast', 'status': 'merged'}})
+        self.assertEqual(derived[f'exploration:{tried}']['record'], {
+            'id': tried, 'goal_id': 'G', 'ticket_id': 'X', 'attempt': 2, 'outcome': 'BLOCKED',
+            'verdict': 'CHANGES_REQUIRED', 'fingerprint': 'fp1', 'summary': '<b>rounding</b> failed'})
+        self.assertEqual(derived['ticket:X']['record'],
+                         {'id': 'X', 'title': 'Implement fixture', 'state': 'PENDING', 'goal': None})
+        for ref in ('asset:999', 'exploration:x1', 'ticket:NOPE', 'commit:abc', '7', 'asset:\u00b2',
+                    'exploration:' + '9' * 20, 'asset:\u0661'):
+            self.assertEqual((derived[ref]['found'], derived[ref]['record']), (False, None), ref)
+        self.assertEqual(derived['commit:abc']['kind'], 'commit')
+        self.assertEqual({x['id']: x for x in detail['proposals']}['G-B']['derived'], [])
+        self.assertEqual(self.states(), before)  # read-only
 
     def test_roster_lists_planner_runs(self):
         self.add_goal('G')
