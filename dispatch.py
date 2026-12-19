@@ -7,7 +7,7 @@ from pathlib import Path
 import socket
 import time
 from instructions import builder_items, reviewer_prompt, risk_prompt
-from context_window import assemble, settings
+from context_window import assemble, compactor_for, settings
 
 import review_policy
 from egm import validate_handoff
@@ -94,7 +94,8 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
         builder_spec = c['commands'][builder_key(c, ticket)]
         items = builder_items(c, ticket, previous, home, repair, builder_spec, repo=repo)
         prompt = assemble(home, c, tid, items, builder_spec, logs, tools_before, trigger='budget',
-                          budget=settings(c, builder_spec)['max_history_tokens'], compactor=None).text
+                          budget=settings(c, builder_spec)['max_history_tokens'],
+                          compactor=compactor_for(home, c, tid, logs)).text
         run_agent(builder_spec, work, logs / 'builder-prompt.txt', logs / 'builder-result.json',
                   logs / 'builder.log', c['timeout_seconds'], prompt)
         builder_routing = routing_evidence(logs / 'builder-result.json', builder_spec)

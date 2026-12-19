@@ -231,6 +231,11 @@ def main(argv=None):
     p.add_argument('--id')
     p.add_argument('--reviewer')
     p.add_argument('--note')
+    p = subs.add_parser('context', help='reset a ticket\'s context circuit breaker')
+    p.add_argument('context_action', choices=('reset-breaker',))
+    p.add_argument('--repo', required=True)
+    p.add_argument('--ticket', required=True)
+    p.add_argument('--reviewer', required=True)
     p = subs.add_parser('plan', help='preview or run the planner for one goal; proposals wait for a person')
     p.add_argument('--repo', required=True)
     p.add_argument('--goal', required=True)
@@ -313,6 +318,20 @@ def plan_command(args, repo, home, c):
     return 1 if result['error'] else 0
 
 
+def context_command(args, home):
+    if not args.reviewer.strip():
+        raise FactoryError('context reset-breaker requires a nonempty --reviewer')
+    with lock(home):
+        initialize_db(home)
+        with connect(home) as con:
+            row = con.execute('SELECT state FROM tickets WHERE id=?', (args.ticket,)).fetchone()
+            if row is None:
+                raise FactoryError('Unknown ticket: ' + args.ticket)
+            record(con, args.ticket, row['state'], {'action': 'context_breaker_reset', 'reviewer': args.reviewer.strip()})
+    print(json.dumps({'ticket': args.ticket, 'breaker': 'closed', 'reviewer': args.reviewer.strip()}))
+    return 0
+
+
 def dispatch_command(args, repo, home):
     git(repo, 'rev-parse', '--verify', 'HEAD')
     cfg = repo / '.infra-factory/config.json'
@@ -330,7 +349,8 @@ def dispatch_command(args, repo, home):
         print('Initialized; configure nonempty checks and authenticated CLI commands before execution.')
         return 0
     if (not (home / 'ledger.sqlite3').exists() or
-            (not cfg.exists() and args.action not in ('status', 'hold', 'release', 'events', 'dashboard', 'ledger-verify'))):
+            (not cfg.exists() and args.action not in ('status', 'hold', 'release', 'events', 'dashboard', 'ledger-verify',
+                                                      'context'))):
         raise FactoryError('Run init --apply first')
     if args.action == 'goal':
         return goal_command(args, home)
@@ -358,6 +378,8 @@ def dispatch_command(args, repo, home):
             record(con, args.ticket, state, {'action': args.action, 'reason': args.reason, **controls})
         print(json.dumps({'id': args.ticket, **controls}))
         return 0
+    if args.action == 'context':
+        return context_command(args, home)
     config_error = None
     try:
         c = config(repo)

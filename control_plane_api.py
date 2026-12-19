@@ -213,16 +213,18 @@ CATEGORY = {'diagnose': 'Escalated failure', 'human risk review': 'Risk approval
             'publish or merge': 'Publish or merge', 'review repaired candidate, then publish': 'Repaired code review',
             'approve plan': 'Plan approval', 'confirm goal complete': 'Confirm goal complete',
             'planner failed': 'Planner failure', 'planner unavailable': 'Planner failure',
+            'context breaker open': 'Context breaker',
             'planner idle': 'Planner idle'}
 PRIORITY = {'Escalated failure': 'critical', 'Risk approval': 'high', 'Repaired code review': 'high',
             'Held by operator': 'medium', 'Publish or merge': 'normal', 'Merge': 'normal',
             'Plan approval': 'high', 'Confirm goal complete': 'normal', 'Planner failure': 'high',
-            'Planner idle': 'normal'}
+            'Planner idle': 'normal', 'Context breaker': 'high'}
 
 
 def queue(home, repo=None):
     """The human gate: the same items `inbox` lists, with category and priority."""
     from autopilot import inbox, plan_round, planning_items, policy_notes
+    from context_window import inbox_items
     from runtime import attempt_limit
     c = _config(repo) or {}
     with _ledger(home) as con:
@@ -232,6 +234,7 @@ def queue(home, repo=None):
             row['repaired'] = bool(table and row['head_sha'] and con.execute(
                 'SELECT 1 FROM repair_requests WHERE ticket_id=?', (row['id'],)).fetchone())
         planning = planning_items(con, _config(repo))
+        context = inbox_items(con, c)
     memory = _memory(home)
     _, escalations = plan_round(rows, json.loads(json.dumps(memory)), attempt_limit=attempt_limit(c),
                                 can_repair=c.get('repair_policy') is not None, publish=False)
@@ -242,7 +245,7 @@ def queue(home, repo=None):
                 escalations.pop(row['id'], None)
     by_id = {r['id']: r for r in rows}
     items = []
-    for item in inbox(rows, escalations, {}, policy_notes(rows, memory), planning):
+    for item in inbox(rows, escalations, {}, policy_notes(rows, memory), planning, context):
         if 'subject' in item:  # a goal or proposal decision, not a ticket
             category = CATEGORY.get(item['need'], item['need'])
             items.append({**item, 'category': category, 'priority': PRIORITY.get(category, 'normal'),

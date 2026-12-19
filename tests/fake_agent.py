@@ -7,6 +7,12 @@ import sys
 import time
 
 mode, prompt_path, result_path, event_dir = sys.argv[1:5]  # bridge grants may follow
+if mode == 'compactor':  # its prompt holds no ticket JSON; trailing argv picks a failure
+    if 'fail' in sys.argv[5:]:
+        sys.exit(1)
+    summary = 'x' * 6000 if 'huge' in sys.argv[5:] else 'fixture summary'
+    Path(result_path).write_text(json.dumps({'summary': summary}), encoding='utf-8')
+    sys.exit(0)
 prompt = Path(prompt_path).read_text(encoding='utf-8')
 ticket = json.JSONDecoder().raw_decode(prompt[prompt.index('{'):])[0]
 tid = ticket['id']
