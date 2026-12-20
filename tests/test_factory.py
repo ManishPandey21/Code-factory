@@ -204,6 +204,25 @@ class FactoryTests(unittest.TestCase):
         self.assertEqual(merged[-1]['previous'],'BLOCKED')
         self.assertEqual(self.ancestry_events('A')[-1][0],'BLOCKED')
         self.cli('ledger-verify')
+    def asset_statuses(self,ticket):
+        import sqlite3
+        con=sqlite3.connect(self.repo/'.git/infra-factory/ledger.sqlite3')
+        try:
+            return {r[0] for r in con.execute('SELECT status FROM assets WHERE ticket_id=?',(ticket,))}
+        finally:
+            con.close()
+    def test_blocked_merge_lost_and_merged_again_keeps_merged_assets(self):
+        initial=self.git('rev-parse','HEAD')
+        self.add('A',title='REJECT');self.cli('run','--execute',code=1)
+        head=self.states()['A']['head_sha']
+        self.git('merge','--ff-only','-q',head);self.cli('run','--execute')
+        self.assertEqual((self.states()['A']['state'],self.asset_statuses('A')),('MERGED',{'merged'}))
+        self.git('reset','--hard','-q',initial);self.cli('run','--execute')
+        # Like any other BLOCKED candidate: its rows stay candidates until a new attempt or a reject.
+        self.assertEqual((self.states()['A']['state'],self.asset_statuses('A')),('BLOCKED',{'candidate'}))
+        self.git('merge','--ff-only','-q',head);self.cli('run','--execute')
+        self.assertEqual((self.states()['A']['state'],self.asset_statuses('A')),('MERGED',{'merged'}))
+        self.cli('ledger-verify')
     def test_lost_ancestry_keeps_human_gate(self):
         import test_assurance
         test_assurance.AssuranceTests.configure(self)

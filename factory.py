@@ -459,10 +459,9 @@ def reconcile_ancestry(con, repo: Path, base: str, rows: list, execute: bool) ->
             else:
                 con.execute('UPDATE tickets SET state=?,updated=? WHERE id=?', (restored, time.time(), row['id']))
             record(con, row['id'], restored, details)
+            # Like any move to BLOCKED, the head's rows stay candidates: only a new attempt or a reject
+            # withdraws them, and a later merge of the same head promotes them again.
             set_asset_status(con, row['id'], 'candidate', head_sha=row['head_sha'])
-            if restored == 'BLOCKED':
-                # A blocked attempt is not a candidate; its rows must not read as merged knowledge either.
-                set_asset_status(con, row['id'], 'withdrawn', head_sha=row['head_sha'])
     return changes
 
 
