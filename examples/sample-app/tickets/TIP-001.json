@@ -1,0 +1,38 @@
+{
+  "id": "TIP-001",
+  "title": "Bill-splitting core: split_bill with tip and cent rounding",
+  "description": "Create the tipcalc package for a small tip calculator. In tipcalc/core.py implement split_bill(total, tip_percent, people) -> decimal.Decimal: the amount each person pays when a bill of `total` plus a `tip_percent` tip is split evenly between `people`. total and tip_percent accept int, str or Decimal (convert with Decimal(str(value))); people is a positive int. Round each share to cents with ROUND_HALF_UP. Raise ValueError for people < 1, a negative total or a negative tip. tipcalc/__init__.py may be empty or re-export split_bill. Write unittest tests in tests/test_core.py (plain unittest, no pytest, no tests/__init__.py) that cover the tip, the rounding and every validation rule. Use only the standard library. Do not create or edit any other file.",
+  "acceptance": [
+    "split_bill('100', '15', 4) returns Decimal('28.75')",
+    "Shares round half up to cents: split_bill('10', '0', 3) is 3.33 and split_bill('0.05', '0', 2) is 0.03",
+    "people < 1, a negative total and a negative tip each raise ValueError",
+    "tests/test_core.py fails if the tip is ignored, if shares are off by a cent, or if validation is removed"
+  ],
+  "paths": [
+    "tipcalc/__init__.py",
+    "tipcalc/core.py",
+    "tests/test_core.py"
+  ],
+  "depends_on": [],
+  "role": "backend",
+  "spec": {
+    "ui": {
+      "not_applicable": "The core module has no user interface; TIP-002 adds the command line."
+    },
+    "api": {
+      "impact": "New public Python function tipcalc.core.split_bill(total, tip_percent, people) -> Decimal",
+      "acceptance": [
+        "split_bill accepts int, str or Decimal amounts and returns a Decimal with two decimal places"
+      ]
+    },
+    "data": {
+      "not_applicable": "No persisted data or schema."
+    },
+    "cross_cutting": {
+      "impact": "Money arithmetic uses Decimal, never float",
+      "acceptance": [
+        "No float arithmetic and no third-party dependencies"
+      ]
+    }
+  }
+}
