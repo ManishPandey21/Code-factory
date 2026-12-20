@@ -15,7 +15,12 @@ The token estimate is `ceil(len(text.encode('utf-8')) / 3)`.
   `memory` (the [project-memory](PROJECT_MEMORY.md) block, rendered verbatim after the skills).
 - **Unpinned** items are the history: `summary`, `attempt`, `log_tail`, `repair`,
   `upstream` (dependency handoffs) and `exploration` (failed approaches).
-- The budget (`max_history_tokens`) covers unpinned items only.
+- The budget (`max_history_tokens`) covers unpinned items only, each counted as it is sent:
+  `item_cost` is the token estimate of the item's fenced block (preamble, `<<DATA ...>>` and
+  `<<END ...>>` lines included) plus one for the newline that joins it. The latest summary is
+  costed under its `SUMMARY` fence. Pinned items, including the already-fenced `memory` block,
+  are not counted against the budget. If the final render is still over budget, one more snip
+  pass runs.
 - Every unpinned item and every summary is rendered inside a `fence.fenced` block, so
   nothing in it reads as an instruction.
 
@@ -95,7 +100,7 @@ result matching `prompt is too long|context.{0,20}(length|window)`; Codex overfl
 output containing `context_length_exceeded`. The bridge writes
 `<result stem>.overflow.json` as the marker.
 
-The retry budget is half of the unpinned tokens actually sent in the failed prompt,
+The retry budget is half of the unpinned tokens (as costed above) actually sent in the failed prompt,
 after reduction, not of the raw history. A second overflow fails the attempt with
 `prompt too long after reactive compaction`, and so does a retry that would not send
 fewer unpinned tokens than the failed prompt: the builder is not run again on the same
@@ -132,7 +137,8 @@ once per summary file.
 
 ## Ledger events
 
-`compact_boundary`, `context_budget` (pinned and unpinned tokens against the budget),
+`compact_boundary`, `context_budget` (pinned and unpinned tokens against the budget, plus `rendered_unpinned_tokens`, measured
+from the final render; ledgers written before it existed lack the field),
 `autocompact_failed`, `context_breaker_open`, `context_breaker_reset`, `compactor_routing`
 and `context_summary_unusable`. They are written inside the transaction that writes the
 ticket record, so `ledger-verify` stays green.

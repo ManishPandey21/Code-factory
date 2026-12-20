@@ -32,8 +32,16 @@ def tokens(text: str) -> int:
     return -(-len(text.encode('utf-8')) // 3)
 
 
+def item_cost(item: Item) -> int:
+    """Tokens one unpinned item adds to the prompt: its fenced block, plus the newline that joins it."""
+    return tokens(fenced(item.label, item.text, nonce='0' * 16)) + 1
+
+
 def unpinned_tokens(items) -> int:
-    return sum(tokens(i.text) for i in items if not i.pinned)
+    """The history the prompt carries, counted as rendered (the latest summary under its SUMMARY fence)."""
+    items = list(items)
+    latest = next((i for i in reversed(items) if i.kind == 'summary'), None)
+    return sum(item_cost(replace(i, label='SUMMARY') if i is latest else i) for i in items if not i.pinned)
 
 
 def pinned_tokens(items) -> int:
@@ -58,10 +66,23 @@ def render(items, header: bool = False) -> str:
     for n, i in enumerate(i for i in items if i.kind == 'skill'):
         parts.append(f'{SKILL_HEADER}\n{i.text}' if header and n == 0 else i.text)
     parts += [i.text for i in items if i.kind == 'memory']  # already fenced by project_memory.prompt_block
-    rest = [i for i in items if not i.pinned and i is not latest_summary]
-    parts += [fenced(i.label, i.text) for i in rest if not i.meta.get('latest')]
-    parts += [fenced(i.label, i.text) for i in rest if i.meta.get('latest')]
+    parts += _history_parts(items, latest_summary)
     return '\n'.join(parts)
+
+
+def _history_parts(items, latest_summary) -> list[str]:
+    rest = [i for i in items if not i.pinned and i is not latest_summary]
+    parts = [fenced(i.label, i.text) for i in rest if not i.meta.get('latest')]
+    return parts + [fenced(i.label, i.text) for i in rest if i.meta.get('latest')]
+
+
+def rendered_unpinned_tokens(items) -> int:
+    """Tokens of the unpinned part of the final render: the latest summary, then the other history."""
+    items = list(items)
+    latest = next((i for i in reversed(items) if i.kind == 'summary'), None)
+    parts = [] if latest is None else [fenced('SUMMARY', latest.text)]
+    parts += _history_parts(items, latest)
+    return tokens('\n'.join(parts)) if parts else 0
 
 
 def item_dict(item: Item) -> dict:
@@ -274,6 +295,22 @@ def _summary_error(summary):
     return None
 
 
+def _snip_history(cur, over):
+    """Stub unpinned items, oldest kinds first and the latest attempt last, until `over` is false."""
+    latest = _latest_attempt(cur)
+    todo = [i for i in cur if not i.pinned and not _is_stub(i)]
+    order = ([i for i in todo if i is not latest and i.kind != 'repair']
+             + [i for i in todo if i.kind == 'repair' and i is not latest]
+             + [i for i in todo if i is latest])
+    new, replaced = list(cur), []
+    for i in order:
+        if not over(new):
+            break
+        new = [_stub(i) if o is i else o for o in new]
+        replaced.append(i)
+    return new, replaced
+
+
 def reduce(items, budget: int, soft_cap: int, compactor=None) -> Reduction:
     cur = list(items)
     boundaries = []
@@ -320,17 +357,12 @@ def reduce(items, budget: int, soft_cap: int, compactor=None) -> Reduction:
                     record('autocompact', new, [digest], summary)
                     cur = new
     if over(cur):
-        latest = _latest_attempt(cur)
-        todo = [i for i in cur if not i.pinned and not _is_stub(i)]
-        order = ([i for i in todo if i is not latest and i.kind != 'repair']
-                 + [i for i in todo if i.kind == 'repair' and i is not latest]
-                 + [i for i in todo if i is latest])
-        new, replaced = list(cur), []
-        for i in order:
-            if not over(new):
-                break
-            new = [_stub(i) if o is i else o for o in new]
-            replaced.append(i)
+        new, replaced = _snip_history(cur, over)
+        if replaced:
+            record('snip', new, replaced)
+            cur = new
+    if rendered_unpinned_tokens(cur) > budget:  # the final render is still over: one more snip pass
+        new, replaced = _snip_history(cur, lambda x: rendered_unpinned_tokens(x) > budget)
         if replaced:
             record('snip', new, replaced)
             cur = new
@@ -428,7 +460,8 @@ def assemble(home, c, tid, items, spec, logs: Path, tools: dict, trigger='budget
             event['covers'] = [c for i in b.replaced for c in i.meta.get('covers') or []]
         events.append(event)
     events.append({'action': 'context_budget', 'pinned_tokens': before_pinned, 'unpinned_tokens': before_unpinned,
-                   'budget': budget, 'trigger': trigger})
+                   'budget': budget, 'trigger': trigger,
+                   'rendered_unpinned_tokens': rendered_unpinned_tokens(reduction.items)})
     with connect(home) as con:
         for details in events:
             record(con, tid, 'RUNNING', details)

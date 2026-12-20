@@ -32,7 +32,7 @@ class ContextWindowTests(unittest.TestCase):
     def test_pinned_and_unpinned_tokens(self):
         items = [item('r', 'rules', 'abc'), item('a', 'attempt', 'abcdef')]
         self.assertEqual(cw.pinned_tokens(items), 1)
-        self.assertEqual(cw.unpinned_tokens(items), 2)
+        self.assertEqual(cw.unpinned_tokens(items), cw.item_cost(items[1]))  # rules are pinned: not counted
 
     def test_item_sha256_and_meta_not_shared(self):
         a, b = item('a', 'attempt', 'x'), item('b', 'attempt', 'y')
@@ -117,16 +117,21 @@ def attempt(n, fp, outcome='failed', error='boom', latest=False):
     meta = {'attempt': n, 'outcome': outcome, 'fingerprint': fp, 'error': error}
     if latest:
         meta['latest'] = True
-    return cw.Item(f'attempt:{n}', 'attempt', f'ATTEMPT {n}', f'attempt {n} body ' * 20, False, meta=meta)
+    return cw.Item(f'attempt:{n}', 'attempt', f'ATTEMPT_{n}', f'attempt {n} body ' * 20, False, meta=meta)
 
 
 def log_tail(n, text=None, source=None):
-    return cw.Item(f'log_tail:{n}', 'log_tail', f'LOG {n}', text if text is not None else f'log {n} ' * 50,
+    return cw.Item(f'log_tail:{n}', 'log_tail', f'LOG_{n}', text if text is not None else f'log {n} ' * 50,
                    False, source=source, meta={'attempt': n})
 
 
 STUB = re.compile(r'^\[snipped (.+): (\d+) tokens, see (.+)\]$')
 MARKER = re.compile(r'\[… (\d+) lines elided, see (.+?) …\]')
+
+
+# What one fenced history item costs beyond its text: these fixtures were sized in text tokens, so each
+# item that stays in the prompt (a stub, a summary, a kept attempt) gets this much more room.
+FENCE = cw.item_cost(cw.Item('x', 'summary', 'SUMMARY', '', False))
 
 
 class ReduceTests(unittest.TestCase):
@@ -141,7 +146,7 @@ class ReduceTests(unittest.TestCase):
         a1, a2, a3 = attempt(1, 'same'), attempt(2, 'other'), attempt(3, 'same', latest=True)
         l1, l2, l3 = log_tail(1), log_tail(2), log_tail(3)
         items = [a1, l1, a2, l2, a3, l3]
-        stubbed = cw.unpinned_tokens([a2, a3, l3]) + 100
+        stubbed = cw.unpinned_tokens([a2, a3, l3]) + 100 + 3 * FENCE  # room for the three stubs' fences
         out = cw.reduce(items, stubbed, 4000)
         by = {i.id: i for i in out.items}
         for i in (a1, l1, l2):
@@ -165,7 +170,7 @@ class ReduceTests(unittest.TestCase):
         up = cw.Item('upstream:T1', 'upstream', 'UP', 'u' * 600, False, meta={'title': 't', 'files': []})
         summ = cw.Item('s', 'summary', 'SUMMARY', 'sum', False, meta={'covers': ['upstream:T1']})
         a2 = attempt(2, 'z', latest=True)
-        out = cw.reduce([l1, up, summ, a2], 150, 4000)
+        out = cw.reduce([l1, up, summ, a2], 150 + 4 * FENCE, 4000)
         by = {i.id: i for i in out.items}
         self.assertIn('see /tmp/x.log]', by['log_tail:1'].text)
         self.assertTrue(by['upstream:T1'].meta['stub'])
@@ -174,7 +179,7 @@ class ReduceTests(unittest.TestCase):
     def test_microcompact_keeps_head_and_tail_lines(self):
         text = '\n'.join(f'line {n}' for n in range(1, 2001))
         lt = log_tail(1, text, source='/p/log')
-        out = cw.reduce([attempt(1, 'a', latest=True), lt], 300, 100)
+        out = cw.reduce([attempt(1, 'a', latest=True), lt], 300 + 2 * FENCE, 100)
         got = next(i for i in out.items if i.id == 'log_tail:1').text
         lines = got.split('\n')
         self.assertEqual(lines[0], 'line 1')
@@ -189,7 +194,7 @@ class ReduceTests(unittest.TestCase):
 
     def test_microcompact_cuts_a_single_huge_line_by_characters(self):
         lt = log_tail(1, 'x' * 200000)
-        out = cw.reduce([lt], 150, 100)
+        out = cw.reduce([lt], 150 + FENCE, 100)
         got = out.items[0].text
         m = MARKER.search(got)
         self.assertIsNotNone(m)
@@ -254,7 +259,7 @@ class ReduceTests(unittest.TestCase):
     def test_autocompact_replaces_digest_and_failure_is_reported(self):
         a1, a2 = attempt(1, 'f1'), attempt(2, 'f2', latest=True)
         items = [a1, a2]
-        budget = cw.unpinned_tokens([a2]) + 5
+        budget = cw.unpinned_tokens([a2]) + 5 + FENCE  # room for the summary's fence
         seen = []
         out = cw.reduce(items, budget, 4000, lambda folded: seen.append(folded) or 'S')
         self.assertEqual(seen, [[a1]])
@@ -277,7 +282,7 @@ class ReduceTests(unittest.TestCase):
                 self.assertEqual(out.items[0].meta['covers'], ['attempt:1'])
                 self.assertNotIn('autocompact', [b.layer for b in out.boundaries])
                 self.assertEqual(out.boundaries[0].layer, 'collapse')
-        roomy = cw.reduce(items, cw.unpinned_tokens([a2]) + 40, 4000, boom)
+        roomy = cw.reduce(items, cw.unpinned_tokens([a2]) + 40 + FENCE, 4000, boom)
         self.assertEqual(roomy.compactor_error, None)
 
     def test_compactor_failure_during_stop_is_raised_not_reported(self):
@@ -363,12 +368,13 @@ class LedgerFixture(unittest.TestCase):
                     con.execute("SELECT details FROM events WHERE ticket_id='T' ORDER BY sequence")]
         return [d for d in rows if d.get('action') == action]
 
-    def assemble(self, items, tools=None, budget=None, logs=None):
+    def assemble(self, items, tools=None, budget=None, logs=None, trigger='budget'):
         import evidence
         logs = logs or self.home / 'logs' / 'T-now'
         logs.mkdir(exist_ok=True)
         return cw.assemble(self.home, self.c, 'T', items, self.spec, logs,
-                           evidence.toolchain_identity(self.c) if tools is None else tools, budget=budget)
+                           evidence.toolchain_identity(self.c) if tools is None else tools, budget=budget,
+                           trigger=trigger)
 
     def row(self):
         import records
@@ -715,8 +721,9 @@ class AutoCompactTests(LedgerFixture):
                        worktree=str(self.home / 'wt' / f"T-{row['attempts'] + 1}"))
 
     def latest_budget(self, items, slack=20):
+        # The slack was sized for one more item's text; each item now also costs its fence lines.
         latest = next(i for i in items if i.kind == 'attempt' and i.meta.get('latest'))
-        return cw.unpinned_tokens([latest]) + slack
+        return cw.unpinned_tokens([latest]) + slack + cw.item_cost(cw.Item('x', 'summary', 'SUMMARY', '', False))
 
     def tight_budget(self):
         import instructions
@@ -997,7 +1004,8 @@ class OverflowTests(unittest.TestCase):
         self.assertTrue([e for e in self.ticket_events() if e.get('action') == 'compact_boundary'
                          and e['trigger'] == 'budget'])
         self.assertLess(budgets[1]['budget'], raw // 2)  # half of what was sent, not of the raw history
-        self.assertLessEqual(budgets[1]['budget'], 100 // 2 + 10)
+        # Half of what the first prompt carried, as rendered (the join newlines make the two differ by a token or two).
+        self.assertLessEqual(abs(budgets[1]['budget'] - budgets[0]['rendered_unpinned_tokens'] // 2), 2)
         self.assertGreaterEqual(budgets[1]['budget'], 1)
 
     def test_second_overflow_fails_the_attempt_with_clear_reason(self):
@@ -1027,9 +1035,9 @@ class OverflowTests(unittest.TestCase):
                                       'stdin_prompt': False, 'model': 'fixture', 'primary_skill': str(self.skill)}
         # Sized so the first pass reaches the compactor and still leaves the retry room to shrink, whatever the
         # temp path: after collapse, history is the latest attempt (about 60 tokens plus its absolute logs path)
-        # and a digest of about 90 tokens. 135 is above "latest + one stub" and below "latest + digest" for paths
+        # and a digest of about 90 tokens, each now also costing its fence lines (2 * FENCE more). 135 is above "latest + one stub" and below "latest + digest" for paths
         # from /tmp up to about 170 characters longer. A budget below the stubs makes the retry unable to shrink.
-        c['context'] = {'max_history_tokens': 135}
+        c['context'] = {'max_history_tokens': 135 + 2 * FENCE}  # + the fences of the kept item and a stub/digest
         self.cfg.write_text(json.dumps(c), encoding='utf-8')
         self.commit()
         self.add('A', title='Implement OVERFLOW_ONCE fixture')
@@ -1067,7 +1075,7 @@ class OverflowTests(unittest.TestCase):
         c['commands']['compactor'] = {'argv': [sys.executable, str(ROOT / 'tests/fake_agent.py'), 'compactor',
                                                '{prompt_file}', '{result_file}', str(self.events)],
                                       'stdin_prompt': False, 'model': 'fixture', 'primary_skill': str(self.skill)}
-        c['context'] = {'max_history_tokens': 135}  # sized as in test_failed_compactor_is_not_run_again_by_the_retry
+        c['context'] = {'max_history_tokens': 135 + 2 * FENCE}  # sized as in test_failed_compactor_is_not_run_again_by_the_retry
         self.cfg.write_text(json.dumps(c), encoding='utf-8')
         self.commit()
         self.add('A')
@@ -1096,9 +1104,58 @@ def replace_text(i, text):
     from dataclasses import replace
     return replace(i, text=text)
 
+class BudgetCountsSentTextTests(LedgerFixture):
+    """The history budget counts each unpinned item as it is rendered, fence lines included (audit finding 09)."""
 
-if __name__ == '__main__':
-    unittest.main()
+    def upstream(self, n, size):
+        return [item(f'up:{k}', 'upstream', chr(97 + k % 26) * size, label='UPSTREAM') for k in range(n)]
+
+    def test_budget_counts_fence_overhead(self):
+        items = self.upstream(100, 720)  # 100 x 240 text tokens = exactly 24,000 by the old count
+        self.assertEqual(sum(cw.tokens(i.text) for i in items), 24000)
+        out = self.assemble(items, budget=24000)
+        self.assertTrue(self.events('compact_boundary'))
+        budget = self.events('context_budget')
+        self.assertEqual(len(budget), 1)
+        self.assertLessEqual(budget[0]['rendered_unpinned_tokens'], 24000)
+        self.assertLessEqual(out.sent_unpinned_tokens, 24000)
+        self.assertLessEqual(budget[0]['rendered_unpinned_tokens'], out.sent_unpinned_tokens)
+
+    def test_reactive_retry_budget_uses_rendered_cost(self):
+        items = self.upstream(6, 300)
+        first = self.assemble(items, budget=24000, logs=self.home / 'logs' / 'T-1')
+        self.assertEqual(first.sent_unpinned_tokens, sum(cw.item_cost(i) for i in items))
+        self.assertGreater(first.sent_unpinned_tokens, sum(cw.tokens(i.text) for i in items))
+        retry_budget = max(1, first.sent_unpinned_tokens // 2)
+        retry = self.assemble(items, budget=retry_budget, trigger='prompt_too_long', logs=self.home / 'logs' / 'T-2')
+        self.assertLess(retry.sent_unpinned_tokens, first.sent_unpinned_tokens)
+        self.assertLessEqual(retry.sent_unpinned_tokens, retry_budget)
+        last = self.events('context_budget')[-1]
+        self.assertEqual(last['trigger'], 'prompt_too_long')
+        self.assertLessEqual(last['rendered_unpinned_tokens'], retry_budget)
+
+    def test_pinned_memory_fence_is_not_counted(self):
+        memory = cw.Item('memory:project', 'memory', 'MEMORY',
+                         'PROJECT MEMORY: notes.\n' + cw.fenced('memory', 'use tabs'), True)
+        self.assertEqual(cw.unpinned_tokens([memory]), 0)
+        out = self.assemble([memory], budget=0)
+        self.assertEqual(self.events('compact_boundary'), [])
+        self.assertEqual(out.unpinned_tokens, 0)
+        self.assertEqual(out.sent_unpinned_tokens, 0)
+        budget = self.events('context_budget')[-1]
+        self.assertEqual(budget['unpinned_tokens'], 0)
+        self.assertEqual(budget['rendered_unpinned_tokens'], 0)
+        self.assertEqual(budget['pinned_tokens'], cw.tokens(memory.text))
+        self.assertIn('use tabs', out.text)
+        extra = self.upstream(2, 90)
+        self.assertEqual(cw.unpinned_tokens([memory] + extra), sum(cw.item_cost(i) for i in extra))
+
+    def test_item_cost_is_the_rendered_fenced_size(self):
+        i = self.upstream(1, 300)[0]
+        self.assertEqual(cw.item_cost(i), cw.tokens(cw.fenced('UPSTREAM', i.text, nonce='0' * 16)) + 1)
+        summary = cw.Item('summary:1', 'summary', 'COLLAPSED_HISTORY', 'S' * 30, False)
+        self.assertEqual(cw.unpinned_tokens([summary]),  # the latest summary is rendered as SUMMARY
+                         cw.item_cost(cw.Item('summary:1', 'summary', 'SUMMARY', 'S' * 30, False)))
 
 
 class StrictCommandFieldTests(unittest.TestCase):
@@ -1177,3 +1234,7 @@ class StrictCommandFieldTests(unittest.TestCase):
             records.initialize_db(home)
             with self.assertRaisesRegex(FactoryError, r'commands\.compactor\.effort'):
                 cw.compactor_for(home, {'timeout_seconds': 60, 'commands': {'compactor': spec}}, 'T', home)
+
+
+if __name__ == '__main__':
+    unittest.main()
