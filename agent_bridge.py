@@ -144,6 +144,11 @@ def reviewer_environment(provider):
         if source.is_symlink():
             raise ValueError('Reviewer credential file must not be a symlink')
         copied = target = None
+        if provider == 'claude' and not source.exists() and not (auth_keys & set(env)):
+            # macOS keeps a claude.ai login in the Keychain, which this fresh profile cannot reach.
+            print('agent_bridge: warning: no Claude login reaches the reviewer profile (no '
+                  f'{source}, ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN); the reviewer will be signed '
+                  'out. On macOS run `claude setup-token` and export CLAUDE_CODE_OAUTH_TOKEN.', file=sys.stderr)
         if source.exists():
             if not source.is_file():
                 raise ValueError('Reviewer credential path must be a regular file')
@@ -157,6 +162,14 @@ def reviewer_environment(provider):
         finally:
             if copied is not None:
                 persist_refreshed_credential(source, target, copied)
+
+
+def report_cli_failure(provider, returncode, envelope, stdout):
+    """Put what a failed CLI said into the run log; stdout is otherwise only parsed, never logged."""
+    said = envelope.get('result') if isinstance(envelope, dict) else None
+    if not isinstance(said, str) or not said.strip():
+        said = (stdout or '').strip()[-1500:]
+    print(f'agent_bridge: {provider} exited {returncode}: ' + (said.strip() or '(no output)'), file=sys.stderr)
 
 
 def persist_refreshed_credential(source, target, copied):
@@ -543,6 +556,7 @@ def run(a, evidence):
                 if matched:
                     return write_overflow(a, matched)
             if result.returncode:
+                report_cli_failure('claude', result.returncode, envelope, result.stdout)
                 return result.returncode
             if not isinstance(envelope, dict) or envelope.get('is_error'):
                 raise ValueError('Claude returned an error or unsupported envelope')

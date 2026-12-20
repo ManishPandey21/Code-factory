@@ -52,5 +52,8 @@ known-good reference solution and is never presented as a model run.
 validation (`SAMPLE_APP_WEAK_TESTS=1`) is blocked by the `backend-api` control.
 
 With real agents you need Python 3.10+, a signed-in Claude Code (or Codex) CLI and
-the Superpowers TDD skill. The builder may run `python3 -m unittest` and read-only
+the Superpowers TDD skill. Reviewers run in a fresh, empty profile and only see a login stored in
+`~/.claude/.credentials.json` or passed as `CLAUDE_CODE_OAUTH_TOKEN`. On macOS the
+login lives in the Keychain, so run `claude setup-token` and
+`export CLAUDE_CODE_OAUTH_TOKEN=...` in the same terminal first. The builder may run `python3 -m unittest` and read-only
 git. Expect a few minutes and a few agent runs per ticket.
