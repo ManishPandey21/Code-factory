@@ -103,14 +103,16 @@ prompt. A compactor that failed on the first prompt is not run again for the ret
 
 ## Compactor setup
 
-AutoCompact runs only when `commands.compactor` is configured. It uses the same bridge in
-`--mode compactor`, which gets no tool grants:
+AutoCompact runs only when `commands.compactor` is configured. `configure.py --provider claude`
+adds one using Sonnet 5.5 (`claude-sonnet-5-5`) at low effort. Pass
+`--route compactor=claude:claude-opus-5-5:low` for Opus 5.5, or `--no-compactor` to leave it out.
+It uses the same bridge in `--mode compactor`, which gets no tool grants:
 
 ```json
 "commands": {
   "compactor": {
     "argv": ["python3", "/path/to/agent_bridge.py", "--provider", "claude", "--mode", "compactor",
-             "--model", "YOUR_FULL_MODEL_ID", "--effort", "low", "--strict-routing",
+             "--model", "claude-sonnet-5-5", "--effort", "low", "--strict-routing",
              "--prompt-file", "{prompt_file}", "--result-file", "{result_file}"],
     "stdin_prompt": false
   }

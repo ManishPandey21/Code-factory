@@ -30,7 +30,9 @@ no per-run model usage to the bridge, so its evidence records `served_models_ver
 `commands.compactor` is optional. It runs `agent_bridge.py --mode compactor` to summarise a
 builder's old history when the prompt is over its context budget. It gets no tool grants, and
 its routing evidence is recorded as `compactor_routing`. Choose a cheap, fast model and a low
-effort. See [context-window management](CONTEXT_WINDOW.md#compactor-setup).
+effort. `configure.py --provider claude` sets it to Sonnet 5.5 (`claude-sonnet-5-5`) at low effort;
+`--route compactor=claude:claude-opus-5-5:low` uses Opus 5.5 and `--no-compactor` leaves it out. See
+[context-window management](CONTEXT_WINDOW.md#compactor-setup).
 
 ## Routing controls and validation limits
 
