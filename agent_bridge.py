@@ -22,6 +22,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,6 +43,16 @@ MODEL_OVERRIDES = ('ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC
 
 class RoutingError(ValueError):
     """The requested model/effort cannot be honoured exactly; the run must not proceed."""
+
+
+def resolve_cli(name, env=None):
+    """Full path of an agent CLI, so Windows npm shims (claude.cmd, codex.cmd) launch without a shell.
+
+    subprocess without a shell finds only .exe files on Windows; shutil.which also honours PATHEXT.
+    Falls back to the bare name, so a missing CLI still fails with the usual FileNotFoundError.
+    """
+    path = (env if env is not None else os.environ).get('PATH')
+    return shutil.which(name, path=path) or name
 
 
 def settings_files(cwd, env):
@@ -447,7 +458,7 @@ def run(a, evidence):
         if a.provider == 'codex':
             with tempfile.TemporaryDirectory(prefix='infra-final-') as tmp:
                 final = Path(tmp)/'final.txt'
-                args = ['codex', 'exec', '--ephemeral', '--model', a.model, '--sandbox',
+                args = [resolve_cli('codex', env), 'exec', '--ephemeral', '--model', a.model, '--sandbox',
                         'workspace-write' if a.mode == 'builder' else 'read-only',
                         '--output-last-message', str(final), '-']
                 if a.memory_snapshot is not None:
@@ -465,7 +476,7 @@ def run(a, evidence):
                     raise ValueError('CLI result must not be a symlink')
                 output = final.read_text(encoding='utf-8')
         else:
-            args = ['claude', '-p', '--no-session-persistence', '--model', a.model, '--output-format', 'json',
+            args = [resolve_cli('claude', env), '-p', '--no-session-persistence', '--model', a.model, '--output-format', 'json',
                     '--permission-mode', 'acceptEdits' if a.mode == 'builder' else 'plan']
             transcript = None
             envelope = None

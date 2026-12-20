@@ -41,6 +41,12 @@ The builders and reviewers here are the deterministic fixture in
 "built" files hold a placeholder. Add `--keep` to keep the sandbox and look at the
 worktrees, logs and ledger it printed.
 
+Then watch it build a small real app: [examples/sample-app](examples/sample-app/README.md)
+takes a tip calculator through two dependent tickets, with operator-owned
+acceptance tests and three deliberate defects, and runs the finished app
+(`python scripts/sample_app_pilot.py --agents scripted`, or `--agents claude` for
+real builders and reviewers).
+
 ## Get started on your project
 
 [GETTING_STARTED.md](GETTING_STARTED.md) is the single path from here:

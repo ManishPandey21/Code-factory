@@ -1,0 +1,37 @@
+{
+  "id": "TIP-002",
+  "title": "Command line for the tip calculator",
+  "description": "Add a command line to the tipcalc package. In tipcalc/cli.py implement main(argv) -> int that takes exactly three arguments TOTAL TIP_PERCENT PEOPLE, calls tipcalc.core.split_bill (from TIP-001, already merged; do not edit core.py), prints 'Each person pays <amount>' to stdout (amount with two decimals, e.g. 'Each person pays 28.75') and returns 0. On invalid input (wrong argument count, non-numeric values, or a ValueError from split_bill) print a one-line error to stderr, print nothing to stdout and return 2. Add tipcalc/__main__.py so `python -m tipcalc 100 15 4` runs main(sys.argv[1:]) and exits with its return code. Write unittest tests in tests/test_cli.py (plain unittest, no pytest). Use only the standard library. Do not create or edit any other file.",
+  "acceptance": [
+    "main(['100', '15', '4']) prints 'Each person pays 28.75' and returns 0",
+    "Invalid input such as main(['100', '15', '0']) prints nothing to stdout, writes an error to stderr and returns 2",
+    "python -m tipcalc 60 20 3 prints 'Each person pays 24.00' and exits 0"
+  ],
+  "paths": [
+    "tipcalc/cli.py",
+    "tipcalc/__main__.py",
+    "tests/test_cli.py"
+  ],
+  "depends_on": ["TIP-001"],
+  "role": "backend",
+  "spec": {
+    "ui": {
+      "impact": "New command line interface: python -m tipcalc TOTAL TIP_PERCENT PEOPLE",
+      "acceptance": [
+        "Output is exactly one line on success and one error line on stderr on failure"
+      ]
+    },
+    "api": {
+      "impact": "New function tipcalc.cli.main(argv) -> int",
+      "acceptance": [
+        "main returns 0 on success and 2 on invalid input"
+      ]
+    },
+    "data": {
+      "not_applicable": "No persisted data or schema."
+    },
+    "cross_cutting": {
+      "not_applicable": "Reuses the core module's validation; no new dependencies."
+    }
+  }
+}
