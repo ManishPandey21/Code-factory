@@ -15,8 +15,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     # The suite runs real git worktrees and agent fixtures. With the goal, planner and
     # knowledge tests a slow Windows runner needs ~58 min (3473 s measured), so 60 min
-    # cancelled green runs; 35 min did before that.
-    timeout-minutes: 90
+    # cancelled green runs; 35 min did before that. Passing Windows jobs now take 72-77 min,
+    # and 90 min cancelled three runs that were still passing tests, so allow 120.
+    timeout-minutes: 120
     env:
       PYTHONUTF8: '1'
     steps:
