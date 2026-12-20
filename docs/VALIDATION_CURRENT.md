@@ -11,7 +11,10 @@ Local environment: Linux, Python 3.13.18, Git 2.43.0. Head `5ff9566` on the Phas
 | Console: `npm run typecheck` | Passed (no errors) |
 | Console: `npm run build` | Passed; 8 routes built |
 | `python3 scripts/checksums.py --check` | OK: `SHA256SUMS` matches 243 tracked files (before this commit's regeneration) |
-| CI on 5ff9566 (3 OS × Python 3.10/3.14, console, checksums) | pending — filled in when the run completes |
+| CI on 5ff9566, push event: Ubuntu 3.10 / 3.14 | Passed: 611 tests each (21 and 20 min) |
+| CI on 5ff9566, push event: macOS 3.10 / 3.14 | Passed: 611 tests each (47 min each) |
+| CI on 5ff9566, push event: Windows 3.10 / 3.14 | Passed: 611 tests each, 80 skipped (POSIX-only fixtures) (74 and 64 min) |
+| CI on 5ff9566: `console` and `checksums` jobs | Passed (push and pull_request events) |
 
 The local run covers Python 3.13 on Linux only. Windows, macOS and Python 3.10/3.14 are covered only by the CI row above.
 The audit remediation this validates is recorded in [AUDIT_2026_12_20.md](AUDIT_2026_12_20.md).
