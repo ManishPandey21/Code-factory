@@ -22,7 +22,7 @@ FACTORY = Path(__file__).resolve().with_name('factory.py')
 # Steps that start agents (builders, reviewers, the planner). They draw on the agent-step budget.
 AGENT_STEPS = ('run', 'repair', 'plan')
 # BLOCKED errors that describe a situation a person must look at, not a retryable failure.
-INSPECT_FIRST = ('publication', 'recovered stale task')
+INSPECT_FIRST = ('publication', 'recovered stale task', 'merge ancestry lost')
 
 
 def review_findings(ticket):
@@ -370,6 +370,14 @@ class Autopilot:
             if rnd > self.max_rounds:
                 stop = f'round budget used ({self.max_rounds})'
                 break
+            if self.execute:
+                # Record manual merges (and lost ones) first, so the plan never acts on a merged
+                # candidate and a final merge with nothing waiting is still written down.
+                code = self.step(rnd, memory, {'action': 'reconcile', 'ticket': None, 'key': 'reconcile',
+                                               'args': ['--execute']})
+                if code != 0:
+                    stop = 'reconcile refused by the controller; see journal'
+                    break
             tickets = self.tickets()
             actions, escalations = plan_round(tickets, memory, attempt_limit=self.attempt_limit,
                                               can_repair=self.can_repair, publish=self.publish,

@@ -212,7 +212,7 @@ def memory_command(args, repo, home, c):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest='action', required=True)
-    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue', 'autopilot', 'inbox', 'policy-approve', 'ledger-verify', 'memory'):
+    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue', 'autopilot', 'inbox', 'policy-approve', 'ledger-verify', 'memory', 'reconcile'):
         p = subs.add_parser(name)
         p.add_argument('--repo', required=True)
         if name == 'init':
@@ -226,7 +226,7 @@ def main(argv=None):
         if name in ('hold', 'release'):
             p.add_argument('--hold-version', type=int, required=True)
             p.add_argument('--reason', required=True)
-        if name in ('run', 'publish', 'repair', 'intake', 'link-issue', 'autopilot', 'policy-approve'):
+        if name in ('run', 'publish', 'repair', 'intake', 'link-issue', 'autopilot', 'policy-approve', 'reconcile'):
             p.add_argument('--execute', action='store_true')
         if name == 'autopilot':
             p.add_argument('--publish', action='store_true',
@@ -404,6 +404,84 @@ def context_command(args, home, repo=None):
             record(con, args.ticket, row['state'], {'action': 'context_breaker_reset', 'reviewer': args.reviewer.strip()})
     print(json.dumps({'ticket': args.ticket, 'breaker': 'closed', 'reviewer': args.reviewer.strip()}))
     return 0
+
+
+ANCESTRY_LOST = 'Merge ancestry lost; reconcile before retry'
+RESTORABLE = ('BLOCKED', 'AWAITING_HUMAN', 'READY')
+
+
+def merged_from(con, ticket_id):
+    """The state a ticket had when ancestry last recorded it MERGED; None for a legacy event without it."""
+    for e in con.execute("SELECT details FROM events WHERE ticket_id=? AND state='MERGED' ORDER BY sequence DESC",
+                         (ticket_id,)):
+        details = json.loads(e['details'])
+        if details.get('action') == 'ancestry':
+            previous = details.get('previous')
+            return previous if previous in RESTORABLE else None
+    return None
+
+
+def reconcile_ancestry(con, repo: Path, base: str, rows: list, execute: bool) -> list[dict]:
+    """Recognize manual merges by exact candidate ancestry, and undo them when the base loses the head.
+
+    `rows` are updated in place. Each change is {'ticket', 'from', 'to', 'previous'}: on a merge `previous` is
+    the state being left; on lost ancestry it is the state recorded at the merge (None for a legacy ledger,
+    which restores BLOCKED rather than guess). Writes to the ledger only when `execute`."""
+    changes = []
+    for row in rows:
+        # A merged head is merged even if review had already blocked it.
+        # Do not rewrite an unmerged BLOCKED ticket back to READY.
+        if row['state'] not in ('READY', 'AWAITING_HUMAN', 'BLOCKED', 'MERGED') or not row['head_sha']:
+            continue
+        p = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', row['head_sha'], base], capture_output=True)
+        if p.returncode not in (0, 1):
+            raise FactoryError('Cannot verify dependency ancestry')
+        if p.returncode == 0 and row['state'] != 'MERGED':
+            previous, row['state'] = row['state'], 'MERGED'
+            changes.append({'ticket': row['id'], 'from': previous, 'to': 'MERGED', 'previous': previous})
+            if execute:
+                con.execute('UPDATE tickets SET state=?,updated=? WHERE id=?', ('MERGED', time.time(), row['id']))
+                record(con, row['id'], 'MERGED', {'action': 'ancestry', 'base': base, 'previous': previous})
+                assets_merged(con, repo, row)
+        elif p.returncode == 1 and row['state'] == 'MERGED':
+            previous = merged_from(con, row['id'])
+            restored = previous or 'BLOCKED'
+            row['state'] = restored
+            changes.append({'ticket': row['id'], 'from': 'MERGED', 'to': restored, 'previous': previous})
+            if not execute:
+                continue
+            details = {'action': 'ancestry', 'base': base, 'from': 'MERGED'}
+            if previous is None:
+                # Review, checks and head stay as they were; only the error says why it stopped.
+                row['error'] = details['error'] = ANCESTRY_LOST
+                con.execute('UPDATE tickets SET state=?,error=?,updated=? WHERE id=?',
+                            (restored, ANCESTRY_LOST, time.time(), row['id']))
+            else:
+                con.execute('UPDATE tickets SET state=?,updated=? WHERE id=?', (restored, time.time(), row['id']))
+            record(con, row['id'], restored, details)
+            set_asset_status(con, row['id'], 'candidate', head_sha=row['head_sha'])
+            if restored == 'BLOCKED':
+                # A blocked attempt is not a candidate; its rows must not read as merged knowledge either.
+                set_asset_status(con, row['id'], 'withdrawn', head_sha=row['head_sha'])
+    return changes
+
+
+def ticket_rows(con):
+    rows = [dict(r) for r in con.execute('SELECT * FROM tickets ORDER BY updated,id')]
+    from issue_intake import issue_link
+    for row in rows:
+        row.update(control(con, row['id']))
+        row['source_issue'] = issue_link(con, row['id'])
+    return rows
+
+
+def clean_base(repo, c, execute):
+    base = git(repo, 'rev-parse', c['base_ref'])
+    if git(repo, 'rev-parse', 'HEAD') != base or dirty(repo, allow_config=True):
+        raise FactoryError('Base checkout must be clean and HEAD must equal configured base_ref')
+    if execute:
+        require_committed_config(repo, c, base)
+    return base
 
 
 def dispatch_command(args, repo, home):
@@ -643,38 +721,19 @@ def dispatch_command(args, repo, home):
                 reply = add_ticket(con, c, t, idempotent=args.idempotent)
             print(json.dumps(reply))
             return 0
+        if args.action == 'reconcile':
+            base = clean_base(repo, c, args.execute)
+            with connect(home) as con:
+                changes = reconcile_ancestry(con, repo, base, ticket_rows(con), args.execute)
+            print(json.dumps({'dry_run': not args.execute, 'base': base, 'changes': changes}))
+            return 0
         if not 1 <= args.limit <= 2:
             raise FactoryError('limit must be 1 or 2')
-        base = git(repo, 'rev-parse', c['base_ref'])
-        if git(repo, 'rev-parse', 'HEAD') != base or dirty(repo, allow_config=True):
-            raise FactoryError('Base checkout must be clean and HEAD must equal configured base_ref')
-        if args.execute:
-            require_committed_config(repo, c, base)
+        base = clean_base(repo, c, args.execute)
         with connect(home) as con:
             # Manual merges are recognized only by exact candidate ancestry.
-            rows = [dict(r) for r in con.execute('SELECT * FROM tickets ORDER BY updated,id')]
-            for row in rows:
-                row.update(control(con, row['id']))
-                from issue_intake import issue_link
-                row['source_issue'] = issue_link(con, row['id'])
-                # A merged head is merged even if review had already blocked it.
-                # Do not rewrite an unmerged BLOCKED ticket back to READY.
-                if row['state'] in ('READY', 'AWAITING_HUMAN', 'BLOCKED', 'MERGED') and row['head_sha']:
-                    p = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', row['head_sha'], base], capture_output=True)
-                    if p.returncode not in (0, 1):
-                        raise FactoryError('Cannot verify dependency ancestry')
-                    if p.returncode == 0 and row['state'] != 'MERGED':
-                        row['state'] = 'MERGED'
-                        if args.execute:
-                            con.execute('UPDATE tickets SET state=?,updated=? WHERE id=?', ('MERGED', time.time(), row['id']))
-                            record(con, row['id'], 'MERGED', {'action': 'ancestry', 'base': base})
-                            assets_merged(con, repo, row)
-                    elif p.returncode == 1 and row['state'] == 'MERGED':
-                        row['state'] = 'READY'
-                        if args.execute:
-                            con.execute('UPDATE tickets SET state=?,updated=? WHERE id=?', ('READY', time.time(), row['id']))
-                            record(con, row['id'], 'READY', {'action': 'ancestry', 'base': base})
-                            set_asset_status(con, row['id'], 'candidate', head_sha=row['head_sha'])
+            rows = ticket_rows(con)
+            reconcile_ancestry(con, repo, base, rows, args.execute)
         if any(r['state'] in ('RUNNING', 'REVIEWING') for r in rows):
             raise FactoryError('Stale running tasks require explicit recover before another run')
         # Fail before any agent is paid for, not after the builder has finished.

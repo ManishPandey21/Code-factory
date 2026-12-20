@@ -124,6 +124,31 @@ class AutopilotIntegration(unittest.TestCase):
         stop = self.pilot('--execute')[-1]
         self.assertEqual(stop['states'], {'A': 'MERGED', 'B': 'READY'})
 
+    def test_final_merge_with_nothing_waiting_is_recorded(self):
+        self.add('A')
+        self.pilot('--execute')
+        self.assertEqual(self.states()['A']['state'], 'READY')
+        self.git('merge', '--ff-only', '-q', self.states()['A']['head_sha'])
+        self.pilot()
+        self.assertEqual(self.states()['A']['state'], 'READY')  # a preview writes nothing
+        events = self.pilot('--execute', '--publish')
+        stop = events[-1]
+        self.assertTrue(stop['reason'].startswith('quiescent'), stop)
+        self.assertEqual(stop['states'], {'A': 'MERGED'})
+        self.assertNotIn('A', [i.get('ticket') for i in stop['inbox']])
+        planned = [a for e in events if e['event'] == 'plan' for a in e['actions']]
+        self.assertNotIn('publish A', planned)
+        steps = [e for e in events if e['event'] == 'step' and e['action'] == 'reconcile']
+        self.assertEqual(steps[0]['returncode'], 0)
+        self.assertLess(events.index(steps[0]), next(i for i, e in enumerate(events) if e['event'] == 'plan'))
+
+    def test_reconcile_refusal_stops_the_round(self):
+        self.add('A')
+        (self.repo / 'dirty').write_text('x', encoding='utf-8')
+        stop = self.pilot('--execute', code=3)[-1]
+        self.assertIn('reconcile refused', stop['reason'])
+        self.assertEqual(self.builds(), 0)
+
     def test_failure_loop_escalates_after_one_automatic_retry(self):
         self.add('A', title='REJECT')
         stop = self.pilot('--execute')[-1]

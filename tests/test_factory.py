@@ -176,6 +176,78 @@ class FactoryTests(unittest.TestCase):
         # Rewind only this throwaway fixture to exercise a changed dispatch base.
         self.git('reset','--hard',initial)
         self.assertEqual(json.loads(self.cli('run').stdout)['selected'],[])
+    def ancestry_events(self,ticket):
+        import sqlite3
+        con=sqlite3.connect(self.repo/'.git/infra-factory/ledger.sqlite3')
+        try:
+            rows=con.execute('SELECT state,details FROM events WHERE ticket_id=? ORDER BY sequence',(ticket,)).fetchall()
+        finally:
+            con.close()
+        return [(state,json.loads(d)) for state,d in rows if json.loads(d).get('action')=='ancestry']
+    def merge_then_lose(self,ticket):
+        initial=self.git('rev-parse','HEAD')
+        self.git('merge','--ff-only','-q',self.states()[ticket]['head_sha']);self.cli('run','--execute')
+        self.assertEqual(self.states()[ticket]['state'],'MERGED')
+        # Rewind only this throwaway fixture: the merged head leaves the base.
+        self.git('reset','--hard','-q',initial)
+        self.cli('run','--execute')
+        return self.states()[ticket]
+    def test_lost_ancestry_restores_blocked_review(self):
+        self.add('A',title='REJECT');self.cli('run','--execute',code=1)
+        before=self.states()['A']
+        self.assertEqual((before['state'],before['review_json']['verdict']),('BLOCKED','CHANGES_REQUIRED'))
+        after=self.merge_then_lose('A')
+        self.assertEqual(after['state'],'BLOCKED')
+        self.assertEqual(after['review_json'],before['review_json'])
+        self.assertEqual((after['error'],after['head_sha'],after['attempts']),(before['error'],before['head_sha'],before['attempts']))
+        merged=[d for state,d in self.ancestry_events('A') if state=='MERGED']
+        self.assertEqual(merged[-1]['previous'],'BLOCKED')
+        self.assertEqual(self.ancestry_events('A')[-1][0],'BLOCKED')
+        self.cli('ledger-verify')
+    def test_lost_ancestry_keeps_human_gate(self):
+        import test_assurance
+        test_assurance.AssuranceTests.configure(self)
+        self.add('A');self.cli('run','--execute')
+        before=self.states()['A']
+        self.assertEqual(before['state'],'AWAITING_HUMAN')
+        after=self.merge_then_lose('A')
+        self.assertEqual(after['state'],'AWAITING_HUMAN')
+        self.assertEqual((after['review_json'],after['head_sha']),(before['review_json'],before['head_sha']))
+        self.assertNotIn('human_approval',after['review_json'])
+        self.cli('ledger-verify')
+    def test_lost_ancestry_legacy_event_blocks(self):
+        sys.path.insert(0,str(ROOT))
+        import autopilot
+        from records import connect, record
+        self.add('A');self.cli('run','--execute')
+        self.assertEqual(self.states()['A']['state'],'READY')
+        # A ledger written before ancestry events carried the prior state.
+        with connect(self.repo/'.git/infra-factory') as con:
+            con.execute("UPDATE tickets SET state='MERGED' WHERE id='A'")
+            record(con,'A','MERGED',{'action':'ancestry','base':self.git('rev-parse','HEAD')})
+        self.cli('run','--execute')
+        row=self.states()['A']
+        self.assertEqual(row['state'],'BLOCKED')
+        self.assertTrue(row['error'].startswith('Merge ancestry lost; reconcile before retry'),row['error'])
+        self.assertTrue(row['error'].lower().startswith(autopilot.INSPECT_FIRST))
+        self.cli('ledger-verify')
+    def test_reconcile_previews_then_records_under_the_config_gate(self):
+        self.add('A');self.cli('run','--execute')
+        head=self.states()['A']['head_sha']
+        self.git('merge','--ff-only','-q',head)
+        preview=json.loads(self.cli('reconcile').stdout)
+        self.assertTrue(preview['dry_run'])
+        self.assertEqual(preview['changes'],[{'ticket':'A','from':'READY','to':'MERGED','previous':'READY'}])
+        self.assertEqual(self.states()['A']['state'],'READY')
+        self.git('rm','-q','--cached','.infra-factory/config.json');self.git('commit','-qm','drop config')
+        p=self.cli('reconcile','--execute',code=2)
+        self.assertIn('not committed',p.stderr)
+        self.assertEqual(self.states()['A']['state'],'READY')
+        self.commit()
+        done=json.loads(self.cli('reconcile','--execute').stdout)
+        self.assertEqual(done['changes'],preview['changes'])
+        self.assertEqual(self.states()['A']['state'],'MERGED')
+        self.assertEqual(json.loads(self.cli('reconcile','--execute').stdout)['changes'],[])
     def test_uncommitted_config_cannot_lower_human_levels(self):
         import test_assurance
         test_assurance.AssuranceTests.configure(self)

@@ -16,16 +16,23 @@ python factory.py inbox --repo /path/to/project                 # what needs a p
 
 ## What it does each round
 
-1. Reads `status`.
-2. **Publishes** READY candidates without a PR (only with `--publish`; draft only).
-3. **Repairs** a BLOCKED candidate whose recorded review says `CHANGES_REQUIRED`,
+1. **Reconciles** merges (only with `--execute`): `factory.py reconcile --execute`
+   records every candidate whose exact head is now in the base as MERGED, and puts
+   back any MERGED ticket whose head left the base (see
+   [recovery](RECOVERY.md#merges-recognized-by-ancestry)). It runs first, so a merge
+   you made with nothing else waiting is still recorded, and a merged candidate is
+   never published. A refusal (dirty base, uncommitted configuration) stops the round.
+   The preview writes nothing.
+2. Reads `status`.
+3. **Publishes** READY candidates without a PR (only with `--publish`; draft only).
+4. **Repairs** a BLOCKED candidate whose recorded review says `CHANGES_REQUIRED`,
    when `repair_policy` is configured. One repair per exact candidate head.
-4. **Retries** any other BLOCKED ticket once per distinct failure.
-5. **Runs** whatever `run` would select (dependencies merged, no path overlap,
+5. **Retries** any other BLOCKED ticket once per distinct failure.
+6. **Runs** whatever `run` would select (dependencies merged, no path overlap,
    at most `max_parallel`).
-6. **Plans**: runs the planner once for each OPEN goal whose records changed since
+7. **Plans**: runs the planner once for each OPEN goal whose records changed since
    its last run (see [Goals and the planner](#goals-and-the-planner)).
-7. Repeats until a round changes nothing (`quiescent`), or a budget stops it.
+8. Repeats until a round changes nothing (`quiescent`), or a budget stops it.
 
 Every step is an ordinary `factory.py` subcommand in a child process, so the
 coordinator lock, attempt budget, holds, evidence revalidation and ledger events
@@ -40,7 +47,8 @@ apply exactly as if you had typed it. The autopilot holds only `autopilot.lock`.
 - Edit configuration, checks, review/risk policy, or its own budgets.
 - Retry a failure it has already retried: identical failures (after removing
   SHAs, paths and numbers) are escalated, like ARTEX's fail-loop detector.
-- Retry errors that say to inspect first (partial publication, recovered stale work).
+- Retry errors that say to inspect first (partial publication, recovered stale work,
+  lost merge ancestry).
 - Spend beyond the attempt budget shared by `retry`/`repair` (at most three attempts).
 - Approve or reject a planner proposal, or close, reopen, replan or abandon a goal. Only
   `factory.py proposal approve|reject` and `factory.py goal close|reopen|replan|abandon`,
@@ -179,12 +187,12 @@ policy invalidates every earlier candidate, so it cannot be widened retroactivel
 Builders cannot edit it (`.infra-factory` is protected).
 
 Only the committed policy counts. Every `--execute` operation (`run`, `approve`,
-`publish`, `repair`, `policy-approve`, `autopilot`) refuses unless
+`publish`, `repair`, `policy-approve`, `reconcile`, `autopilot`) refuses unless
 `.infra-factory/config.json` is committed at the base and equal to the active
 configuration (compared as parsed JSON, so line endings and key order do not matter).
 An untracked config, as `init` leaves it, or a local edit never approves anything, and
 autopilot does not attempt `policy-approve` while the committed configuration differs.
-Before you commit, `init`, `status`, `inbox` and the `run` preview work. Previews of an
+Before you commit, `init`, `status`, `inbox` and the `run` and `reconcile` previews work. Previews of an
 existing candidate (`publish`, `repair` and `policy-approve` without `--execute`) are
 refused too until the configuration is committed, because they verify the candidate. `plan`, `intake`
 and `link-issue` only create or link tickets and are not gated. A declined candidate
