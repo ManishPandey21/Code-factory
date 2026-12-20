@@ -68,9 +68,136 @@ class PlanTests(unittest.TestCase):
         self.assertIn('already attempted', esc['A'])
 
     def test_publish_is_opt_in_and_precedes_agent_work(self):
-        tickets = [ticket('A', 'BLOCKED', error='e'), ticket('B', 'READY', head_sha='d' * 40)]
+        tickets = [ticket('A', 'BLOCKED', error='e'), ticket('B', 'READY', head_sha='d' * 40, verification_current=True)]
         self.assertEqual([a['action'] for a in self.plan(tickets)[0]], ['retry'])
         self.assertEqual([a['action'] for a in self.plan(tickets, publish=True)[0]], ['publish', 'retry'])
+
+    def test_stale_candidate_is_not_published_or_recommended(self):
+        stale = 'Base changed or is dirty; fresh review/checks required'
+        b = ticket('B', 'READY', head_sha='d' * 40, base_sha='1' * 40, current_base='e' * 40,
+                   verification_current=False, verification_error=stale)
+        actions, esc = self.plan([b], publish=True)
+        self.assertEqual([a['action'] + ' ' + a['ticket'] for a in actions], ['refresh B'])
+        self.assertEqual(actions[0]['args'], ['--ticket', 'B'])
+        self.assertEqual(esc, {})
+        item = inbox([b], esc)[0]
+        self.assertTrue(item['need'].startswith('rebuild'), item)
+        self.assertEqual(item['detail'], stale)
+        self.assertIn('factory.py refresh --ticket B', item['command'])
+        # A stale risk gate is rebuilt too, never signed off under the standing policy.
+        a = ticket('A', 'AWAITING_HUMAN', head_sha='a' * 40, base_sha='1' * 40, current_base='e' * 40,
+                   verification_current=False, verification_error=stale, review_json={'risk': {'digest': 'x'}})
+        actions, _ = self.plan([a], policy_approve=True)
+        self.assertEqual([x['action'] for x in actions], ['refresh'])
+        self.assertTrue(inbox([a], {})[0]['need'].startswith('rebuild'))
+        # One refresh per ticket and base: a failed one, or a rebuild (new head) stale again on the same base,
+        # goes to a person instead of looping.
+        actions, _ = self.plan([b], publish=True)
+        self.assertEqual(actions[0]['key'], 'refresh:B:' + 'e' * 40)
+        memory = {'attempted': {'refresh:B:' + 'e' * 40: 'factory: Base checkout must be clean'}}
+        actions, esc = self.plan([b], memory, publish=True)
+        self.assertEqual(actions, [])
+        self.assertIn('automatic refresh failed', esc['B'])
+        memory = {'attempted': {'refresh:B:' + 'e' * 40: 'ok'}}
+        actions, esc = self.plan([dict(b, head_sha='9' * 40)], memory, publish=True)
+        self.assertEqual(actions, [])
+        self.assertIn('already refreshed once on this base', esc['B'])
+        # A new base is a new chance.
+        actions, _ = self.plan([dict(b, current_base='7' * 40)], memory, publish=True)
+        self.assertEqual([x['action'] for x in actions], ['refresh'])
+
+    def test_config_gate_or_unrecorded_merge_is_not_stale(self):
+        from runtime import BASE_GATE, CONFIG_GATE, UNRECORDED_MERGE
+        for error in (CONFIG_GATE[0] + ' at ' + 'f' * 40 + '; commit it', CONFIG_GATE[1] + ' at HEAD; commit it',
+                      BASE_GATE):
+            for state in ('READY', 'AWAITING_HUMAN'):
+                b = ticket('B', state, head_sha='d' * 40, base_sha='1' * 40, current_base='e' * 40,
+                           verification_current=False, verification_error=error, review_json={'risk': {'digest': 'x'}})
+                self.assertEqual(self.plan([b], publish=True, policy_approve=True), ([], {}))
+                item = inbox([b], {})[0]
+                self.assertEqual(item['need'], 'fix the base checkout or commit/revert the configuration')
+                self.assertEqual(item['detail'], error)
+                self.assertNotIn('publish', item['command'])
+                self.assertNotIn('approve', item['command'])
+                self.assertNotIn('refresh', item['command'])
+        b = ticket('B', 'READY', head_sha='d' * 40, verification_current=False,
+                   verification_error=UNRECORDED_MERGE + '; run factory.py reconcile --execute')
+        self.assertEqual(self.plan([b], publish=True), ([], {}))
+        item = inbox([b], {})[0]
+        self.assertEqual(item['need'], 'record merge')
+        self.assertIn('reconcile --execute', item['command'])
+
+    def test_stale_on_an_unchanged_base_escalates_without_refresh(self):
+        # Only a moved base is not the builder's failure (D2): a dirty worktree or edited evidence on the
+        # base the candidate was built on goes to a person, never to a rebuild that spends an attempt.
+        error = 'Candidate changed or is dirty'
+        for state in ('READY', 'AWAITING_HUMAN'):
+            b = ticket('B', state, head_sha='d' * 40, base_sha='e' * 40, current_base='e' * 40, attempts=3,
+                       verification_current=False, verification_error=error, review_json={'risk': {'digest': 'x'}})
+            actions, esc = self.plan([b], publish=True, policy_approve=True)
+            self.assertEqual(actions, [])
+            self.assertIn(error, esc['B'])
+            item = inbox([b], esc)[0]
+            self.assertEqual(item['need'], 'diagnose')
+            self.assertIn('factory.py refresh --ticket B', item['command'])
+            self.assertIn('reject --ticket B --expect-head ' + 'd' * 40 + ' --reason', item['command'])
+            self.assertNotIn('retry', item['command'])
+
+    def test_every_need_names_a_command_the_cli_accepts(self):
+        import re
+        from runtime import BASE_GATE, CONFIG_GATE, UNRECORDED_MERGE
+        accepts = {'retry': {'BLOCKED'}, 'refresh': {'READY', 'AWAITING_HUMAN'},
+                   'reject': {'PENDING', 'BLOCKED', 'READY', 'AWAITING_HUMAN'}, 'approve': {'AWAITING_HUMAN'},
+                   'publish': {'READY'}, 'recover': {'RUNNING', 'REVIEWING'}}
+        head, moved, base = 'd' * 40, '1' * 40, 'e' * 40
+        risk = {'risk': {'digest': 'x'}}
+
+        def cand(tid, state, error=None, **extra):
+            fields = {'head_sha': head, 'base_sha': moved, 'current_base': base, 'review_json': risk,
+                      'verification_current': error is None, 'verification_error': error, **extra}
+            return ticket(tid, state, **fields)
+        tickets = [
+            ticket('A1', 'BLOCKED', error='Check failed: exit 4', head_sha=head),
+            ticket('A2', 'BLOCKED', attempts=3, error='x', head_sha=head),
+            ticket('A3', 'RUNNING'),
+            ticket('A4', 'BLOCKED', error='x', hold_reason='paused', hold_version=1),
+            cand('B1', 'READY', 'Base changed or is dirty'),
+            cand('B2', 'AWAITING_HUMAN', 'Base changed or is dirty'),
+            cand('B3', 'READY', 'Candidate changed or is dirty', base_sha=base),
+            cand('B4', 'AWAITING_HUMAN', 'Candidate changed or is dirty', base_sha=base),
+            cand('B5', 'READY', UNRECORDED_MERGE + '; run factory.py reconcile --execute to record it'),
+            cand('C1', 'READY', CONFIG_GATE[0] + ' at HEAD'), cand('C2', 'AWAITING_HUMAN', CONFIG_GATE[1] + ' at HEAD'),
+            cand('C3', 'READY', BASE_GATE),
+            cand('D1', 'AWAITING_HUMAN'), cand('D2', 'READY'), cand('D3', 'READY', pr_url='https://x/pull/1'),
+            cand('D4', 'READY', repaired=True),
+        ]
+        # A refresh that failed, and one already spent on this base, for candidates whose base moved.
+        memory = {'attempted': {'refresh:B1:' + base: 'factory: refused', 'refresh:B2:' + base: 'ok'},
+                  'fingerprints': {'A1': [fingerprint('Check failed: exit 4')]}}
+        _, esc = self.plan(tickets, memory)
+        items = inbox(tickets, esc)
+        self.assertEqual({i['ticket'] for i in items}, {t['id'] for t in tickets})
+        for item in items:
+            row = next(t for t in tickets if t['id'] == item['ticket'])
+            verbs = set(re.findall(r'\b(retry|refresh|reject|approve|publish|recover)\b', item['command'] or ''))
+            for verb in verbs:
+                self.assertIn(row['state'], accepts[verb], (item['need'], item['command']))
+            if item['need'] == 'release hold':
+                self.assertIn('release --ticket A4', item['command'])
+        needs = {i['ticket']: i['need'] for i in items}
+        self.assertEqual(needs['B3'], 'diagnose')
+        self.assertEqual(needs['C3'], 'fix the base checkout or commit/revert the configuration')
+
+    def test_config_gate_messages_carry_the_prefixes(self):
+        import tempfile, subprocess
+        from runtime import CONFIG_GATE, FactoryError, require_committed_config
+        with tempfile.TemporaryDirectory() as tmp:
+            git = ['git', '-C', tmp, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+            subprocess.check_call(git[:3] + ['init', '-q'])
+            subprocess.check_call(git + ['commit', '-q', '--allow-empty', '-m', 'empty'])
+            with self.assertRaises(FactoryError) as caught:
+                require_committed_config(Path(tmp), {'x': 1})
+            self.assertTrue(str(caught.exception).startswith(CONFIG_GATE[0]))
 
     def test_repaired_candidate_is_not_published_automatically(self):
         t = ticket('A', 'READY', head_sha='e' * 40, repaired=True)
@@ -123,6 +250,150 @@ class AutopilotIntegration(unittest.TestCase):
         self.git('merge', '--ff-only', '-q', self.states()['A']['head_sha'])
         stop = self.pilot('--execute')[-1]
         self.assertEqual(stop['states'], {'A': 'MERGED', 'B': 'READY'})
+
+    def test_final_merge_with_nothing_waiting_is_recorded(self):
+        self.add('A')
+        self.pilot('--execute')
+        self.assertEqual(self.states()['A']['state'], 'READY')
+        self.git('merge', '--ff-only', '-q', self.states()['A']['head_sha'])
+        self.pilot()
+        self.assertEqual(self.states()['A']['state'], 'READY')  # a preview writes nothing
+        events = self.pilot('--execute', '--publish')
+        stop = events[-1]
+        self.assertTrue(stop['reason'].startswith('quiescent'), stop)
+        self.assertEqual(stop['states'], {'A': 'MERGED'})
+        self.assertNotIn('A', [i.get('ticket') for i in stop['inbox']])
+        planned = [a for e in events if e['event'] == 'plan' for a in e['actions']]
+        self.assertNotIn('publish A', planned)
+        steps = [e for e in events if e['event'] == 'step' and e['action'] == 'reconcile']
+        self.assertEqual(steps[0]['returncode'], 0)
+        self.assertLess(events.index(steps[0]), next(i for i, e in enumerate(events) if e['event'] == 'plan'))
+
+    def test_inbox_after_sibling_merge_asks_for_rebuild(self):
+        self.add('A'); self.add('B')
+        stop = self.pilot('--execute')[-1]
+        self.assertEqual(stop['states'], {'A': 'READY', 'B': 'READY'})
+        self.git('merge', '--no-ff', '-q', '-m', 'merge A', self.states()['A']['head_sha'])
+        old = self.states()['B']
+        self.assertFalse(old['verification_current'])
+        self.assertTrue(old['verification_error'].startswith('Base changed'), old['verification_error'])
+        listed = {i['ticket']: i for i in json.loads(self.cli('inbox').stdout)['inbox']}
+        self.assertEqual(listed['A']['need'], 'record merge')  # not yet reconciled: never "rebuild A"
+        self.assertTrue(listed['B']['need'].startswith('rebuild'), listed['B'])
+        preview = self.pilot('--publish')[0]['actions']
+        self.assertNotIn('publish B', preview)
+        self.assertNotIn('refresh A', preview)
+        events = self.pilot('--execute', '--publish')
+        stop = events[-1]
+        self.assertTrue(stop['reason'].startswith('quiescent'), stop)
+        self.assertEqual(stop['states'], {'A': 'MERGED', 'B': 'READY'})
+        row = self.states()['B']
+        self.assertTrue(row['verification_current'], row['verification_error'])
+        self.assertEqual(row['base_sha'], self.git('rev-parse', 'HEAD'))
+        self.assertNotEqual(row['head_sha'], old['head_sha'])
+        self.assertEqual(row['attempts'], old['attempts'])  # a refresh spends no attempt
+        steps = [(e['action'], e['ticket']) for e in events if e['event'] == 'step']
+        self.assertLess(steps.index(('refresh', 'B')), steps.index(('run', 'B')))
+        if ('publish', 'B') in steps:  # only the rebuilt, current candidate may be published
+            self.assertLess(steps.index(('run', 'B')), steps.index(('publish', 'B')))
+        ledger = json.loads(self.cli('events', '--limit', '500').stdout)
+        self.assertFalse(ledger['has_more'])
+        b_events = [e for e in ledger['events'] if e['ticket'] == 'B']
+        self.assertNotIn('BLOCKED', [e['state'] for e in b_events])
+        refresh = [e for e in b_events if e['action'] == 'refresh']
+        self.assertEqual([(e['state'], e['reason']) for e in refresh], [('PENDING', old['verification_error'])])
+        self.cli('ledger-verify')
+
+    def test_stale_on_the_same_base_escalates_without_refresh(self):
+        self.add('B')
+        self.pilot('--execute')
+        stray = Path(self.states()['B']['worktree']) / 'stray.txt'
+        stray.write_text('x', encoding='utf-8')  # the base does not move: only the retained worktree changed
+        row = self.states()['B']
+        self.assertTrue(row['verification_error'].startswith('Candidate changed'), row['verification_error'])
+        self.assertNotIn('refresh B', self.pilot()[0]['actions'])
+        events = self.pilot('--execute')
+        steps = [(e['action'], e['ticket']) for e in events if e['event'] == 'step']
+        self.assertNotIn(('refresh', 'B'), steps)
+        after = self.states()['B']
+        self.assertEqual((after['state'], after['attempts'], after['head_sha']), ('READY', 1, row['head_sha']))
+        item = next(i for i in events[-1]['inbox'] if i.get('ticket') == 'B')
+        self.assertEqual(item['need'], 'diagnose')
+        self.assertIn('Candidate changed', item['detail'])
+        self.assertIn('factory.py refresh --ticket B', item['command'])
+        self.assertNotIn('retry', item['command'])
+        stray.unlink()  # the operator fixes the cause; the candidate verifies again
+        self.assertTrue(self.states()['B']['verification_current'])
+
+    def assert_setup_need(self, tid, prefix):
+        import control_plane_api as api
+        from runtime import locations
+        row = self.states()[tid]
+        self.assertFalse(row['verification_current'])
+        self.assertTrue(row['verification_error'].startswith(prefix), row['verification_error'])
+        plan = self.pilot('--publish')[0]['actions']
+        self.assertNotIn('refresh ' + tid, plan)
+        self.assertNotIn('publish ' + tid, plan)
+        listed = {i['ticket']: i for i in json.loads(self.cli('inbox').stdout)['inbox']}
+        self.assertEqual(listed[tid]['need'], 'fix the base checkout or commit/revert the configuration')
+        home = locations(self.repo)[1]
+        commands = api.ticket_detail(home, self.repo, tid)['commands']
+        for name in ('refresh', 'publish', 'approve'):
+            self.assertNotIn(name, commands)
+        item = {i['ticket']: i for i in api.queue(home, self.repo)['items']}[tid]
+        self.assertNotEqual(item['category'], 'Rebuild')
+        self.assertEqual(item['category'], 'Fix base or config')
+
+    def test_dirty_base_or_moved_checkout_is_not_called_stale(self):
+        from runtime import BASE_GATE
+        self.add('B')
+        self.pilot('--execute')
+        self.assertTrue(self.states()['B']['verification_current'])
+        (self.repo / 'notes.txt').write_text('x', encoding='utf-8')  # an untracked editor file in the base
+        self.assert_setup_need('B', BASE_GATE)
+        (self.repo / 'notes.txt').unlink()
+        self.assertTrue(self.states()['B']['verification_current'])
+        self.git('checkout', '-q', '-b', 'side')  # HEAD no longer at base_ref
+        self.git('commit', '-q', '--allow-empty', '-m', 'side')
+        self.assert_setup_need('B', BASE_GATE)
+        self.git('checkout', '-q', '-')
+        self.assertTrue(self.states()['B']['verification_current'])
+
+    def test_uncommitted_config_is_not_called_stale(self):
+        from runtime import CONFIG_GATE
+        self.add('B')
+        self.pilot('--execute')
+        self.git('rm', '-q', '--cached', '.infra-factory/config.json'); self.git('commit', '-qm', 'drop config')
+        self.assert_setup_need('B', CONFIG_GATE[0])
+
+    def test_local_config_edit_is_not_called_stale(self):
+        import control_plane_api as api
+        from runtime import CONFIG_GATE, locations
+        self.add('B')
+        self.pilot('--execute')
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        c['timeout_seconds'] = 11
+        self.cfg.write_text(json.dumps(c), encoding='utf-8')  # edited, not committed
+        row = self.states()['B']
+        self.assertFalse(row['verification_current'])
+        self.assertTrue(row['verification_error'].startswith(CONFIG_GATE[1]), row['verification_error'])
+        plan = self.pilot('--publish')[0]['actions']
+        self.assertNotIn('refresh B', plan)
+        self.assertNotIn('publish B', plan)
+        listed = {i['ticket']: i for i in json.loads(self.cli('inbox').stdout)['inbox']}
+        self.assertFalse(listed['B']['need'].startswith('rebuild'), listed['B'])
+        home = locations(self.repo)[1]
+        self.assertNotIn('refresh', api.ticket_detail(home, self.repo, 'B')['commands'])
+        need = {i['ticket']: i['need'] for i in api.queue(home, self.repo)['items']}['B']
+        self.assertFalse(need.startswith('rebuild'), need)
+        self.assert_setup_need('B', CONFIG_GATE[1])
+
+    def test_reconcile_refusal_stops_the_round(self):
+        self.add('A')
+        (self.repo / 'dirty').write_text('x', encoding='utf-8')
+        stop = self.pilot('--execute', code=3)[-1]
+        self.assertIn('reconcile refused', stop['reason'])
+        self.assertEqual(self.builds(), 0)
 
     def test_failure_loop_escalates_after_one_automatic_retry(self):
         self.add('A', title='REJECT')

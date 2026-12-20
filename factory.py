@@ -19,11 +19,11 @@ from skill_inventory import helper_prompt
 from egm import validate_handoff
 from verification_policy import validate_policy
 
-from runtime import ACTIVE, CLI_SLOTS, COMPLEXITIES, FactoryError, GIT_LOCK, MAX_ATTEMPTS, STOP, TransientError, VERIFY_LOCK, alive, assert_committed_scope, attempt_limit, changed_entries, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, kill_tree, locations, lock, overlap, protected, require_committed_config, reserved, run_agent, scoped, within
-from records import add_ticket, connect, inherited_attempts, initialize_db, record, reject_dependency_cycle, update, validate_ticket
+from runtime import ACTIVE, CLI_SLOTS, COMPLEXITIES, UNRECORDED_MERGE, FactoryError, GIT_LOCK, MAX_ATTEMPTS, STOP, TransientError, VERIFY_LOCK, alive, assert_committed_scope, attempt_limit, changed_entries, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, kill_tree, locations, lock, overlap, protected, require_clean_base, require_committed_config, reserved, run_agent, scoped, within
+from records import add_ticket, connect, inherited_attempts, initialize_db, record, refreshed, reject_dependency_cycle, update, validate_ticket
 from dispatch import builder_key, execute_ticket, reviewer_spec_for, routing_evidence, select_tickets, strict_routing
 from knowledge import assets_merged, set_asset_status
-from evidence import MANIFESTS, TEST_DIRS, acceptance_items, check_evidence_files, cold_checks, guard_verification_inputs, refuse_links, sha_file, toolchain_identity, validate_review_evidence, verification_sensitive, verify_candidate
+from evidence import MANIFESTS, TEST_DIRS, acceptance_items, candidate_currency, check_evidence_files, cold_checks, guard_verification_inputs, refuse_links, sha_file, toolchain_identity, validate_review_evidence, verification_sensitive, verify_candidate
 
 
 def publish(repo, home, c, ticket_id, execute):
@@ -212,21 +212,25 @@ def memory_command(args, repo, home, c):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest='action', required=True)
-    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue', 'autopilot', 'inbox', 'policy-approve', 'ledger-verify', 'memory'):
+    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue', 'autopilot', 'inbox', 'policy-approve', 'ledger-verify', 'memory', 'reconcile', 'refresh'):
         p = subs.add_parser(name)
         p.add_argument('--repo', required=True)
         if name == 'init':
             p.add_argument('--apply', action='store_true')
-        if name in ('add', 'recover', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'intake', 'link-issue', 'policy-approve'):
+        if name in ('add', 'recover', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'intake', 'link-issue', 'policy-approve', 'refresh'):
             p.add_argument('--ticket', required=True)
         if name in ('intake', 'link-issue'):
             p.add_argument('--issue', required=True, help='Canonical GitHub Issue URL')
         if name == 'add':
             p.add_argument('--idempotent', action='store_true')
+            p.add_argument('--over-limit', action='store_true',
+                           help="add past the goal's max_tickets; needs --reviewer and --note, recorded in the ledger")
+            p.add_argument('--reviewer')
+            p.add_argument('--note')
         if name in ('hold', 'release'):
             p.add_argument('--hold-version', type=int, required=True)
             p.add_argument('--reason', required=True)
-        if name in ('run', 'publish', 'repair', 'intake', 'link-issue', 'autopilot', 'policy-approve'):
+        if name in ('run', 'publish', 'repair', 'intake', 'link-issue', 'autopilot', 'policy-approve', 'reconcile'):
             p.add_argument('--execute', action='store_true')
         if name == 'autopilot':
             p.add_argument('--publish', action='store_true',
@@ -406,6 +410,151 @@ def context_command(args, home, repo=None):
     return 0
 
 
+ANCESTRY_LOST = 'Merge ancestry lost; reconcile before retry'
+RESTORABLE = ('BLOCKED', 'AWAITING_HUMAN', 'READY')
+
+
+def merged_from(con, ticket_id):
+    """The state a ticket had when ancestry last recorded it MERGED; None for a legacy event without it."""
+    for e in con.execute("SELECT details FROM events WHERE ticket_id=? AND state='MERGED' ORDER BY sequence DESC",
+                         (ticket_id,)):
+        details = json.loads(e['details'])
+        if isinstance(details, dict) and details.get('action') == 'ancestry':
+            previous = details.get('previous')
+            return previous if previous in RESTORABLE else None
+    return None
+
+
+def reconcile_ancestry(con, repo: Path, base: str, rows: list, execute: bool) -> list[dict]:
+    """Recognize manual merges by exact candidate ancestry, and undo them when the base loses the head.
+
+    `rows` are updated in place. Each change is {'ticket', 'from', 'to', 'previous'}: on a merge `previous` is
+    the state being left; on lost ancestry it is the state recorded at the merge (None for a legacy ledger,
+    which restores BLOCKED rather than guess). Writes to the ledger only when `execute`."""
+    changes = []
+    for row in rows:
+        # A merged head is merged even if review had already blocked it.
+        # Do not rewrite an unmerged BLOCKED ticket back to READY.
+        if row['state'] not in ('READY', 'AWAITING_HUMAN', 'BLOCKED', 'MERGED') or not row['head_sha']:
+            continue
+        p = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', row['head_sha'], base], capture_output=True)
+        if p.returncode not in (0, 1):
+            raise FactoryError('Cannot verify dependency ancestry')
+        if p.returncode == 0 and row['state'] != 'MERGED':
+            previous, row['state'] = row['state'], 'MERGED'
+            changes.append({'ticket': row['id'], 'from': previous, 'to': 'MERGED', 'previous': previous})
+            if execute:
+                con.execute('UPDATE tickets SET state=?,updated=? WHERE id=?', ('MERGED', time.time(), row['id']))
+                record(con, row['id'], 'MERGED', {'action': 'ancestry', 'base': base, 'previous': previous})
+                assets_merged(con, repo, row)
+        elif p.returncode == 1 and row['state'] == 'MERGED':
+            previous = merged_from(con, row['id'])
+            restored = previous or 'BLOCKED'
+            row['state'] = restored
+            changes.append({'ticket': row['id'], 'from': 'MERGED', 'to': restored, 'previous': previous})
+            if not execute:
+                continue
+            details = {'action': 'ancestry', 'base': base, 'from': 'MERGED'}
+            if previous is None:
+                # Review, checks and head stay as they were; only the error says why it stopped.
+                row['error'] = details['error'] = ANCESTRY_LOST
+                con.execute('UPDATE tickets SET state=?,error=?,updated=? WHERE id=?',
+                            (restored, ANCESTRY_LOST, time.time(), row['id']))
+            else:
+                con.execute('UPDATE tickets SET state=?,updated=? WHERE id=?', (restored, time.time(), row['id']))
+            record(con, row['id'], restored, details)
+            # Like any move to BLOCKED, the head's rows stay candidates: only a new attempt or a reject
+            # withdraws them, and a later merge of the same head promotes them again.
+            set_asset_status(con, row['id'], 'candidate', head_sha=row['head_sha'])
+    return changes
+
+
+REFRESH_REFUSALS = {
+    'PENDING': 'it has no candidate yet; run builds it',
+    'RUNNING': 'it is in flight; wait for it, or recover it if its process is gone',
+    'REVIEWING': 'it is in flight; wait for it, or recover it if its process is gone',
+    'BLOCKED': 'use retry once you have diagnosed the error',
+    'MERGED': 'its candidate is already merged into the base',
+    'REJECTED': 'add a superseding ticket instead',
+}
+
+
+def refresh(repo, home, c, ticket_id):
+    """Move a stale, unmerged READY/AWAITING_HUMAN candidate without a draft PR back to PENDING (finding 03, D2).
+
+    The caller holds the coordinator lock. The rebuild spends no attempt only when the base moved
+    (records.refreshed); otherwise it spends one and is refused at the limit. Refused while the configuration
+    is not committed, so a config refusal is never mistaken for stale evidence."""
+    base = clean_base(repo, c, True)
+    with connect(home) as con:
+        require_unheld(con, ticket_id)
+        row = con.execute('SELECT * FROM tickets WHERE id=?', (ticket_id,)).fetchone()
+    if row is None:
+        raise FactoryError('Unknown ticket: ' + ticket_id)
+    state, head = row['state'], row['head_sha']
+    if state not in ('READY', 'AWAITING_HUMAN'):
+        raise FactoryError(f'Refresh applies only to READY or AWAITING_HUMAN candidates; {ticket_id} is {state}: '
+                           + REFRESH_REFUSALS.get(state, 'nothing to refresh'))
+    if row['pr_url']:
+        # A rebuilt head belongs to no open PR, and a merge of the old draft could then never be recorded.
+        # Closing the PR does not clear pr_url, so name the two ways out that work.
+        raise FactoryError(f'{ticket_id} has a draft PR ({row["pr_url"]}); refresh would orphan it. If you merge it, '
+                           f'reconcile --execute records the merge; otherwise close it, then '
+                           f'reject --ticket {ticket_id} --expect-head {head or "none"} --reason TEXT and add a superseding ticket')
+    if head:
+        merged = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', head, base],
+                                capture_output=True, timeout=60).returncode
+        if merged == 0:
+            raise FactoryError(UNRECORDED_MERGE + '; run factory.py reconcile --execute to record it')
+        if merged != 1:
+            raise FactoryError('Cannot verify candidate ancestry')
+    current, reason = candidate_currency(repo, c, dict(row))
+    if current:
+        raise FactoryError('Candidate evidence is still current on base ' + base + '; publish or approve it '
+                           'instead of rebuilding (status shows verification_current)')
+
+    def unchanged(con):
+        now = con.execute('SELECT state, head_sha FROM tickets WHERE id=?', (ticket_id,)).fetchone()
+        if now is None or (now['state'], now['head_sha']) != (state, head):
+            raise FactoryError('The ticket changed while refreshing; check status and try again')
+
+    # Only a moved base makes the rebuild free; any other cause (a touched worktree, edited evidence)
+    # spends an attempt like a retry, so refreshing cannot bypass the attempt budget. At the limit it is
+    # refused here, as retry is: a PENDING ticket at the limit would make every later run --execute refuse.
+    free = row['base_sha'] != base
+    if not free and row['attempts'] >= attempt_limit(c):
+        raise FactoryError('Maximum attempt budget reached; a replacement inherits this history. Reject it '
+                           f'(reject --ticket {ticket_id} --expect-head {head or "none"} --reason "..."), '
+                           'then add a superseding ticket')
+    # As a new attempt starts: the stale candidate's head, review, checks and handoff no longer describe it.
+    # Branch, worktree and evidence files stay on disk; the event keeps the head that was dropped.
+    update(home, ticket_id, 'PENDING', guard=unchanged, head_sha=None, review_json=None, checks_json=None,
+           handoff_json=None, error=None,
+           details={'action': 'refresh', 'reason': reason, 'from': state, 'head': head, 'base': base,
+                    'free': free})
+    note = ('the base moved since this candidate was built, so its rebuild spends no attempt' if free else
+            'the base has not moved, so the rebuild spends an attempt like a retry')
+    print(json.dumps({'id': ticket_id, 'state': 'PENDING', 'reason': reason, 'free': free, 'note': note,
+                      'attempts_used': row['attempts'], 'maximum_attempts': attempt_limit(c)}))
+    return 0
+
+
+def ticket_rows(con):
+    rows = [dict(r) for r in con.execute('SELECT * FROM tickets ORDER BY updated,id')]
+    from issue_intake import issue_link
+    for row in rows:
+        row.update(control(con, row['id']))
+        row['source_issue'] = issue_link(con, row['id'])
+    return rows
+
+
+def clean_base(repo, c, execute):
+    base = require_clean_base(repo, c)
+    if execute:
+        require_committed_config(repo, c, base)
+    return base
+
+
 def dispatch_command(args, repo, home):
     git(repo, 'rev-parse', '--verify', 'HEAD')
     cfg = repo / '.infra-factory/config.json'
@@ -462,6 +611,10 @@ def dispatch_command(args, repo, home):
             raise
         c, config_error = None, str(exc)
     if args.action == 'status':
+        try:
+            current_base = git(repo, 'rev-parse', c['base_ref']) if c is not None else None
+        except (FactoryError, OSError, KeyError):
+            current_base = None
         with connect(home) as con:
             rows = [dict(r) for r in con.execute('SELECT * FROM tickets ORDER BY updated,id')]
             for row in rows:
@@ -471,17 +624,13 @@ def dispatch_command(args, repo, home):
                 row['publication_held'] = row['hold_reason'] is not None
         for row in rows:
             row['ticket'] = json.loads(row['ticket'])
-            row['verification_current'] = False
+            # verification_error says why the evidence is not current (None when it is, or not checked).
+            row['verification_current'], row['verification_error'] = False, None
             if row['state'] in ('READY', 'AWAITING_HUMAN') and c is not None:
-                try:
-                    snapshot = dict(row, ticket=json.dumps(row['ticket']))
-                    verify_candidate(repo, c, snapshot, require_approval=row['state'] == 'READY')
-                    row['verification_current'] = True
-                except (AssertionError, FactoryError, OSError, KeyError, ValueError, TypeError):
-                    pass
+                row['verification_current'], row['verification_error'] = candidate_currency(repo, c, row)
             if row['review_json']:
                 row['review_json'] = json.loads(row['review_json'])
-        print(json.dumps({'tickets': rows, 'coordinator_locked': (home / 'coordinator.lock').exists(),
+        print(json.dumps({'tickets': rows, 'base': current_base, 'coordinator_locked': (home / 'coordinator.lock').exists(),
                           'configuration_error': config_error}, indent=2))
         return 0
     if args.action == 'proposal':
@@ -618,6 +767,8 @@ def dispatch_command(args, repo, home):
                 record(con, args.ticket, 'PENDING', {'action': 'retry', 'attempts_used': row['attempts']})
             print(json.dumps({'id': args.ticket, 'state': 'PENDING', 'attempts_used': row['attempts'], 'maximum_attempts': attempt_limit(c)}))
             return 0
+        if args.action == 'refresh':
+            return refresh(repo, home, c, args.ticket)
         if args.action == 'publish':
             with connect(home) as con:
                 require_unheld(con, args.ticket)
@@ -639,42 +790,32 @@ def dispatch_command(args, repo, home):
         if args.action == 'add':
             t = validate_ticket(json.loads(Path(args.ticket).read_text(encoding='utf-8')))
             validate_handoff(repo, t, required=c.get('workflow') == 'egm')
+            override = None
+            if args.over_limit:
+                if t.get('goal') is None:
+                    raise FactoryError('--over-limit applies only to goal tickets')
+                if not (args.reviewer or '').strip() or not (args.note or '').strip():
+                    raise FactoryError('--over-limit needs a nonempty --reviewer and --note')
+                override = {'reviewer': args.reviewer.strip(), 'note': args.note.strip()}
+            elif args.reviewer or args.note:
+                raise FactoryError('--reviewer and --note on add are only for --over-limit')
             with connect(home) as con:
-                reply = add_ticket(con, c, t, idempotent=args.idempotent)
+                reply = add_ticket(con, c, t, idempotent=args.idempotent, override=override)
             print(json.dumps(reply))
+            return 0
+        if args.action == 'reconcile':
+            base = clean_base(repo, c, args.execute)
+            with connect(home) as con:
+                changes = reconcile_ancestry(con, repo, base, ticket_rows(con), args.execute)
+            print(json.dumps({'dry_run': not args.execute, 'base': base, 'changes': changes}))
             return 0
         if not 1 <= args.limit <= 2:
             raise FactoryError('limit must be 1 or 2')
-        base = git(repo, 'rev-parse', c['base_ref'])
-        if git(repo, 'rev-parse', 'HEAD') != base or dirty(repo, allow_config=True):
-            raise FactoryError('Base checkout must be clean and HEAD must equal configured base_ref')
-        if args.execute:
-            require_committed_config(repo, c, base)
+        base = clean_base(repo, c, args.execute)
         with connect(home) as con:
             # Manual merges are recognized only by exact candidate ancestry.
-            rows = [dict(r) for r in con.execute('SELECT * FROM tickets ORDER BY updated,id')]
-            for row in rows:
-                row.update(control(con, row['id']))
-                from issue_intake import issue_link
-                row['source_issue'] = issue_link(con, row['id'])
-                # A merged head is merged even if review had already blocked it.
-                # Do not rewrite an unmerged BLOCKED ticket back to READY.
-                if row['state'] in ('READY', 'AWAITING_HUMAN', 'BLOCKED', 'MERGED') and row['head_sha']:
-                    p = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', row['head_sha'], base], capture_output=True)
-                    if p.returncode not in (0, 1):
-                        raise FactoryError('Cannot verify dependency ancestry')
-                    if p.returncode == 0 and row['state'] != 'MERGED':
-                        row['state'] = 'MERGED'
-                        if args.execute:
-                            con.execute('UPDATE tickets SET state=?,updated=? WHERE id=?', ('MERGED', time.time(), row['id']))
-                            record(con, row['id'], 'MERGED', {'action': 'ancestry', 'base': base})
-                            assets_merged(con, repo, row)
-                    elif p.returncode == 1 and row['state'] == 'MERGED':
-                        row['state'] = 'READY'
-                        if args.execute:
-                            con.execute('UPDATE tickets SET state=?,updated=? WHERE id=?', ('READY', time.time(), row['id']))
-                            record(con, row['id'], 'READY', {'action': 'ancestry', 'base': base})
-                            set_asset_status(con, row['id'], 'candidate', head_sha=row['head_sha'])
+            rows = ticket_rows(con)
+            reconcile_ancestry(con, repo, base, rows, args.execute)
         if any(r['state'] in ('RUNNING', 'REVIEWING') for r in rows):
             raise FactoryError('Stale running tasks require explicit recover before another run')
         # Fail before any agent is paid for, not after the builder has finished.
@@ -686,9 +827,11 @@ def dispatch_command(args, repo, home):
             return 0
         if not isinstance(c.get('checks'), list) or not c['checks']:
             raise FactoryError('Configure at least one check argv; missing checks are never green')
+        with connect(home) as con:
+            free = {t['id'] for t in selected if refreshed(con, t['id'])}
         for ticket in selected:
             attempts = next(r['attempts'] for r in rows if r['id'] == ticket['id'])
-            if attempts >= attempt_limit(c):
+            if attempts >= attempt_limit(c) and ticket['id'] not in free:
                 raise FactoryError('Maximum attempt budget reached for ' + ticket['id'])
             validate_handoff(repo, ticket, required=c.get('workflow') == 'egm')
             validate_policy(c, ticket)

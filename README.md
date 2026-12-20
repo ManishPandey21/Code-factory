@@ -61,7 +61,7 @@ autopilot, configuration, audits) is indexed in [docs/](docs/README.md).
   run, review repair and bounded retries, then stops at one `inbox` of human
   decisions. It never merges, and it approves a risk gate only under a standing
   `approval_policy` committed in `.infra-factory/config.json`. `run`, `approve`,
-  `publish`, `repair`, `policy-approve` and `autopilot` refuse to execute on an
+  `publish`, `repair`, `policy-approve`, `reconcile`, `refresh` and `autopilot` refuse to execute on an
   uncommitted or locally edited configuration (planning, intake and issue linking only
   create or link tickets; every approval path is gated). Goals and a read-only planner propose
   tickets that wait for `proposal approve`/`reject`. See [autopilot](docs/AUTOPILOT.md)

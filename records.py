@@ -192,8 +192,31 @@ def update(home, ticket_id, state, repair_request=None, details=None, guard=None
 
 
 
-def add_ticket(con, c, t, idempotent=False):
-    """Insert a validated ticket and audit event in the caller's transaction."""
+def refreshed(con, ticket_id):
+    """True while the ticket waits to rebuild a candidate `refresh` withdrew because the base moved; that
+    rebuild spends no attempt. A refresh on an unchanged base (`free` false, or missing in an older event)
+    spends one as usual. Only events recorded while it stayed PENDING (holds, releases, notes) may follow."""
+    for e in con.execute('SELECT state, details FROM events WHERE ticket_id=? ORDER BY sequence DESC', (ticket_id,)):
+        try:
+            details = json.loads(e['details'])
+        except ValueError:
+            details = None
+        if isinstance(details, dict) and details.get('action') == 'refresh':
+            return e['state'] == 'PENDING' and details.get('free') is True
+        if e['state'] != 'PENDING':
+            return False
+    return False
+
+
+# What a person can do when the goal limit refuses `add`; other callers pass their own (limit_hint).
+OVER_LIMIT_HINT = 'add it with --over-limit --reviewer NAME --note TEXT'
+MANUAL_ADD = '`factory.py add --over-limit --reviewer NAME --note TEXT`'
+
+
+def add_ticket(con, c, t, idempotent=False, reservation=None, override=None, limit_hint=OVER_LIMIT_HINT):
+    """Insert a validated ticket and audit event in the caller's transaction.
+
+    `limit_hint` ends the refusal when the goal is at max_tickets: the remedy open to that caller."""
     existing = con.execute('SELECT * FROM tickets WHERE id=?', (t['id'],)).fetchone()
     if existing:
         if not idempotent:
@@ -208,12 +231,20 @@ def add_ticket(con, c, t, idempotent=False):
     if t.get('goal') is not None:
         from goals import require_open_goal_covering
         require_open_goal_covering(con, t['goal'], t['paths'])
+        if override is None:
+            from goals import get_goal, goal_load
+            limit = json.loads(get_goal(con, t['goal'])['goal_json']).get('max_tickets', 8)
+            if goal_load(con, t['goal'], reservation) >= limit:
+                raise FactoryError(f'max_tickets {limit} reached for goal {t["goal"]} (tickets plus pending proposals); '
+                                   + limit_hint)
     reject_dependency_cycle(con, t)
     inherited = inherited_attempts(con, t)
     con.execute('INSERT INTO tickets(id,ticket,state,updated,attempts) VALUES(?,?,?,?,?)',
                 (t['id'], json.dumps(t), 'PENDING', time.time(), inherited))
-    record(con, t['id'], 'PENDING', {'action': 'add', 'supersedes': t.get('supersedes', []),
-                                     'inherited_attempts': inherited})
+    details = {'action': 'add', 'supersedes': t.get('supersedes', []), 'inherited_attempts': inherited}
+    if override is not None and t.get('goal') is not None:
+        details['override'] = {'reviewer': override['reviewer'], 'note': override['note']}
+    record(con, t['id'], 'PENDING', details)
     for old in t.get('supersedes', []):
         con.execute("UPDATE tickets SET state='REJECTED',error=?,updated=? WHERE id=?",
                     ('Superseded by ' + t['id'] + '; history kept', time.time(), old))

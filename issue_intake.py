@@ -9,7 +9,7 @@ import re
 import subprocess
 
 from egm import validate_handoff
-from records import add_ticket, connect, record, validate_ticket
+from records import MANUAL_ADD, add_ticket, connect, record, validate_ticket
 from runtime import FactoryError, config_hash, git
 from ticket_controls import require_unheld
 
@@ -115,7 +115,8 @@ def intake(repo, home, c, args):
         # Preview executes exactly the validation/transaction path and rolls it
         # back, including table creation and events. No durable writes survive.
         con.execute('SAVEPOINT issue_intake')
-        reply = add_ticket(con, c, ticket, idempotent=True) if ticket else {'id': args.ticket}
+        hint = f'add the ticket by hand with {MANUAL_ADD}, then link it with link-issue'
+        reply = add_ticket(con, c, ticket, idempotent=True, limit_hint=hint) if ticket else {'id': args.ticket}
         replayed = link_issue(con, reply['id'], snapshot)
         reply.update(dry_run=not args.execute, source_issue=snapshot, link_replayed=replayed)
         if not args.execute:

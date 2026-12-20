@@ -63,6 +63,23 @@ def require_open_goal_covering(con, goal_id, paths):
         raise FactoryError(f'Ticket paths fall outside the paths of goal {goal_id}')
 
 
+def goal_load(con, goal_id, exclude_proposal=None):
+    """What counts against max_tickets: every ticket of the goal, whatever its state (merged and rejected
+    ones included), plus its PROPOSED proposals, except `exclude_proposal` (the one being approved)."""
+    count = 0
+    for row in con.execute('SELECT ticket FROM tickets'):
+        try:
+            t = json.loads(row['ticket'])
+        except ValueError:
+            continue
+        if isinstance(t, dict) and t.get('goal') == goal_id:
+            count += 1
+    if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='proposals'").fetchone():
+        count += con.execute("SELECT COUNT(*) FROM proposals WHERE goal_id=? AND state='PROPOSED' AND id IS NOT ?",
+                             (goal_id, exclude_proposal)).fetchone()[0]
+    return count
+
+
 def add_goal(con, g):
     if con.execute('SELECT 1 FROM goals WHERE id=?', (g['id'],)).fetchone():
         raise FactoryError(f'Goal already exists: {g["id"]}')

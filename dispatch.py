@@ -19,7 +19,7 @@ from handoff import read_handoff
 from knowledge import record_assets
 
 from runtime import FactoryError, PromptTooLong, GIT_LOCK, lock, VERIFY_LOCK, assert_committed_scope, attempt_limit, config, config_hash, diff_paths, dirty, git, overlap, reserved, run_agent, scoped, worktree_root
-from records import connect, record, update
+from records import connect, record, refreshed, update
 from evidence import check_evidence_files, cold_checks, guard_verification_inputs, sha_file, toolchain_identity, validate_review_evidence
 
 
@@ -142,6 +142,7 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
     tools_before = toolchain_identity(c)
     with connect(home) as con:
         previous = dict(con.execute('SELECT * FROM tickets WHERE id=?', (tid,)).fetchone())
+        free = refreshed(con, tid)  # rebuilding a refreshed candidate on the new base spends no attempt
     stamp = str(time.time_ns())
     work = worktree_root(home) / (tid + '-' + stamp)
     review_work = worktree_root(home) / (tid + '-review-' + stamp)
@@ -149,11 +150,12 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
     logs.mkdir(parents=True)
     branch = 'infra-factory/' + tid + '-' + stamp
     try:
-        if previous['attempts'] >= attempt_limit(c):
+        if previous['attempts'] >= attempt_limit(c) and not free:
             raise FactoryError('Maximum attempt budget reached: ' + str(attempt_limit(c)))
         update(home, tid, 'RUNNING', repair_request=repair_request, branch=branch, worktree=str(work), base_sha=base,
                owner_pid=os.getpid(), owner_host=socket.gethostname(), error=None, config_hash=config_hash(c),
-               attempts=previous['attempts'] + 1, head_sha=None, review_json=None, checks_json=None, pr_url=None, handoff_json=None)
+               attempts=previous['attempts'] + (0 if free else 1), head_sha=None, review_json=None, checks_json=None, pr_url=None, handoff_json=None,
+               details={'refreshed': True} if free else None)
         with GIT_LOCK:
             git(repo, 'worktree', 'add', '-b', branch, str(work), base)
         builder_spec = c['commands'][builder_key(c, ticket)]

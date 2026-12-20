@@ -105,6 +105,24 @@ class IssueIntakeTests(unittest.TestCase):
             with self.assertRaises(RuntimeError): self.invoke(execute=True)
         self.assertNotIn('A', self.states()); self.assertEqual(self.event_count(), before)
 
+    def test_goal_limit_refusal_names_a_manual_add(self):
+        self.prepare()
+        goal = self.home / 'goal.json'
+        goal.write_text(json.dumps({'id': 'G', 'objective': 'x', 'acceptance': ['y'], 'paths': ['A.py', 'Z.py'],
+                                    'max_tickets': 1}), encoding='utf-8')
+        self.cli('goal', 'add', '--file', str(goal))
+        ticket = json.loads(self.ticket_path.read_text(encoding='utf-8'))
+        (self.home / 'Z.json').write_text(json.dumps({**ticket, 'id': 'Z', 'paths': ['Z.py'], 'goal': 'G'}), encoding='utf-8')
+        self.cli('add', '--ticket', str(self.home / 'Z.json'))
+        self.ticket_path.write_text(json.dumps({**ticket, 'goal': 'G'}), encoding='utf-8')
+        with patch('issue_intake.fetch_issue', return_value=copy.deepcopy(self.source)), \
+                self.assertRaises(FactoryError) as caught:
+            factory.main(['intake', '--repo', str(self.repo), '--ticket', str(self.ticket_path), '--issue', self.url])
+        self.assertIn('max_tickets 1 reached for goal G', str(caught.exception))
+        self.assertIn('`factory.py add --over-limit --reviewer NAME --note TEXT`', str(caught.exception))
+        self.assertNotIn('raise max_tickets', str(caught.exception))
+        self.assertNotIn('A', self.states())
+
     def test_link_is_exposed_in_publication_preview(self):
         self.prepare(); self.invoke(execute=True); self.cli('run', '--execute', '--limit', '1')
         # seed was inserted first; run again to produce A.

@@ -211,12 +211,15 @@ def _memory(home):
 CATEGORY = {'diagnose': 'Escalated failure', 'human risk review': 'Risk approval',
             'release hold': 'Held by operator', 'review and merge draft PR': 'Merge',
             'publish or merge': 'Publish or merge', 'review repaired candidate, then publish': 'Repaired code review',
+            'rebuild against current base': 'Rebuild', 'record merge': 'Record merge',
+            'fix the base checkout or commit/revert the configuration': 'Fix base or config',
             'approve plan': 'Plan approval', 'confirm goal complete': 'Confirm goal complete',
             'planner failed': 'Planner failure', 'planner unavailable': 'Planner failure',
             'context breaker open': 'Context breaker',
             'planner idle': 'Planner idle'}
 PRIORITY = {'Escalated failure': 'critical', 'Risk approval': 'high', 'Repaired code review': 'high',
             'Held by operator': 'medium', 'Publish or merge': 'normal', 'Merge': 'normal',
+            'Rebuild': 'normal', 'Record merge': 'normal', 'Fix base or config': 'high',
             'Plan approval': 'high', 'Confirm goal complete': 'normal', 'Planner failure': 'high',
             'Planner idle': 'normal', 'Context breaker': 'high'}
 
@@ -235,6 +238,8 @@ def queue(home, repo=None):
                 'SELECT 1 FROM repair_requests WHERE ticket_id=?', (row['id'],)).fetchone())
         planning = planning_items(con, _config(repo))
         context = inbox_items(con, c)
+    if repo is not None:
+        currency(repo, c, rows)
     memory = _memory(home)
     _, escalations = plan_round(rows, json.loads(json.dumps(memory)), attempt_limit=attempt_limit(c),
                                 can_repair=c.get('repair_policy') is not None, publish=False)
@@ -297,9 +302,13 @@ def commands(row, repo):
     """Exact CLI commands a person may run for this ticket ({reviewer}/{note}/{reason} are filled by the UI)."""
     base = ['python', 'factory.py']
     target = ['--repo', str(repo), '--ticket', row['id']]
+    from autopilot import setup_blocked, stale
     out = {}
+    # Both need verification_error from currency(): a candidate that no longer verifies is not approvable or
+    # publishable, and refresh only helps a stale one (not a base checkout or configuration problem).
+    unverifiable = stale(row) or setup_blocked(row)
     risk = (row['review_json'] or {}).get('risk') or {}
-    if row['state'] == 'AWAITING_HUMAN' and row['head_sha'] and risk.get('digest'):
+    if row['state'] == 'AWAITING_HUMAN' and row['head_sha'] and risk.get('digest') and not unverifiable:
         out['approve'] = base + ['approve', *target, '--head', row['head_sha'], '--risk-digest', risk['digest'],
                                  '--reviewer', '{reviewer}', '--note', '{note}']
     if row['state'] in ('PENDING', 'BLOCKED', 'READY', 'AWAITING_HUMAN'):
@@ -310,9 +319,27 @@ def commands(row, repo):
         out['release'] = base + ['release', *target, '--hold-version', str(row['hold_version']), '--reason', '{reason}']
     if row['state'] == 'BLOCKED':
         out['retry'] = base + ['retry', *target]
-    if row['state'] == 'READY' and not row['pr_url']:
+    if stale(row):
+        if row['hold_reason'] is None:  # refresh refuses a held ticket
+            out['refresh'] = base + ['refresh', *target]
+    elif row['state'] == 'READY' and not row['pr_url'] and not unverifiable:
         out['publish'] = base + ['publish', *target, '--execute']
     return out
+
+
+def currency(repo, c, rows):
+    """Add status' verification_current and verification_error to READY/AWAITING_HUMAN rows (read-only checks)."""
+    from evidence import candidate_currency
+    try:
+        base = _git(repo, 'rev-parse', c['base_ref']).strip() or None if c else None
+    except Exception:  # noqa: BLE001 - a missing base hides nothing recorded
+        base = None
+    for row in rows:
+        row['verification_current'], row['verification_error'], row['current_base'] = False, None, base
+        # A row with a draft PR is merged or closed through GitHub; nothing here depends on its currency,
+        # and verifying it on every poll only adds Git processes in the operator's checkout.
+        if c and row['state'] in ('READY', 'AWAITING_HUMAN') and not row.get('pr_url'):
+            row['verification_current'], row['verification_error'] = candidate_currency(repo, c, row)
 
 
 def _table(con, name):
@@ -452,6 +479,8 @@ def ticket_detail(home, repo, ticket_id):
             handoff = json.loads(row['handoff_json']) if row.get('handoff_json') else None
         except ValueError:
             handoff = None
+    if repo is not None:
+        currency(repo, _config(repo), [row])
     for e in events:  # keep the payload summary small; full review JSON is returned separately
         e['details'].pop('review_json', None)
     review = row['review_json'] or {}

@@ -196,6 +196,26 @@ def committed_config(repo, ref):
         raise FactoryError(f'Committed configuration at {ref} is not valid JSON; fix and commit {CONFIG_PATH}') from exc
 
 
+# How require_committed_config's refusals begin. A candidate refused only by this gate is not stale:
+# rebuilding it would not help, committing the configuration would (autopilot.stale).
+CONFIG_GATE = ('Configuration is not committed', 'Configuration differs from the committed one')
+# How require_clean_base refuses. Like the configuration gate it describes the base checkout, not the
+# candidate: cleaning the checkout fixes it, a rebuild would be refused by the same check.
+BASE_GATE = 'Base checkout must be clean and HEAD must equal configured base_ref'
+# Refusals that say the base checkout or configuration needs a person, never that a candidate is stale.
+SETUP_GATES = (*CONFIG_GATE, BASE_GATE)
+# status reports this when a candidate's head is already in the base but reconcile has not recorded it.
+UNRECORDED_MERGE = 'Candidate is merged into the base'
+
+
+def require_clean_base(repo, c):
+    """The base_ref commit, once HEAD is at it and the checkout is clean (an untracked config is allowed)."""
+    base = git(repo, 'rev-parse', c['base_ref'])
+    if git(repo, 'rev-parse', 'HEAD') != base or dirty(repo, allow_config=True):
+        raise FactoryError(BASE_GATE)
+    return base
+
+
 def require_committed_config(repo, c, ref='HEAD'):
     """Every --execute operation runs on the committed configuration only.
 
@@ -206,9 +226,9 @@ def require_committed_config(repo, c, ref='HEAD'):
     """
     committed = committed_config(repo, ref)
     if committed is None:
-        raise FactoryError(f'Configuration is not committed at {ref}; commit {CONFIG_PATH} before --execute')
+        raise FactoryError(f'{CONFIG_GATE[0]} at {ref}; commit {CONFIG_PATH} before --execute')
     if config_hash(committed) != config_hash(c):
-        raise FactoryError(f'Configuration differs from the committed one at {ref}; '
+        raise FactoryError(f'{CONFIG_GATE[1]} at {ref}; '
                            f'commit or revert {CONFIG_PATH} before --execute')
 
 
@@ -278,7 +298,10 @@ def assert_committed_scope(repo, ticket, base, head):
 
 def dirty(repo, allow_config=False):
     # Porcelain -z avoids ambiguity from spaces, quotes and newlines in filenames.
-    raw = subprocess.check_output(['git', '-C', str(repo), 'status', '--porcelain=v1', '-z', '--untracked-files=all'], timeout=60)
+    # Read-only: without optional locks, status never takes index.lock to refresh stat data, so a console
+    # poll cannot make the operator's own merge or commit in the base checkout fail.
+    raw = subprocess.check_output(['git', '-C', str(repo), 'status', '--porcelain=v1', '-z', '--untracked-files=all'],
+                                  timeout=60, env={**os.environ, 'GIT_OPTIONAL_LOCKS': '0'})
     fields = raw.decode(errors='surrogateescape', encoding='utf-8').split('\0')
     paths = []
     i = 0

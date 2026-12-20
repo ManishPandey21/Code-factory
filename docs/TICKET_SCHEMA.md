@@ -42,6 +42,7 @@ zero-based order is what `acceptance_tests` mappings refer to (see
 - Tickets with no unmerged dependency and no path overlap run together, up to `run --limit` (default 2, capped by `max_parallel` in config).
 - A ticket waits while its paths overlap another ticket in the batch, or a READY or AWAITING_HUMAN candidate that has not been merged or rejected.
 - A dependency counts as merged only when its exact candidate commit is an ancestor of the current base. Squash and rebase merges change identity: reconcile them with a new reviewed ticket, never by editing the ledger.
+- `reconcile --execute` (also run by `run --execute` and by every executed autopilot round) records a READY, AWAITING_HUMAN or BLOCKED ticket whose head is in the base as MERGED. Its ledger event is `{"action": "ancestry", "base": SHA, "previous": STATE}`, where `previous` is the state the ticket left. If the head later leaves the base, the ticket goes back to that state with its review, checks and head unchanged; an older event without `previous` puts it in BLOCKED instead (see [recovery](RECOVERY.md#merges-recognized-by-ancestry)).
 - The coordinator still has to judge semantic dependencies that paths cannot show (a shared migration, auth change or generated interface).
 
 ## Adding safely

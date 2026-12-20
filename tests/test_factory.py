@@ -176,6 +176,227 @@ class FactoryTests(unittest.TestCase):
         # Rewind only this throwaway fixture to exercise a changed dispatch base.
         self.git('reset','--hard',initial)
         self.assertEqual(json.loads(self.cli('run').stdout)['selected'],[])
+    def ancestry_events(self,ticket):
+        import sqlite3
+        con=sqlite3.connect(self.repo/'.git/infra-factory/ledger.sqlite3')
+        try:
+            rows=con.execute('SELECT state,details FROM events WHERE ticket_id=? ORDER BY sequence',(ticket,)).fetchall()
+        finally:
+            con.close()
+        return [(state,json.loads(d)) for state,d in rows if json.loads(d).get('action')=='ancestry']
+    def merge_then_lose(self,ticket):
+        initial=self.git('rev-parse','HEAD')
+        self.git('merge','--ff-only','-q',self.states()[ticket]['head_sha']);self.cli('run','--execute')
+        self.assertEqual(self.states()[ticket]['state'],'MERGED')
+        # Rewind only this throwaway fixture: the merged head leaves the base.
+        self.git('reset','--hard','-q',initial)
+        self.cli('run','--execute')
+        return self.states()[ticket]
+    def test_lost_ancestry_restores_blocked_review(self):
+        self.add('A',title='REJECT');self.cli('run','--execute',code=1)
+        before=self.states()['A']
+        self.assertEqual((before['state'],before['review_json']['verdict']),('BLOCKED','CHANGES_REQUIRED'))
+        after=self.merge_then_lose('A')
+        self.assertEqual(after['state'],'BLOCKED')
+        self.assertEqual(after['review_json'],before['review_json'])
+        self.assertEqual((after['error'],after['head_sha'],after['attempts']),(before['error'],before['head_sha'],before['attempts']))
+        merged=[d for state,d in self.ancestry_events('A') if state=='MERGED']
+        self.assertEqual(merged[-1]['previous'],'BLOCKED')
+        self.assertEqual(self.ancestry_events('A')[-1][0],'BLOCKED')
+        self.cli('ledger-verify')
+    def asset_statuses(self,ticket):
+        import sqlite3
+        con=sqlite3.connect(self.repo/'.git/infra-factory/ledger.sqlite3')
+        try:
+            return {r[0] for r in con.execute('SELECT status FROM assets WHERE ticket_id=?',(ticket,))}
+        finally:
+            con.close()
+    def test_blocked_merge_lost_and_merged_again_keeps_merged_assets(self):
+        initial=self.git('rev-parse','HEAD')
+        self.add('A',title='REJECT');self.cli('run','--execute',code=1)
+        head=self.states()['A']['head_sha']
+        self.git('merge','--ff-only','-q',head);self.cli('run','--execute')
+        self.assertEqual((self.states()['A']['state'],self.asset_statuses('A')),('MERGED',{'merged'}))
+        self.git('reset','--hard','-q',initial);self.cli('run','--execute')
+        # Like any other BLOCKED candidate: its rows stay candidates until a new attempt or a reject.
+        self.assertEqual((self.states()['A']['state'],self.asset_statuses('A')),('BLOCKED',{'candidate'}))
+        self.git('merge','--ff-only','-q',head);self.cli('run','--execute')
+        self.assertEqual((self.states()['A']['state'],self.asset_statuses('A')),('MERGED',{'merged'}))
+        self.cli('ledger-verify')
+    def test_lost_ancestry_keeps_human_gate(self):
+        import test_assurance
+        test_assurance.AssuranceTests.configure(self)
+        self.add('A');self.cli('run','--execute')
+        before=self.states()['A']
+        self.assertEqual(before['state'],'AWAITING_HUMAN')
+        after=self.merge_then_lose('A')
+        self.assertEqual(after['state'],'AWAITING_HUMAN')
+        self.assertEqual((after['review_json'],after['head_sha']),(before['review_json'],before['head_sha']))
+        self.assertNotIn('human_approval',after['review_json'])
+        self.cli('ledger-verify')
+    def test_lost_ancestry_legacy_event_blocks(self):
+        sys.path.insert(0,str(ROOT))
+        import autopilot
+        from records import connect, record
+        self.add('A');self.cli('run','--execute')
+        self.assertEqual(self.states()['A']['state'],'READY')
+        # A ledger written before ancestry events carried the prior state.
+        with connect(self.repo/'.git/infra-factory') as con:
+            con.execute("UPDATE tickets SET state='MERGED' WHERE id='A'")
+            record(con,'A','MERGED',{'action':'ancestry','base':self.git('rev-parse','HEAD')})
+        self.cli('run','--execute')
+        row=self.states()['A']
+        self.assertEqual(row['state'],'BLOCKED')
+        self.assertTrue(row['error'].startswith('Merge ancestry lost; reconcile before retry'),row['error'])
+        self.assertTrue(row['error'].lower().startswith(autopilot.INSPECT_FIRST))
+        self.cli('ledger-verify')
+    def test_reconcile_previews_then_records_under_the_config_gate(self):
+        self.add('A');self.cli('run','--execute')
+        head=self.states()['A']['head_sha']
+        self.git('merge','--ff-only','-q',head)
+        preview=json.loads(self.cli('reconcile').stdout)
+        self.assertTrue(preview['dry_run'])
+        self.assertEqual(preview['changes'],[{'ticket':'A','from':'READY','to':'MERGED','previous':'READY'}])
+        self.assertEqual(self.states()['A']['state'],'READY')
+        self.git('rm','-q','--cached','.infra-factory/config.json');self.git('commit','-qm','drop config')
+        p=self.cli('reconcile','--execute',code=2)
+        self.assertIn('not committed',p.stderr)
+        self.assertEqual(self.states()['A']['state'],'READY')
+        self.commit()
+        done=json.loads(self.cli('reconcile','--execute').stdout)
+        self.assertEqual(done['changes'],preview['changes'])
+        self.assertEqual(self.states()['A']['state'],'MERGED')
+        self.assertEqual(json.loads(self.cli('reconcile','--execute').stdout)['changes'],[])
+    def stale_sibling(self):
+        """A and B READY on one base; A merged by hand, so B's evidence no longer describes the base."""
+        self.add('A');self.add('B');self.cli('run','--execute')
+        self.git('merge','--no-ff','-q','-m','merge A',self.states()['A']['head_sha'])
+        self.cli('reconcile','--execute')
+        row=self.states()['B']
+        self.assertEqual((row['state'],row['verification_current']),('READY',False))
+        self.assertTrue(row['verification_error'].startswith('Base changed'),row['verification_error'])
+        return row
+    def test_refresh_refused_when_current(self):
+        self.add('A')
+        p=self.cli('refresh','--ticket','A',code=2)
+        self.assertIn('PENDING',p.stderr)
+        self.cli('run','--execute');row=self.states()['A']
+        self.assertTrue(row['verification_current']);self.assertIsNone(row['verification_error'])
+        p=self.cli('refresh','--ticket','A',code=2)
+        self.assertIn('still current',p.stderr)
+        self.assertEqual(self.states()['A']['state'],'READY')
+        self.git('merge','--ff-only','-q',row['head_sha'])
+        p=self.cli('refresh','--ticket','A',code=2)
+        self.assertIn('reconcile',p.stderr)
+        self.cli('reconcile','--execute')
+        self.assertEqual(self.states()['A']['state'],'MERGED')
+        p=self.cli('refresh','--ticket','A',code=2)
+        self.assertIn('MERGED',p.stderr)
+        self.cli('refresh','--ticket','UNKNOWN',code=2)
+    def test_refresh_keeps_attempts(self):
+        old=self.stale_sibling()
+        # Even a candidate that used the whole attempt budget may be rebuilt on the new base.
+        import sqlite3
+        ledger=sqlite3.connect(self.repo/'.git/infra-factory/ledger.sqlite3')
+        with ledger:
+            ledger.execute("UPDATE tickets SET attempts=3 WHERE id='B'")
+        ledger.close()
+        out=json.loads(self.cli('refresh','--ticket','B').stdout)
+        self.assertEqual((out['state'],out['attempts_used'],out['free']),('PENDING',3,True))
+        row=self.states()['B']
+        self.assertEqual((row['state'],row['attempts'],row['head_sha'],row['review_json'],row['pr_url']),('PENDING',3,None,None,None))
+        events=json.loads(self.cli('events','--limit','500').stdout)['events']
+        last=[e for e in events if e['ticket']=='B'][-1]
+        self.assertEqual((last['action'],last['state'],last['reason']),('refresh','PENDING',old['verification_error']))
+        self.cli('refresh','--ticket','B',code=2)  # PENDING: nothing to refresh
+        self.cli('run','--execute')
+        row=self.states()['B']
+        self.assertEqual((row['state'],row['attempts']),('READY',3))
+        self.assertTrue(row['verification_current'],row['verification_error'])
+        self.assertEqual(row['base_sha'],self.git('rev-parse','HEAD'))
+        self.cli('ledger-verify')
+    def test_refresh_on_an_unchanged_base_spends_an_attempt(self):
+        self.add('A');self.cli('run','--execute')
+        (Path(self.states()['A']['worktree'])/'stray.txt').write_text('x',encoding='utf-8')
+        row=self.states()['A']
+        self.assertTrue(row['verification_error'].startswith('Candidate changed'),row['verification_error'])
+        out=json.loads(self.cli('refresh','--ticket','A').stdout)
+        self.assertFalse(out['free'])
+        self.assertIn('spends an attempt',out['note'])
+        events=json.loads(self.cli('events','--limit','500').stdout)['events']
+        self.assertEqual([e['action'] for e in events if e['ticket']=='A'][-1],'refresh')
+        self.cli('run','--execute')
+        row=self.states()['A']
+        self.assertEqual((row['state'],row['attempts']),('READY',2))
+        # At the attempt limit the rebuild is refused as usual.
+        import sqlite3
+        ledger=sqlite3.connect(self.repo/'.git/infra-factory/ledger.sqlite3')
+        with ledger:
+            ledger.execute("UPDATE tickets SET attempts=3 WHERE id='A'")
+        ledger.close()
+        (Path(row['worktree'])/'stray.txt').write_text('x',encoding='utf-8')
+        # At the attempt limit a rebuild that would not be free is refused up front, like retry, so the
+        # ticket never sits PENDING at the limit where every later run --execute would refuse.
+        p=self.cli('refresh','--ticket','A',code=2)
+        self.assertIn('Maximum attempt budget reached; a replacement inherits this history',p.stderr)
+        self.assertIn('reject',p.stderr)
+        self.assertEqual((self.states()['A']['state'],self.states()['A']['attempts']),('READY',3))
+        self.cli('run','--execute')  # nothing is wedged
+    def test_refresh_refused_while_a_draft_pr_is_open(self):
+        self.stale_sibling()
+        import sqlite3
+        url='https://github.com/Owner/Project/pull/7'
+        ledger=sqlite3.connect(self.repo/'.git/infra-factory/ledger.sqlite3')
+        with ledger:
+            ledger.execute("UPDATE tickets SET pr_url=? WHERE id='B'",(url,))
+        ledger.close()
+        p=self.cli('refresh','--ticket','B',code=2)
+        self.assertIn(url,p.stderr)
+        # A closed PR never clears pr_url, so "close it, then refresh" would loop; name what works.
+        self.assertNotIn('then refresh',p.stderr)
+        self.assertIn('reconcile --execute',p.stderr)
+        self.assertIn('reject --ticket B --expect-head',p.stderr)
+        row=self.states()['B']
+        self.assertEqual((row['state'],row['pr_url']),('READY',url))
+    def test_refresh_event_records_base_and_free_only(self):
+        self.stale_sibling()
+        self.cli('refresh','--ticket','B')
+        import sqlite3
+        ledger=sqlite3.connect(self.repo/'.git/infra-factory/ledger.sqlite3')
+        try:
+            last=json.loads(ledger.execute("SELECT details FROM events WHERE ticket_id='B' ORDER BY sequence DESC").fetchone()[0])
+        finally:
+            ledger.close()
+        self.assertEqual(last['action'],'refresh')
+        self.assertEqual(last['base'],self.git('rev-parse','HEAD'))
+        self.assertIs(last['free'],True)
+        self.assertNotIn('superseded_pr',last)
+    def test_merged_from_ignores_non_object_details(self):
+        sys.path.insert(0,str(ROOT))
+        import factory
+        class Con:
+            def execute(self,*args):
+                return [{'details':'[]'},{'details':'"text"'},{'details':json.dumps({'action':'ancestry','previous':'READY'})}]
+        self.assertEqual(factory.merged_from(Con(),'A'),'READY')
+    def test_status_checks_take_no_optional_git_lock(self):
+        # A console poll must never take index.lock while the operator merges in the base checkout.
+        sys.path.insert(0,str(ROOT))
+        import runtime
+        from unittest import mock
+        with mock.patch.object(runtime.subprocess,'check_output',return_value=b'') as call:
+            runtime.dirty(self.repo)
+        self.assertEqual(call.call_args.kwargs['env']['GIT_OPTIONAL_LOCKS'],'0')
+    def test_refresh_is_gated_on_the_committed_config(self):
+        self.stale_sibling()
+        self.git('rm','-q','--cached','.infra-factory/config.json');self.git('commit','-qm','drop config')
+        row=self.states()['B']
+        self.assertFalse(row['verification_current'])
+        p=self.cli('refresh','--ticket','B',code=2)
+        self.assertIn('not committed',p.stderr)
+        self.assertEqual(self.states()['B']['state'],'READY')
+        self.commit()
+        self.cli('refresh','--ticket','B')
+        self.assertEqual(self.states()['B']['state'],'PENDING')
     def test_uncommitted_config_cannot_lower_human_levels(self):
         import test_assurance
         test_assurance.AssuranceTests.configure(self)

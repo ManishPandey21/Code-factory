@@ -22,7 +22,7 @@ FACTORY = Path(__file__).resolve().with_name('factory.py')
 # Steps that start agents (builders, reviewers, the planner). They draw on the agent-step budget.
 AGENT_STEPS = ('run', 'repair', 'plan')
 # BLOCKED errors that describe a situation a person must look at, not a retryable failure.
-INSPECT_FIRST = ('publication', 'recovered stale task')
+INSPECT_FIRST = ('publication', 'recovered stale task', 'merge ancestry lost')
 
 
 def review_findings(ticket):
@@ -33,6 +33,40 @@ def review_findings(ticket):
                 for name, lens in sorted((review.get('lenses') or {}).items())
                 if isinstance(lens, dict) and lens.get('verdict') == 'CHANGES_REQUIRED' and lens.get('findings')]
     return findings or None
+
+
+def stale(ticket):
+    """Why an unpublished READY/AWAITING_HUMAN candidate needs a rebuild (status' verification_error), else None.
+
+    Not stale: current evidence, a draft PR (merge or close it through GitHub), a refusal of the configuration
+    gate or of an unclean base checkout (see setup_blocked: fixing the checkout helps, a rebuild would not) and
+    a merge reconcile has not recorded."""
+    from runtime import SETUP_GATES, UNRECORDED_MERGE
+    if ticket['state'] not in ('READY', 'AWAITING_HUMAN') or ticket.get('pr_url') or ticket.get('verification_current'):
+        return None
+    error = ticket.get('verification_error')
+    if not isinstance(error, str) or not error or error.startswith((*SETUP_GATES, UNRECORDED_MERGE)):
+        return None
+    return error
+
+
+SETUP_NEED = 'fix the base checkout or commit/revert the configuration'
+
+
+def setup_blocked(ticket):
+    """The gate's message when an unpublished READY/AWAITING_HUMAN candidate cannot be verified because the
+    configuration is not committed (or differs) or the base checkout is dirty or not at base_ref; else None."""
+    from runtime import SETUP_GATES
+    if ticket['state'] not in ('READY', 'AWAITING_HUMAN') or ticket.get('pr_url') or ticket.get('verification_current'):
+        return None
+    error = ticket.get('verification_error')
+    return error if isinstance(error, str) and error.startswith(SETUP_GATES) else None
+
+
+def unrecorded_merge(ticket):
+    from runtime import UNRECORDED_MERGE
+    error = ticket.get('verification_error')
+    return ticket['state'] in ('READY', 'AWAITING_HUMAN') and isinstance(error, str) and error.startswith(UNRECORDED_MERGE)
 
 
 def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_approve=False):
@@ -52,7 +86,23 @@ def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_ap
             escalations[tid] = ('marked in flight with no live autopilot step; after confirming its owner exited, '
                                 'run: factory.py recover --ticket ' + tid)
             continue
-        if state == 'AWAITING_HUMAN' and policy_approve and t.get('head_sha'):
+        if stale(t):
+            # Stale evidence can never be published or signed off; rebuild it. One refresh per ticket and base:
+            # each rebuild has a new head, so a head key would refresh a deterministically stale rebuild forever.
+            key = 'refresh:' + tid + ':' + str(t.get('current_base'))
+            if key in attempted and attempted[key] != 'ok':
+                escalations[tid] = 'automatic refresh failed: ' + attempted[key]
+            elif key in attempted:
+                escalations[tid] = 'already refreshed once on this base: ' + stale(t)
+            elif not t.get('current_base') or t.get('base_sha') == t.get('current_base'):
+                # Only a moved base is not the builder's failure (D2). Anything else (a touched worktree,
+                # edited evidence) needs a person; a rebuild would spend an attempt and may discard good work.
+                escalations[tid] = ('stale on the base it was built on, so it was not refreshed automatically '
+                                    '(a refresh would spend an attempt): ' + stale(t))
+            else:
+                actions.append({'action': 'refresh', 'ticket': tid, 'key': key, 'args': ['--ticket', tid]})
+            continue
+        if state == 'AWAITING_HUMAN' and policy_approve and t.get('head_sha') and t.get('verification_current'):
             # The controller, not autopilot, decides; a decline leaves it for a person.
             key = 'policy-approve:' + tid + ':' + t['head_sha']
             digest = ((t.get('review_json') or {}).get('risk') or {}).get('digest')
@@ -89,14 +139,15 @@ def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_ap
                                 'fingerprint': fp, 'args': ['--ticket', tid]})
             continue
         # Repaired code is never published automatically (coordinator skill rule).
-        if state == 'READY' and publish and not t.get('pr_url') and not t.get('repaired'):
+        if (state == 'READY' and publish and t.get('verification_current') and not t.get('pr_url')
+                and not t.get('repaired')):
             key = 'publish:' + tid + ':' + str(t.get('head_sha'))
             if key in attempted:
                 escalations[tid] = 'automatic publication failed: ' + attempted[key]
             else:
                 actions.append({'action': 'publish', 'ticket': tid, 'key': key,
                                 'args': ['--ticket', tid, '--execute']})
-    order = {'policy-approve': 0, 'publish': 1, 'repair': 2, 'retry': 3}
+    order = {'policy-approve': 0, 'publish': 1, 'refresh': 2, 'repair': 3, 'retry': 4}
     actions.sort(key=lambda a: order[a['action']])
     return actions, escalations
 
@@ -214,9 +265,35 @@ def inbox(tickets, escalations, waiting=None, notes=None, planning=(), context=(
                               'detail': t['hold_reason'],
                               'command': f'factory.py release --ticket {tid} --hold-version {t.get("hold_version")} --reason "..."'}))
         elif tid in escalations:
+            head = t.get('head_sha') or 'none'
+            if state in ('READY', 'AWAITING_HUMAN'):
+                # retry refuses anything but BLOCKED; refresh rebuilds the candidate once its cause is fixed.
+                command = (f'factory.py status (inspect {tid}); once the cause is fixed, factory.py refresh --ticket {tid}, '
+                           f'or factory.py reject --ticket {tid} --expect-head {head} --reason "..."')
+            elif state in ('RUNNING', 'REVIEWING'):
+                command = f'factory.py recover --ticket {tid} (after confirming its owner exited)'
+            else:
+                command = (f'factory.py status (inspect {tid}), then retry, reject (--expect-head {head} '
+                           f'--reason "...") or add a superseding ticket')
             items.append((0, {'ticket': tid, 'state': state, 'need': 'diagnose', 'detail': escalations[tid],
-                              'command': f'factory.py status (inspect {tid}), then retry, reject (--expect-head {t.get("head_sha") or "none"} '
-                                         f'--reason "...") or add a superseding ticket'}))
+                              'command': command}))
+        elif setup_blocked(t):
+            from runtime import CONFIG_GATE
+            if setup_blocked(t).startswith(CONFIG_GATE):
+                command = ('commit or revert .infra-factory/config.json through your normal review, '
+                           'then factory.py status')
+            else:
+                command = ('in the base checkout, remove or commit stray changes (git status) and check out '
+                           'base_ref, then factory.py status')
+            items.append((1, {'ticket': tid, 'state': state, 'need': SETUP_NEED, 'detail': setup_blocked(t),
+                              'command': command}))
+        elif stale(t):
+            items.append((2, {'ticket': tid, 'state': state, 'need': 'rebuild against current base',
+                              'detail': stale(t),
+                              'command': f'factory.py refresh --ticket {tid} (or rerun autopilot with --execute)'}))
+        elif unrecorded_merge(t):
+            items.append((2, {'ticket': tid, 'state': state, 'need': 'record merge', 'detail': t['verification_error'],
+                              'command': 'factory.py reconcile --execute (or rerun autopilot with --execute)'}))
         elif state == 'AWAITING_HUMAN':
             digest = ((t.get('review_json') or {}).get('risk') or {}).get('digest')
             items.append((1, {'ticket': tid, 'state': state, 'need': 'human risk review',
@@ -294,7 +371,10 @@ class Autopilot:
         code, stdout, stderr = self.factory('status')
         if code != 0:
             raise RuntimeError('status failed: ' + stderr.strip()[-2000:])
-        tickets = json.loads(stdout)['tickets']
+        data = json.loads(stdout)
+        tickets = data['tickets']
+        for t in tickets:
+            t['current_base'] = data.get('base')
         from records import connect
         with connect(self.home) as con:
             table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='repair_requests'").fetchone()
@@ -370,6 +450,14 @@ class Autopilot:
             if rnd > self.max_rounds:
                 stop = f'round budget used ({self.max_rounds})'
                 break
+            if self.execute:
+                # Record manual merges (and lost ones) first, so the plan never acts on a merged
+                # candidate and a final merge with nothing waiting is still written down.
+                code = self.step(rnd, memory, {'action': 'reconcile', 'ticket': None, 'key': 'reconcile',
+                                               'args': ['--execute']})
+                if code != 0:
+                    stop = 'reconcile refused by the controller; see journal'
+                    break
             tickets = self.tickets()
             actions, escalations = plan_round(tickets, memory, attempt_limit=self.attempt_limit,
                                               can_repair=self.can_repair, publish=self.publish,

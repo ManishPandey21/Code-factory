@@ -288,5 +288,120 @@ class ProposalCliTests(unittest.TestCase):
         self.assertEqual(self.proposal_states(), {'G-A': 'PROPOSED', 'G-B': 'PROPOSED'})
 
 
+
+class GoalLimitTests(unittest.TestCase):
+    """One max_tickets limit for manual intake and proposal approval."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        records.initialize_db(self.home)
+        with records.connect(self.home) as con:
+            goals.add_goal(con, goals.validate_goal({'id': 'G', 'objective': 'Fixture', 'acceptance': ['Done'],
+                                                     'paths': ['src'], 'max_tickets': 1}))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def propose(self, t):
+        with records.connect(self.home) as con:
+            con.execute('INSERT INTO proposals(id,goal_id,run,ticket_json,rationale,derived_from,state,created) '
+                        "VALUES(?,?,1,?,'why','[]','PROPOSED',0)", (t['id'], t['goal'], json.dumps(t)))
+
+    def add(self, t, **kw):
+        with records.connect(self.home) as con:
+            return records.add_ticket(con, {}, records.validate_ticket(t), **kw)
+
+    def approve(self, pid):
+        with records.connect(self.home) as con:
+            return planner.approve_proposal(con, {}, pid, 'ann', 'ok')
+
+    def count(self, table, where='1'):
+        with records.connect(self.home) as con:
+            return con.execute(f'SELECT COUNT(*) FROM {table} WHERE {where}').fetchone()[0]
+
+    def test_manual_add_refused_when_pending_proposal_holds_last_slot(self):
+        self.propose(ticket('G-P1', ['src/a.py']))
+        with self.assertRaises(FactoryError) as ctx:
+            self.add(ticket('G-M1', ['src/m.py']))
+        self.assertIn('max_tickets 1 reached for goal G', str(ctx.exception))
+        self.assertIn('--over-limit --reviewer NAME --note TEXT', str(ctx.exception))
+        self.assertNotIn('raise max_tickets', str(ctx.exception))
+        self.assertEqual(self.count('tickets'), 0)
+
+    def test_approve_consumes_its_own_reservation(self):
+        self.propose(ticket('G-P1', ['src/a.py']))
+        self.assertEqual(self.approve('G-P1')['state'], 'APPROVED')
+        self.assertEqual(self.count('tickets'), 1)
+
+    def test_approve_refused_when_goal_full(self):
+        self.add(ticket('G-M1', ['src/m.py']))
+        self.propose(ticket('G-P1', ['src/a.py']))
+        with self.assertRaises(FactoryError) as ctx:
+            self.approve('G-P1')
+        self.assertIn('max_tickets', str(ctx.exception))
+        # proposal approve has no --over-limit: name what a person can do from here.
+        self.assertIn('reject another pending proposal, or add the ticket by hand with '
+                      '`factory.py add --over-limit --reviewer NAME --note TEXT`', str(ctx.exception))
+        self.assertNotIn('raise max_tickets', str(ctx.exception))
+        self.assertEqual(self.count('proposals', "state='PROPOSED'"), 1)
+        self.assertEqual(self.count('tickets'), 1)
+
+    def test_rejected_and_merged_tickets_still_count(self):
+        self.add(ticket('G-M1', ['src/m.py']))
+        with records.connect(self.home) as con:
+            con.execute("UPDATE tickets SET state='REJECTED'")
+        with self.assertRaises(FactoryError):
+            self.add(ticket('G-M2', ['src/n.py']))
+
+    def test_over_limit_override_requires_reviewer_and_is_recorded(self):
+        self.add(ticket('G-M1', ['src/m.py']))
+        with self.assertRaises(FactoryError):
+            self.add(ticket('G-M2', ['src/n.py']))
+        self.add(ticket('G-M2', ['src/n.py']), override={'reviewer': 'ann', 'note': 'extra'})
+        with records.connect(self.home) as con:
+            row = con.execute("SELECT details FROM events WHERE ticket_id='G-M2' AND state='PENDING'").fetchone()
+        self.assertEqual(json.loads(row['details'])['override'], {'reviewer': 'ann', 'note': 'extra'})
+
+    def test_idempotent_replay_of_approved_proposal_is_not_refused(self):
+        t = ticket('G-P1', ['src/a.py'])
+        self.propose(t)
+        self.approve('G-P1')
+        replay = self.add(t, idempotent=True)  # the goal is full now
+        self.assertTrue(replay['replayed'])
+        self.assertEqual(self.count('tickets'), 1)
+
+
+class GoalLimitCliTests(unittest.TestCase):
+    tearDown = test_factory.FactoryTests.tearDown
+    git = test_factory.FactoryTests.git
+    commit = test_factory.FactoryTests.commit
+    cli = test_factory.FactoryTests.cli
+    setUp = test_factory.FactoryTests.setUp
+
+    def test_over_limit_flags(self):
+        g = {'id': 'G', 'objective': 'x', 'acceptance': ['y'], 'paths': ['src'], 'max_tickets': 1}
+        f = self.home / 'g.json'; f.write_text(json.dumps(g), encoding='utf-8')
+        self.cli('goal', 'add', '--file', str(f))
+        for tid in ('G-1', 'G-2'):
+            tf = self.home / (tid + '.json')
+            tf.write_text(json.dumps(ticket(tid, ['src/' + tid + '.py'])), encoding='utf-8')
+        self.cli('add', '--ticket', str(self.home / 'G-1.json'))
+        t2 = str(self.home / 'G-2.json')
+        self.cli('add', '--ticket', t2, code=2)
+        self.cli('add', '--ticket', t2, '--over-limit', code=2)
+        self.cli('add', '--ticket', t2, '--over-limit', '--reviewer', 'ann', code=2)
+        self.cli('add', '--ticket', t2, '--reviewer', 'ann', '--note', 'n', code=2)
+        self.cli('add', '--ticket', t2, '--over-limit', '--reviewer', 'ann', '--note', 'extra')
+
+    def test_over_limit_needs_a_goal_ticket(self):
+        tf = self.home / 'plain.json'
+        t = {k: v for k, v in ticket('P-1', ['src/p.py']).items() if k != 'goal'}
+        tf.write_text(json.dumps(t), encoding='utf-8')
+        p = self.cli('add', '--ticket', str(tf), '--over-limit', '--reviewer', 'ann', '--note', 'extra', code=2)
+        self.assertIn('--over-limit applies only to goal tickets', p.stderr)
+        self.assertEqual(json.loads(self.cli('status').stdout)['tickets'], [])
+
+
 if __name__ == '__main__':
     unittest.main()

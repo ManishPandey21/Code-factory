@@ -89,12 +89,12 @@ Also add `.factory-test-output/` to `.gitignore`.
 
 **2d. Commit the setup** to `base_ref` through your normal review, and remove the
 config backup `configure.py` made. The base checkout must be clean at `base_ref`.
-This step is required: `run`, `approve`, `publish`, `repair`, `policy-approve` and
-`autopilot` refuse to execute (exit 2, "Configuration is not committed") until
+This step is required: `run`, `approve`, `publish`, `repair`, `policy-approve`,
+`reconcile`, `refresh` and `autopilot` refuse to execute (exit 2, "Configuration is not committed") until
 `.infra-factory/config.json` is committed and unchanged, so an unreviewed config can
 never build, approve, repair or publish work. `plan`, `intake` and `link-issue` only
 create or link tickets and are not gated; nothing they produce runs without a gated
-`run`. Before you commit, `init`, `status`, `inbox` and the `run` preview work;
+`run`. Before you commit, `init`, `status`, `inbox` and the `run` and `reconcile` previews work;
 previews of an existing candidate (`publish`, `repair`, `policy-approve`) are refused
 until the configuration is committed.
 

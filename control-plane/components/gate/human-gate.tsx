@@ -27,6 +27,9 @@ function Empty({ icon: Icon, title, body }: { icon: React.ElementType; title: st
   );
 }
 
+// Items whose way forward is a CLI step, not a button: their command is shown whatever the buttons offer.
+const ALWAYS_HINT = new Set(['Rebuild', 'Record merge', 'Fix base or config']);
+
 function GateDetail({ item, action, setAction }: { item: GateItem; action: GateAction | null; setAction: (a: GateAction | null) => void }) {
   const onAction = setAction;
   const { data: detail, isLoading, error } = useTicket(item.ticket);
@@ -63,7 +66,7 @@ function GateDetail({ item, action, setAction }: { item: GateItem; action: GateA
         <Button variant="escalate" disabled={!c.hold} onClick={() => onAction('escalate')}>
           <UserRoundCog className="size-4" /> Escalate to senior engineer <Kbd>E</Kbd>
         </Button>
-        {item.command && !c.approve && (
+        {item.command && (!c.approve || ALWAYS_HINT.has(item.category)) && (
           <span className="ml-auto max-w-md truncate font-mono text-[11px] text-faint" title={item.command}>next: {item.command}</span>
         )}
       </div>

@@ -14,10 +14,28 @@ retained work, resets your base branch or kills processes the factory did not st
 | `coordinator.lock` was left by a killed controller | `unlock --repo PATH` | Removes the lock only if no ticket is in flight and the recorded owner is a dead process on this machine. |
 | Pause or resume an inactive ticket | `hold` / `release` | Durable, versioned holds. See [ticket controls](TICKET_CONTROLS.md). |
 | Resubmit after a lost `add` response | `add --idempotent` | Replays identical content; refuses a different ticket under the same ID. |
+| You merged a candidate yourself, or rewound the base | `reconcile --repo PATH [--execute]` | Without `--execute`, lists the changes ancestry implies and writes nothing. With it, records them under the coordinator lock (clean base at `base_ref`, committed configuration). See [merges recognized by ancestry](#merges-recognized-by-ancestry). |
+| A READY or AWAITING_HUMAN candidate is stale (`status` shows `verification_current: false`; `inbox` says "rebuild against current base", or "diagnose" when autopilot would not refresh it) | `refresh --repo PATH --ticket ID` | Moves the unmerged candidate back to PENDING so the next `run` rebuilds it on the current base. When the base moved since the candidate was built, the rebuild spends no attempt, even at the attempt limit. When it did not (a touched worktree, edited evidence), fix the cause first if you can (remove the stray file and the candidate verifies again); a refresh then spends an attempt like a retry, and at the attempt limit refresh refuses ("Maximum attempt budget reached; a replacement inherits this history"): reject it and add a superseding ticket. The output says which (`free`, `note`). The ledger event is `{"action": "refresh", "reason": VERIFICATION_ERROR, "from": STATE, "head": OLD_HEAD, "base": CURRENT_BASE, "free": BOOL}`; the old worktree, branch and evidence stay on disk. Refused (exit 2) while the ticket has a draft PR (merge it and `reconcile --execute` records the merge, or close it, reject the ticket and add a superseding one; closing alone does not unblock refresh), while the evidence is still current, for a merged, PENDING, in-flight, BLOCKED or REJECTED ticket, for a held ticket, and like `run --execute` unless the base is clean and the configuration committed. Autopilot runs it for you with `--execute` only when the base moved. |
+| `inbox` says "fix the base checkout or commit/revert the configuration" | `git status` in the base checkout; commit or revert `.infra-factory/config.json` | The candidate is not stale: the configuration is not committed (or differs from the committed one), or the base checkout has stray changes or is not at `base_ref`. Fix the checkout and the candidate verifies again; refreshing would be refused by the same check. |
 | Publishing failed on network or auth | `publish --execute` again | Transport failures leave the ticket READY with an `error` note. A candidate, evidence or remote-base mismatch revokes READY instead. |
 
 Ctrl-C or SIGTERM stops the agents and checks the controller started, releases the
 lock and marks in-flight tickets BLOCKED. That counts as an attempt.
+
+## Merges recognized by ancestry
+
+The factory never merges; it notices your merges. `reconcile --execute`, and every
+`run --execute` and executed autopilot round, records a READY, AWAITING_HUMAN or
+BLOCKED ticket as MERGED once its exact candidate head is an ancestor of the base.
+The event keeps the state it left: `{"action": "ancestry", "base": SHA, "previous": STATE}`.
+
+If the base is later rewound or force-pushed so that the head is no longer in it,
+the ticket goes back to that recorded state. A BLOCKED review stays BLOCKED and an
+unapproved risk gate stays AWAITING_HUMAN; review, checks and head are untouched,
+so nothing becomes READY that was not READY. A ledger written before `previous` was
+recorded cannot say what the state was, so the ticket becomes BLOCKED with
+`Merge ancestry lost; reconcile before retry`. Autopilot does not retry that error:
+check what happened to the base, then `retry` or `reject` the ticket yourself.
 
 ## Where state lives
 
