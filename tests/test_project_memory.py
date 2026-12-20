@@ -342,11 +342,12 @@ class McpServerTests(RepoCase):
 
 @unittest.skipUnless(os.name == 'posix', 'Executable fixture uses POSIX shebang')
 class BridgeMemoryTests(unittest.TestCase):
-    def run_bridge(self, provider, mode='builder', memory=True):
+    def run_bridge(self, provider, mode='builder', memory=True, snapshot='{"schema": 1, "memories": []}',
+                   stream=None):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
             (d / 'prompt.txt').write_text('Build', encoding='utf-8')
-            (d / 'snap.json').write_text('{"schema": 1, "memories": []}', encoding='utf-8')
+            (d / 'snap.json').write_text(snapshot, encoding='utf-8')
             (d / 'box').mkdir()
             seen = d / 'argv.json'
             fixture = d / provider
@@ -357,6 +358,8 @@ class BridgeMemoryTests(unittest.TestCase):
                     'sys.stdin.read()\n')
             if provider == 'codex':
                 body += "Path(argv[argv.index('--output-last-message') + 1]).write_text('{}')\n"
+            elif stream is not None:
+                body += f'print({stream!r})\n'
             else:
                 body += "print(json.dumps({'result': '{}'}))\n"
             fixture.write_text('#!' + sys.executable + '\n' + body, encoding='utf-8')
@@ -366,7 +369,13 @@ class BridgeMemoryTests(unittest.TestCase):
                     '--model', 'fixture', '--prompt-file', str(d / 'prompt.txt'), '--result-file', str(d / 'result.json')]
             if memory:
                 args += ['--memory-snapshot', str(d / 'snap.json'), '--memory-outbox', str(d / 'box')]
+            if stream is not None:
+                args[args.index('fixture')] = 'claude-sonnet-5-5'
+                args += ['--strict-routing', '--effort', 'low']
             p = subprocess.run(args, env=env, capture_output=True, text=True, encoding='utf-8')
+            routing = d / 'result.routing.json'
+            p.evidence = json.loads(routing.read_text(encoding='utf-8')) if routing.exists() else None
+            p.result_written = (d / 'result.json').exists()
             return p, (json.loads(seen.read_text()) if seen.exists() else None), d
 
     def test_claude_gets_strict_mcp_config_and_two_tools(self):
@@ -386,6 +395,39 @@ class BridgeMemoryTests(unittest.TestCase):
         configs = [seen['argv'][i + 1] for i, a in enumerate(seen['argv']) if a == '-c']
         self.assertTrue(any(c.startswith('mcp_servers.factory_memory.command=') for c in configs))
         self.assertTrue(any(c.startswith('mcp_servers.factory_memory.args=') and 'memory_mcp.py' in c for c in configs))
+
+    def test_memory_server_that_cannot_start_stops_the_run(self):
+        # A server that dies at start reaches the CLI only as CONNECTION_CLOSED; the builder must not run without it.
+        p, seen, _ = self.run_bridge('claude', snapshot='{"schema": 99}')
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('memory server did not start', p.stderr)
+        self.assertIn('unknown format', p.stderr)
+        self.assertIsNone(seen)
+
+    def test_memory_server_that_cannot_start_stops_codex_too(self):
+        p, seen, _ = self.run_bridge('codex', snapshot='not json')
+        self.assertEqual(p.returncode, 2)
+        self.assertIn('memory server did not start', p.stderr)
+        self.assertIsNone(seen)
+
+    def stream(self, status):
+        init = {'type': 'system', 'subtype': 'init', 'mcp_servers': [{'name': 'factory_memory', 'status': status}]}
+        result = {'type': 'result', 'result': 'done', 'is_error': False,
+                  'modelUsage': {'claude-sonnet-5-5': {'outputTokens': 5}}}
+        return json.dumps(init) + '\n' + json.dumps(result)
+
+    def test_cli_reporting_memory_server_failed_fails_the_run(self):
+        p, seen, d = self.run_bridge('claude', stream=self.stream('failed'))
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("factory_memory status 'failed'", p.stderr)
+        self.assertFalse(p.result_written)
+        self.assertEqual(p.evidence['memory_server'], {'preflight': 'ok', 'cli_status': 'failed'})
+
+    def test_cli_reporting_memory_server_connected_passes(self):
+        p, seen, d = self.run_bridge('claude', stream=self.stream('connected'))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(p.result_written)
+        self.assertEqual(p.evidence['memory_server'], {'preflight': 'ok', 'cli_status': 'connected'})
 
     def test_reviewers_never_get_memory(self):
         p, seen, _ = self.run_bridge('claude', mode='reviewer')

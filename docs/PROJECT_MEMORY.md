@@ -90,6 +90,12 @@ Claude gets the server through `--mcp-config` with `--strict-mcp-config` and
 `-c mcp_servers.factory_memory.command=...` and `.args=...`. The server script and the modules it
 imports are pinned with the other trusted tools.
 
+Before the CLI starts, `agent_bridge.py` starts the server once itself and requires it to list both
+tools; if it does not (a bad snapshot, a Python too old for its imports), the run is refused with the
+server's own error instead of letting the builder run without memory. With strict routing, Claude's
+stream-json `init` message is checked too: a `factory_memory` status other than `connected` fails the
+run. Routing evidence records both as `memory_server: {preflight, cli_status}`.
+
 After the run, whatever its outcome, the controller re-validates the outbox, drops text identical to
 an active, proposed or rejected memory, renames a clashing name, and stores the rest under
 `proposed/` with `source: agent:builder:<ticket>`. `inbox` lists each proposal with the approve and
