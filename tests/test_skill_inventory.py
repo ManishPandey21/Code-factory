@@ -94,7 +94,7 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual(c['checks'], [['test']])
             self.assertEqual(c['workflow'], 'egm')
             for role, spec in c['commands'].items():
-                if role.startswith('reviewer') or role == 'planner':
+                if role.startswith('reviewer') or role in ('planner', 'compactor'):
                     self.assertNotIn('support_skills', spec)
                 else:
                     self.assertEqual(set(spec['support_skills']), set(inventory.BUILDER_HELPERS))

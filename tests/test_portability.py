@@ -36,8 +36,13 @@ class PortableConfigurationTests(unittest.TestCase):
                 self.assertEqual(p.returncode, 0, p.stderr)
                 config = json.loads(p.stdout)
                 self.assertEqual(config['checks'], [['python', '-V']])
+                commands = dict(config['commands'])
+                compactor = commands.pop('compactor', None)
                 self.assertTrue(all(c['provider'] == provider and c['model'] == model
-                                    for c in config['commands'].values()))
+                                    for c in commands.values()))
+                # The context compactor is a cheap summariser: Sonnet 5.5 for Claude, none for Codex.
+                self.assertEqual(compactor and compactor['model'],
+                                 'claude-sonnet-5-5' if provider == 'claude' else None)
                 self.assertEqual(self.path.read_text(encoding='utf-8'), self.original)
 
     def test_policy_roles_use_fresh_reviewer_bridge_for_both_providers(self):

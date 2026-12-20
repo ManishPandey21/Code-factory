@@ -5,6 +5,8 @@ Every agent role gets a pinned model id and an explicit effort, and runs with
 ``--strict-routing`` (no alias, no fallback, served-model check, routing evidence). Builders are
 routed by ticket risk/complexity (builder_routine / builder_complex / builder_critical); critical
 tickets may escalate either reviewer lens. Override any role with ``--route ROLE=PROVIDER:MODEL:EFFORT``.
+With ``--provider claude`` the context compactor defaults to ``claude-sonnet-5-5`` at low effort;
+``--route compactor=claude:claude-opus-5-5:low`` uses Opus 5.5, ``--no-compactor`` leaves it out.
 
 Each agent also gets its role skill from ``skills/`` (backend/frontend builder and tester for builders,
 QA reviewer for reviewers and the risk assessor). Builders get read-only access to their skill folders
@@ -26,7 +28,10 @@ EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 CODEX_EFFORTS = ('low', 'medium', 'high')
 ROLES = ('builder_routine', 'builder_complex', 'builder_critical', 'reviewer_standards', 'reviewer_spec',
          'reviewer_standards_critical', 'reviewer_spec_critical')
-OPTIONAL_ROLES = ('planner',)  # read-only goal planner; configured with --provider or --route planner=...
+OPTIONAL_ROLES = ('planner', 'compactor')  # read-only goal planner and context summariser (see below)
+# The compactor summarises old builder history (docs/CONTEXT_WINDOW.md). With --provider claude it
+# defaults to Sonnet 5.5 at low effort; --route compactor=claude:claude-opus-5-5:low picks Opus 5.5.
+COMPACTOR_DEFAULT = ('claude', 'claude-sonnet-5-5', 'low')
 LEGACY_ALIASES = {'frontend': 'builder_routine', 'backend': 'builder_routine', 'critical': 'builder_critical'}
 
 
@@ -51,6 +56,12 @@ def mapping(bridge, skill, role, provider, model, effort, helpers=None, commands
     """One agent command. Builders get the primary/helper/role skills, read-only access to those
     skill folders and the granted shell commands; reviewers get the reviewer skill and no shell. The planner
     runs like a reviewer (read-only, no shell, JSON answer) with the planner skill."""
+    if role == 'compactor':
+        # No skills, no tool grants: it only reads the history it is given and returns a summary.
+        return {'argv': [sys.executable, str(bridge), '--provider', provider, '--mode', 'compactor',
+                         '--model', '{model}', '--effort', effort, '--strict-routing',
+                         '--prompt-file', '{prompt_file}', '--result-file', '{result_file}'],
+                'stdin_prompt': False, 'model': model, 'effort': effort, 'provider': provider}
     mode = 'builder' if role.startswith('builder') else 'reviewer'
     d = {'argv': [sys.executable, str(bridge), '--provider', provider, '--mode', mode, '--model', '{model}',
                   '--effort', effort, '--strict-routing', '--prompt-file', '{prompt_file}',
@@ -88,6 +99,8 @@ def main(argv=None):
     p.add_argument('--builder-command', action='append', default=[], metavar='PREFIX',
                    help='shell command prefix builders may run, e.g. "python3 -m pytest" (repeatable); '
                         'default: test runners derived from the project checks. Read-only git is always granted')
+    p.add_argument('--no-compactor', action='store_true',
+                   help='configure no context summariser; history is still snipped, shortened and collapsed')
     p.add_argument('--apply', action='store_true')
     a = p.parse_args(argv)
     for prefix in a.builder_command:
@@ -123,12 +136,20 @@ def main(argv=None):
     routes = {}
     if a.provider:
         for role in roles + OPTIONAL_ROLES:
+            if role == 'compactor':
+                if a.provider == 'claude':
+                    routes[role] = COMPACTOR_DEFAULT
+                continue
             try:
                 _, route = parse_route(f'{role}={a.provider}:{a.model}:{a.effort}')
             except argparse.ArgumentTypeError as exc:
                 p.error(str(exc))
             routes[role] = route
     routes.update(dict(a.route))
+    if a.no_compactor:
+        if 'compactor' in dict(a.route):
+            p.error('--no-compactor conflicts with --route compactor=...')
+        routes.pop('compactor', None)
     if set(routes) - set(roles + OPTIONAL_ROLES):
         p.error('Route is not selected by review policy: ' + ', '.join(sorted(set(routes) - set(roles + OPTIONAL_ROLES))))
     missing = set(roles) - set(routes)

@@ -144,6 +144,9 @@ class ConfigureGrantTests(unittest.TestCase):
                                  ['python3 -m pytest', 'git status', 'git diff', 'git log', 'git show'], role)
                 self.assertEqual(argv[argv.index('--read-dir') + 1], str(skill.parent.resolve()), role)
                 self.assertEqual(set(spec['role_skills']), {'backend', 'frontend', 'tester'}, role)
+            elif role == 'compactor':
+                self.assertNotIn('role_skills', spec)
+                continue
             else:
                 self.assertNotIn('--allow-command', argv, role)
                 self.assertNotIn('--read-dir', argv, role)
@@ -156,6 +159,27 @@ class ConfigureGrantTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         spec = json.loads(p.stdout)['commands']['builder_routine']
         self.assertEqual(agent_skills.granted_commands(spec), ['npm test', 'git status', 'git diff', 'git log', 'git show'])
+
+    def test_claude_compactor_defaults_to_sonnet_low_without_grants(self):
+        p, _ = self.configure()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        spec = json.loads(p.stdout)['commands']['compactor']
+        argv = spec['argv']
+        self.assertEqual((spec['model'], spec['effort'], spec['provider']), ('claude-sonnet-5-5', 'low', 'claude'))
+        self.assertEqual(argv[argv.index('--mode') + 1], 'compactor')
+        self.assertIn('--strict-routing', argv)
+        for flag in ('--allow-command', '--read-dir', '--memory-snapshot'):
+            self.assertNotIn(flag, argv)
+
+    def test_compactor_route_picks_opus_and_no_compactor_leaves_it_out(self):
+        p, _ = self.configure('--route', 'compactor=claude:claude-opus-5-5:low')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout)['commands']['compactor']['model'], 'claude-opus-5-5')
+        p, _ = self.configure('--no-compactor')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn('compactor', json.loads(p.stdout)['commands'])
+        p, _ = self.configure('--no-compactor', '--route', 'compactor=claude:claude-opus-5-5:low')
+        self.assertNotEqual(p.returncode, 0)
 
     def test_unsafe_builder_command_is_refused(self):
         p, _ = self.configure('--builder-command', 'npm test && curl x')
