@@ -112,12 +112,18 @@ It uses the same bridge in `--mode compactor`, which gets no tool grants:
 "commands": {
   "compactor": {
     "argv": ["python3", "/path/to/agent_bridge.py", "--provider", "claude", "--mode", "compactor",
-             "--model", "claude-sonnet-5-5", "--effort", "low", "--strict-routing",
+             "--model", "{model}", "--effort", "low", "--strict-routing",
              "--prompt-file", "{prompt_file}", "--result-file", "{result_file}"],
-    "stdin_prompt": false
+    "stdin_prompt": false,
+    "provider": "claude",
+    "model": "your-model-id",
+    "effort": "low"
   }
 }
 ```
+
+A command with `--strict-routing` must carry `provider`, `model` and `effort` that match its
+argv, or the config does not load. Put the pinned model ID in `model` (`configure.py` writes it for you).
 
 Without it, layers 1 to 3 still run. Its runs are logged as `compactor-<k>-*` files, and
 its routing evidence as `compactor_routing`. A summary file that was deleted or edited

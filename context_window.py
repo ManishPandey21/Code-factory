@@ -549,6 +549,8 @@ def compactor_for(home, c, tid, logs):
     spec = ((c or {}).get('commands') or {}).get('compactor')
     if not spec:
         return None
+    from runtime import validate_strict_command
+    validate_strict_command('compactor', spec)  # a config error is a refusal, not a counted compactor failure
     with connect(home) as con:
         if breaker_state(con, tid, settings(c, None)['breaker_failures'])['open']:
             return None

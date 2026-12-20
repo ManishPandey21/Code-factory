@@ -1099,3 +1099,81 @@ def replace_text(i, text):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class StrictCommandFieldTests(unittest.TestCase):
+    """Strict-routing commands carry the route their receipt is checked against (audit finding 08)."""
+
+    DOC = ROOT / 'docs' / 'CONTEXT_WINDOW.md'
+
+    def documented_spec(self):
+        text = self.DOC.read_text(encoding='utf-8')
+        block = text[text.index('```json\n"commands"') + len('```json\n'):]
+        block = block[:block.index('\n```')]
+        return json.loads('{' + block + '}')['commands']['compactor']
+
+    def load(self, commands):
+        c = {'version': 1, 'base_ref': 'main', 'timeout_seconds': 60, 'max_parallel': 1,
+             'commands': commands, 'checks': []}
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / '.infra-factory').mkdir()
+            (Path(d) / '.infra-factory/config.json').write_text(json.dumps(c), encoding='utf-8')
+            return runtime.config(Path(d))
+
+    def test_documented_compactor_config_accepts_matching_receipt(self):
+        import records
+        spec = self.documented_spec()
+        self.load({'compactor': spec})  # the documented example loads
+        bridge = Path(tempfile.mkdtemp()) / 'bridge.py'
+        self.addCleanup(lambda: bridge.unlink() if bridge.exists() else None)
+        bridge.write_text(
+            'import json, sys\nfrom pathlib import Path\na = sys.argv[1:]\n'
+            'def v(f):\n    return a[a.index(f) + 1]\n'
+            'r = Path(v("--result-file"))\n'
+            'r.write_text(json.dumps({"summary": "documented summary"}), encoding="utf-8")\n'
+            'r.with_name(r.stem + ".routing.json").write_text(json.dumps({"schema": 1, "outcome": "ok", "exit_code": 0, '
+            '"provider": v("--provider"), "requested_model": v("--model"), "requested_effort": v("--effort")}), '
+            'encoding="utf-8")\n', encoding='utf-8')
+        spec['argv'][:2] = [sys.executable, str(bridge)]
+        spec['model'] = 'fixture-model'  # the placeholder stands for the pinned model ID
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td).resolve()
+            records.initialize_db(home)
+            with records.connect(home) as con:
+                con.execute("INSERT INTO tickets(id,ticket,state,updated) VALUES('T','{}','PENDING',0)")
+            logs = home / 'logs'
+            logs.mkdir()
+            c = {'timeout_seconds': 60, 'commands': {'compactor': spec}}
+            compact = cw.compactor_for(home, c, 'T', logs)
+            item = cw.Item('a', 'attempt', 'ATTEMPT', 'text', False)
+            self.assertEqual(compact([item]), 'documented summary')
+            with records.connect(home) as con:
+                actions = [json.loads(r['details']).get('action') for r in
+                           con.execute('SELECT details FROM events WHERE ticket_id=?', ('T',))]
+            self.assertIn('compactor_routing', actions)
+            self.assertNotIn('autocompact_failed', actions)
+
+    def test_strict_command_missing_route_fields_rejected_at_config(self):
+        spec = self.documented_spec()
+        for field in ('provider', 'model', 'effort'):
+            broken = {k: v for k, v in spec.items() if k != field}
+            with self.assertRaisesRegex(FactoryError, rf'commands\.compactor\.{field}'):
+                self.load({'compactor': broken})
+        with self.assertRaisesRegex(FactoryError, r'commands\.compactor\.effort'):
+            self.load({'compactor': dict(spec, effort='high')})  # argv passes --effort low
+        with self.assertRaisesRegex(FactoryError, r'commands\.compactor\.provider'):
+            self.load({'compactor': dict(spec, provider='codex')})
+        literal = dict(spec, argv=['b', '--model', 'other', '--strict-routing'])
+        with self.assertRaisesRegex(FactoryError, r'commands\.compactor\.model'):
+            self.load({'compactor': literal})
+        self.load({'compactor': dict(literal, model='other')})  # the same literal is accepted
+        self.load({'plain': {'argv': ['x']}})  # non-strict commands need no route
+
+    def test_misconfigured_compactor_is_a_config_error_not_a_breaker_failure(self):
+        import records
+        spec = {k: v for k, v in self.documented_spec().items() if k != 'effort'}
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td).resolve()
+            records.initialize_db(home)
+            with self.assertRaisesRegex(FactoryError, r'commands\.compactor\.effort'):
+                cw.compactor_for(home, {'timeout_seconds': 60, 'commands': {'compactor': spec}}, 'T', home)
