@@ -557,7 +557,7 @@ def compactor_for(home, c, tid, logs):
     def compact(items):
         import shutil
         import tempfile
-        from dispatch import routing_evidence  # dispatch imports this module
+        from evidence import routing_evidence
         from records import record
         from runtime import FactoryError, run_agent
         k = 1 + len(list(logs.glob('compactor-*-prompt.txt')))
