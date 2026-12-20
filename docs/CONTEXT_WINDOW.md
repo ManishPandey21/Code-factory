@@ -19,8 +19,12 @@ The token estimate is `ceil(len(text.encode('utf-8')) / 3)`.
   `item_cost` is the token estimate of the item's fenced block (preamble, `<<DATA ...>>` and
   `<<END ...>>` lines included) plus one for the newline that joins it. The latest summary is
   costed under its `SUMMARY` fence. Pinned items, including the already-fenced `memory` block,
-  are not counted against the budget. If the final render is still over budget, one more snip
-  pass runs.
+  are not counted against the budget. The counted cost is never below the rendered size, so the
+  final render fits whenever the counted history does; one more snip pass after the main loop is a
+  safeguard that, by that invariant, does not change the result. A history still over budget after
+  every item is snipped is sent as is and recorded. Fence lines are part of the count from this
+  version on: `compact_boundary` `before_tokens`/`after_tokens` and `context_budget.unpinned_tokens`
+  changed meaning (they now include fence lines), and ledger rows written before count text only.
 - Every unpinned item and every summary is rendered inside a `fence.fenced` block, so
   nothing in it reads as an instruction.
 - The pinned ticket JSON (`ticket:json`, `meta.data`) is fenced as a `TICKET` data block at render

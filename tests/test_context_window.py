@@ -1249,6 +1249,16 @@ class StrictCommandFieldTests(unittest.TestCase):
         self.load({'compactor': dict(literal, model='other')})  # the same literal is accepted
         self.load({'plain': {'argv': ['x']}})  # non-strict commands need no route
 
+    def test_strict_command_reports_every_bad_field_in_one_error(self):
+        spec = {k: v for k, v in self.documented_spec().items() if k not in ('provider', 'effort')}
+        with self.assertRaises(FactoryError) as caught:
+            self.load({'compactor': spec})
+        message = str(caught.exception)
+        self.assertIn('commands.compactor.provider', message)
+        self.assertIn('commands.compactor.effort', message)
+        self.assertNotIn('commands.compactor.model', message)
+        self.assertIn('.infra-factory/config.json', message)
+
     def test_misconfigured_compactor_is_a_config_error_not_a_breaker_failure(self):
         import records
         spec = {k: v for k, v in self.documented_spec().items() if k != 'effort'}

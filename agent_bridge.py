@@ -449,9 +449,6 @@ def main():
             raise RoutingError(f'effort {a.effort!r} is not supported for codex ({", ".join(CODEX_EFFORTS)})')
         code = bridge_exit_code(a, run(a, evidence))
         evidence['exit_code'] = code
-        cli_code = getattr(a, 'cli_exit_code', None)
-        if cli_code is not None:
-            evidence['cli_exit_code'] = cli_code
         evidence['outcome'] = ('ok' if code == 0 else 'prompt_too_long'
                                if getattr(a, 'overflow_confirmed', False) else 'cli_failed')
         return code
@@ -460,6 +457,9 @@ def main():
         evidence['error'] = str(exc)
         raise
     finally:
+        cli_code = getattr(a, 'cli_exit_code', None)
+        if cli_code is not None:
+            evidence['cli_exit_code'] = cli_code
         evidence['finished_at'] = time.time()
         write_evidence(evidence_path, evidence)
 
@@ -531,6 +531,7 @@ def run(a, evidence):
                 args += ['--allowedTools', *rules]
             # Permission modes retain host/tool restrictions; no bypass flags. Never --fallback-model.
             result = subprocess.run(args, input=prompt, text=True, stdout=subprocess.PIPE, env=env, encoding='utf-8')
+            a.cli_exit_code = result.returncode   # recorded now: later parsing may raise and evidence still needs it
             if transcript is not None:
                 fd = os.open(transcript, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, 'w', encoding='utf-8') as stream:
@@ -564,7 +565,6 @@ def run(a, evidence):
                 denials = envelope.get('permission_denials')
                 if isinstance(denials, list):
                     evidence['permission_denials'] = [str(d.get('tool_name')) for d in denials if isinstance(d, dict)]
-            a.cli_exit_code = result.returncode
             if result.returncode or (isinstance(envelope, dict) and envelope.get('is_error')):
                 matched = overflow_match('claude', envelope)
                 if matched:

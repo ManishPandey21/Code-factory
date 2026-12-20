@@ -156,11 +156,15 @@ def validate_strict_command(name, spec):
     argv = spec.get('argv')
     if not isinstance(argv, list) or '--strict-routing' not in argv:
         return
+    problems = []
+    valid = {}
     for field in ('provider', 'model', 'effort'):
         value = spec.get(field)
         if not isinstance(value, str) or not value.strip():
-            raise FactoryError(f'commands.{name}.{field} is required for a command with --strict-routing: '
-                               'set it to the route the agent must report (configure.py writes it)')
+            problems.append(f'commands.{name}.{field} is required (the route the agent must report; '
+                            'configure.py writes it)')
+        else:
+            valid[field] = value
 
     def after(flag):
         if flag not in argv:
@@ -169,11 +173,14 @@ def validate_strict_command(name, spec):
         return argv[i + 1] if i + 1 < len(argv) else ''
 
     for flag, field in (('--provider', 'provider'), ('--effort', 'effort')):
-        if flag in argv and after(flag) != spec[field]:
-            raise FactoryError(f'commands.{name}.{field} is {spec[field]!r} but its argv passes {flag} {after(flag)!r}')
-    if '--model' in argv and after('--model') not in ('{model}', spec['model']):
-        raise FactoryError(f"commands.{name}.model is {spec['model']!r} but its argv passes --model {after('--model')!r}; "
-                           'use {model} in argv')
+        if field in valid and flag in argv and after(flag) != valid[field]:
+            problems.append(f'commands.{name}.{field} is {valid[field]!r} but its argv passes {flag} {after(flag)!r}')
+    if 'model' in valid and '--model' in argv and after('--model') not in ('{model}', valid['model']):
+        problems.append(f"commands.{name}.model is {valid['model']!r} but its argv passes --model "
+                        f"{after('--model')!r}; use {{model}} in argv")
+    if problems:
+        raise FactoryError(f'{CONFIG_PATH}: a command with --strict-routing must carry its route: '
+                           + '; '.join(problems))
 
 
 def config(repo):
