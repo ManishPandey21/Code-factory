@@ -266,7 +266,37 @@ sys.stdin.read()
             self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
             evidence = json.loads((d / 'result.routing.json').read_text(encoding='utf-8'))
             self.assertEqual(evidence['outcome'], 'prompt_too_long')
+            self.assertEqual(evidence['cli_exit_code'], 1)
+            self.assertEqual(evidence['exit_code'], 3)
             self.assertTrue((d / 'result.overflow.json').exists())
+
+    def test_cli_exit_3_without_overflow_is_cli_failed(self):
+        for provider in ('claude', 'codex'):
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as td:
+                d = self.overflow_setup(td)
+                fixture = d / provider
+                fixture.write_text('#!' + sys.executable + '\nimport sys\nsys.stderr.write("license server unreachable")\n'
+                                   'raise SystemExit(3)\n', encoding='utf-8')
+                fixture.chmod(0o755)
+                env = dict(os.environ, PATH=str(d) + os.pathsep + os.environ['PATH'])
+                model = 'claude-opus-4-1-20250805' if provider == 'claude' else 'gpt-5'
+                effort = 'high'
+                for strict in (True, False):
+                    for name in ('result.json', 'result.routing.json'):
+                        (d / name).unlink(missing_ok=True)
+                    cmd = [sys.executable, str(ROOT / 'agent_bridge.py'), '--provider', provider, '--mode', 'builder',
+                           '--model', model, '--effort', effort, '--prompt-file', str(d / 'prompt.txt'),
+                           '--result-file', str(d / 'result.json')]
+                    if strict:
+                        cmd.append('--strict-routing')
+                    p = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding='utf-8')
+                    self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                    self.assertFalse((d / 'result.overflow.json').exists())
+                    if strict:
+                        evidence = json.loads((d / 'result.routing.json').read_text(encoding='utf-8'))
+                        self.assertEqual(evidence['outcome'], 'cli_failed')
+                        self.assertEqual(evidence['cli_exit_code'], 3)
+                        self.assertEqual(evidence['exit_code'], 1)
 
     def test_compactor_mode_returns_summary_and_refuses_grants(self):
         for provider in ('claude', 'codex'):
