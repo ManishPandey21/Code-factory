@@ -277,6 +277,52 @@ def memory_server(a):
     return sys.executable, [str(script), '--snapshot', str(a.memory_snapshot), '--outbox', str(a.memory_outbox)]
 
 
+MEMORY_PREFLIGHT_SECONDS = 30
+
+
+def check_memory_server(a):
+    """Start this run's memory server once, as the CLI will, and require both tools.
+
+    A server that dies at start (bad snapshot, an interpreter too old for its imports) reaches the
+    CLI only as "CONNECTION_CLOSED", and the builder then runs without memory while the run still
+    looks fine. Refuse the run instead, with the server's own error.
+    """
+    command, args = memory_server(a)
+    msgs = [{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
+             'params': {'protocolVersion': '2025-06-18', 'capabilities': {},
+                        'clientInfo': {'name': 'agent_bridge', 'version': '1'}}},
+            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}]
+    try:
+        proc = subprocess.run([command, *args], input=''.join(json.dumps(m) + '\n' for m in msgs),
+                              capture_output=True, text=True, encoding='utf-8', timeout=MEMORY_PREFLIGHT_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f'memory server did not start: no answer within {MEMORY_PREFLIGHT_SECONDS} s') from None
+    tools = []
+    for line in proc.stdout.splitlines():
+        with contextlib.suppress(ValueError, AttributeError, TypeError):
+            msg = json.loads(line)
+            if msg.get('id') == 2:
+                tools = sorted(t.get('name') for t in msg['result']['tools'])
+    if tools != sorted(MEMORY_TOOLS):
+        err = [line for line in proc.stderr.strip().splitlines() if line.strip()]
+        raise ValueError(f'memory server did not start (exit {proc.returncode}): '
+                         + (' | '.join(err[-3:]) if err else f'it listed tools {tools}'))
+
+
+def claude_memory_status(stdout):
+    """The factory_memory status in a Claude stream-json init message, or None when not reported."""
+    for line in stdout.splitlines():
+        with contextlib.suppress(ValueError):
+            item = json.loads(line)
+            if isinstance(item, dict) and item.get('type') == 'system' and item.get('subtype') == 'init':
+                for server in item.get('mcp_servers') or []:
+                    if isinstance(server, dict) and server.get('name') == MEMORY_SERVER:
+                        return str(server.get('status'))
+                return None
+    return None
+
+
 def claude_memory_config(a, folder):
     command, args = memory_server(a)
     path = Path(folder) / 'factory-memory-mcp.json'
@@ -392,6 +438,10 @@ def run(a, evidence):
         prompt += ('\nTransport override: do not write a result file yourself. Return ONLY the required JSON object '
                    'as your final answer; the local adapter will save it at the designated result path. '
                    'Do not mutate repository files or spawn agents.')
+    if a.memory_snapshot is not None:
+        check_memory_server(a)
+        if evidence is not None:
+            evidence['memory_server'] = {'preflight': 'ok'}
     profile = reviewer_environment(a.provider) if a.mode != 'builder' else contextlib.nullcontext(None)
     with profile as env, tempfile.TemporaryDirectory(prefix='infra-memory-mcp-') as mcp_folder:
         if a.provider == 'codex':
@@ -457,6 +507,12 @@ def run(a, evidence):
                             break
                 if envelope is None and not result.returncode:
                     raise ValueError('Claude stream ended without a result message')
+                if a.memory_snapshot is not None:
+                    status = claude_memory_status(result.stdout)
+                    evidence['memory_server']['cli_status'] = status
+                    if status is not None and status != 'connected':
+                        raise ValueError(f'Claude reported {MEMORY_SERVER} status {status!r}: the builder ran '
+                                         'without its memory tools')
             elif not result.returncode:
                 envelope = json.loads(result.stdout)
             else:
