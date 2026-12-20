@@ -302,7 +302,7 @@ class FactoryTests(unittest.TestCase):
             ledger.execute("UPDATE tickets SET attempts=3 WHERE id='B'")
         ledger.close()
         out=json.loads(self.cli('refresh','--ticket','B').stdout)
-        self.assertEqual((out['state'],out['attempts_used']),('PENDING',3))
+        self.assertEqual((out['state'],out['attempts_used'],out['free']),('PENDING',3,True))
         row=self.states()['B']
         self.assertEqual((row['state'],row['attempts'],row['head_sha'],row['review_json'],row['pr_url']),('PENDING',3,None,None,None))
         events=json.loads(self.cli('events','--limit','500').stdout)['events']
@@ -315,6 +315,30 @@ class FactoryTests(unittest.TestCase):
         self.assertTrue(row['verification_current'],row['verification_error'])
         self.assertEqual(row['base_sha'],self.git('rev-parse','HEAD'))
         self.cli('ledger-verify')
+    def test_refresh_on_an_unchanged_base_spends_an_attempt(self):
+        self.add('A');self.cli('run','--execute')
+        (Path(self.states()['A']['worktree'])/'stray.txt').write_text('x',encoding='utf-8')
+        row=self.states()['A']
+        self.assertTrue(row['verification_error'].startswith('Candidate changed'),row['verification_error'])
+        out=json.loads(self.cli('refresh','--ticket','A').stdout)
+        self.assertFalse(out['free'])
+        self.assertIn('spends an attempt',out['note'])
+        events=json.loads(self.cli('events','--limit','500').stdout)['events']
+        self.assertEqual([e['action'] for e in events if e['ticket']=='A'][-1],'refresh')
+        self.cli('run','--execute')
+        row=self.states()['A']
+        self.assertEqual((row['state'],row['attempts']),('READY',2))
+        # At the attempt limit the rebuild is refused as usual.
+        import sqlite3
+        ledger=sqlite3.connect(self.repo/'.git/infra-factory/ledger.sqlite3')
+        with ledger:
+            ledger.execute("UPDATE tickets SET attempts=3 WHERE id='A'")
+        ledger.close()
+        (Path(row['worktree'])/'stray.txt').write_text('x',encoding='utf-8')
+        self.cli('refresh','--ticket','A')
+        p=self.cli('run','--execute',code=2)
+        self.assertIn('Maximum attempt budget reached for A',p.stderr)
+        self.assertEqual((self.states()['A']['state'],self.states()['A']['attempts']),('PENDING',3))
     def test_refresh_is_gated_on_the_committed_config(self):
         self.stale_sibling()
         self.git('rm','-q','--cached','.infra-factory/config.json');self.git('commit','-qm','drop config')

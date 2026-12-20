@@ -28,10 +28,13 @@ python factory.py inbox --repo /path/to/project                 # what needs a p
 3. **Refreshes** a stale candidate: a READY or AWAITING_HUMAN ticket without a draft PR
    whose evidence no longer verifies, for example because a sibling was merged and the
    base moved. `factory.py refresh --ticket ID` moves it back to PENDING and this
-   round's `run` rebuilds it on the current base; the rebuild spends no attempt. One
-   refresh per candidate head; a refused refresh goes to the inbox. A candidate refused
-   only because the configuration is not committed is not stale (commit the
-   configuration), and one whose head is already in the base is recorded by reconcile.
+   round's `run` rebuilds it on the current base. The rebuild spends no attempt only
+   when the base moved since the candidate was built; otherwise it counts like a retry.
+   One refresh per ticket and base: a refused refresh, or a rebuild that is stale again
+   on the same base, goes to the inbox instead of looping. A candidate refused only
+   because the configuration is not committed or differs from the committed one is not
+   stale (commit or revert it), and one whose head is already in the base is recorded
+   by reconcile.
 4. **Publishes** READY candidates without a PR whose evidence is current (only with
    `--publish`; draft only). A stale candidate is never published or signed off by
    `policy-approve`; it is refreshed instead.

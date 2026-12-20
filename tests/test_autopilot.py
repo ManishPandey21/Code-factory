@@ -89,11 +89,22 @@ class PlanTests(unittest.TestCase):
         actions, _ = self.plan([a], policy_approve=True)
         self.assertEqual([x['action'] for x in actions], ['refresh'])
         self.assertTrue(inbox([a], {})[0]['need'].startswith('rebuild'))
-        # The same refresh is not attempted twice for one candidate.
-        memory = {'attempted': {'refresh:B:' + 'd' * 40: 'factory: Base checkout must be clean'}}
+        # One refresh per ticket and base: a failed one, or a rebuild (new head) stale again on the same base,
+        # goes to a person instead of looping.
+        b = dict(b, current_base='e' * 40)
+        actions, _ = self.plan([b], publish=True)
+        self.assertEqual(actions[0]['key'], 'refresh:B:' + 'e' * 40)
+        memory = {'attempted': {'refresh:B:' + 'e' * 40: 'factory: Base checkout must be clean'}}
         actions, esc = self.plan([b], memory, publish=True)
         self.assertEqual(actions, [])
         self.assertIn('automatic refresh failed', esc['B'])
+        memory = {'attempted': {'refresh:B:' + 'e' * 40: 'ok'}}
+        actions, esc = self.plan([dict(b, head_sha='9' * 40)], memory, publish=True)
+        self.assertEqual(actions, [])
+        self.assertIn('stale again', esc['B'])
+        # A new base is a new chance.
+        actions, _ = self.plan([dict(b, current_base='7' * 40)], memory, publish=True)
+        self.assertEqual([x['action'] for x in actions], ['refresh'])
 
     def test_config_gate_or_unrecorded_merge_is_not_stale(self):
         from runtime import CONFIG_GATE, UNRECORDED_MERGE
@@ -223,6 +234,50 @@ class AutopilotIntegration(unittest.TestCase):
         refresh = [e for e in b_events if e['action'] == 'refresh']
         self.assertEqual([(e['state'], e['reason']) for e in refresh], [('PENDING', old['verification_error'])])
         self.cli('ledger-verify')
+
+    def test_stale_rebuild_on_the_same_base_escalates(self):
+        self.add('B')
+        self.pilot('--execute')
+        dirty = lambda: (Path(self.states()['B']['worktree']) / 'stray.txt').write_text('x', encoding='utf-8')
+        dirty()  # the base does not move: only the retained worktree changed
+        row = self.states()['B']
+        self.assertTrue(row['verification_error'].startswith('Candidate changed'), row['verification_error'])
+        events = self.pilot('--execute')
+        steps = [(e['action'], e['ticket']) for e in events if e['event'] == 'step']
+        self.assertIn(('refresh', 'B'), steps)
+        row = self.states()['B']
+        self.assertEqual((row['state'], row['attempts']), ('READY', 2))  # base unchanged: the rebuild counts
+        self.assertTrue(row['verification_current'])
+        dirty()  # stale again, deterministically, on the same base
+        events = self.pilot('--execute')
+        steps = [(e['action'], e['ticket']) for e in events if e['event'] == 'step']
+        self.assertNotIn(('refresh', 'B'), steps)
+        stop = events[-1]
+        self.assertEqual(self.states()['B']['attempts'], 2)
+        item = next(i for i in stop['inbox'] if i.get('ticket') == 'B')
+        self.assertEqual(item['need'], 'diagnose')
+        self.assertIn('stale again', item['detail'])
+
+    def test_local_config_edit_is_not_called_stale(self):
+        import control_plane_api as api
+        from runtime import CONFIG_GATE, locations
+        self.add('B')
+        self.pilot('--execute')
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        c['timeout_seconds'] = 11
+        self.cfg.write_text(json.dumps(c), encoding='utf-8')  # edited, not committed
+        row = self.states()['B']
+        self.assertFalse(row['verification_current'])
+        self.assertTrue(row['verification_error'].startswith(CONFIG_GATE[1]), row['verification_error'])
+        plan = self.pilot('--publish')[0]['actions']
+        self.assertNotIn('refresh B', plan)
+        self.assertNotIn('publish B', plan)
+        listed = {i['ticket']: i for i in json.loads(self.cli('inbox').stdout)['inbox']}
+        self.assertFalse(listed['B']['need'].startswith('rebuild'), listed['B'])
+        home = locations(self.repo)[1]
+        self.assertNotIn('refresh', api.ticket_detail(home, self.repo, 'B')['commands'])
+        need = {i['ticket']: i['need'] for i in api.queue(home, self.repo)['items']}['B']
+        self.assertFalse(need.startswith('rebuild'), need)
 
     def test_reconcile_refusal_stops_the_round(self):
         self.add('A')

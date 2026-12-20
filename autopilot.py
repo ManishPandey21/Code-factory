@@ -73,10 +73,14 @@ def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_ap
                                 'run: factory.py recover --ticket ' + tid)
             continue
         if stale(t):
-            # Evidence from an earlier base can never be published or signed off; rebuild it (no attempt spent).
-            key = 'refresh:' + tid + ':' + str(t.get('head_sha'))
-            if key in attempted:
+            # Stale evidence can never be published or signed off; rebuild it. One refresh per ticket and base:
+            # each rebuild has a new head, so a head key would refresh a deterministically stale rebuild forever.
+            key = 'refresh:' + tid + ':' + str(t.get('current_base'))
+            if key in attempted and attempted[key] != 'ok':
                 escalations[tid] = 'automatic refresh failed: ' + attempted[key]
+            elif key in attempted:
+                escalations[tid] = ('stale again on the same base after an automatic refresh and rebuild: '
+                                    + stale(t))
             else:
                 actions.append({'action': 'refresh', 'ticket': tid, 'key': key, 'args': ['--ticket', tid]})
             continue
@@ -330,7 +334,10 @@ class Autopilot:
         code, stdout, stderr = self.factory('status')
         if code != 0:
             raise RuntimeError('status failed: ' + stderr.strip()[-2000:])
-        tickets = json.loads(stdout)['tickets']
+        data = json.loads(stdout)
+        tickets = data['tickets']
+        for t in tickets:
+            t['current_base'] = data.get('base')
         from records import connect
         with connect(self.home) as con:
             table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='repair_requests'").fetchone()

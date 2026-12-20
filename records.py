@@ -193,12 +193,16 @@ def update(home, ticket_id, state, repair_request=None, details=None, guard=None
 
 
 def refreshed(con, ticket_id):
-    """True while the ticket waits to rebuild a candidate `refresh` withdrew; that rebuild spends no attempt.
-
-    Only events recorded while it stayed PENDING (holds, releases, notes) may follow the refresh."""
+    """True while the ticket waits to rebuild a candidate `refresh` withdrew because the base moved; that
+    rebuild spends no attempt. A refresh on an unchanged base (`free` false, or missing in an older event)
+    spends one as usual. Only events recorded while it stayed PENDING (holds, releases, notes) may follow."""
     for e in con.execute('SELECT state, details FROM events WHERE ticket_id=? ORDER BY sequence DESC', (ticket_id,)):
-        if json.loads(e['details']).get('action') == 'refresh':
-            return e['state'] == 'PENDING'
+        try:
+            details = json.loads(e['details'])
+        except ValueError:
+            details = None
+        if isinstance(details, dict) and details.get('action') == 'refresh':
+            return e['state'] == 'PENDING' and details.get('free') is True
         if e['state'] != 'PENDING':
             return False
     return False

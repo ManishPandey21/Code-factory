@@ -325,8 +325,12 @@ def commands(row, repo):
 def currency(repo, c, rows):
     """Add status' verification_current and verification_error to READY/AWAITING_HUMAN rows (read-only checks)."""
     from evidence import candidate_currency
+    try:
+        base = _git(repo, 'rev-parse', c['base_ref']).strip() or None if c else None
+    except Exception:  # noqa: BLE001 - a missing base hides nothing recorded
+        base = None
     for row in rows:
-        row['verification_current'], row['verification_error'] = False, None
+        row['verification_current'], row['verification_error'], row['current_base'] = False, None, base
         if c and row['state'] in ('READY', 'AWAITING_HUMAN'):
             row['verification_current'], row['verification_error'] = candidate_currency(repo, c, row)
 

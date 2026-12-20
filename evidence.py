@@ -14,7 +14,7 @@ from egm import validate_handoff
 from verification_policy import validate_policy, validate_evidence
 from cold_workspace import clone_candidate, env_for_checks
 
-from runtime import UNRECORDED_MERGE, FactoryError, changed_entries, command, config, config_hash, diff_paths, dirty, git, invoke, protected, require_committed_config, within
+from runtime import CONFIG_GATE, UNRECORDED_MERGE, FactoryError, changed_entries, command, config, config_hash, diff_paths, dirty, git, invoke, protected, require_committed_config, within
 
 
 def sha_file(path):
@@ -417,10 +417,15 @@ def candidate_currency(repo, c, row):
         if snapshot.get(key) is not None and not isinstance(snapshot[key], str):
             snapshot[key] = json.dumps(snapshot[key])
     try:
+        # The gate first, against the current base: a local or uncommitted config edit reports the gate's own
+        # message (runtime.CONFIG_GATE), not "Configuration changed since verification", which reads as stale.
+        require_committed_config(repo, c, c['base_ref'])
         verify_candidate(repo, c, snapshot, require_approval=row['state'] == 'READY')
         return True, None
     except (AssertionError, FactoryError, OSError, KeyError, ValueError, TypeError) as exc:
         error = str(exc) or type(exc).__name__
+        if error.startswith(CONFIG_GATE):
+            return False, error
     if row.get('head_sha'):
         try:
             merged = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', row['head_sha'],

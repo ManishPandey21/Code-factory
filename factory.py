@@ -507,14 +507,19 @@ def refresh(repo, home, c, ticket_id):
         if now is None or (now['state'], now['head_sha']) != (state, head):
             raise FactoryError('The ticket changed while refreshing; check status and try again')
 
+    # Only a moved base makes the rebuild free; any other cause (a touched worktree, edited evidence)
+    # spends an attempt like a retry, so refreshing cannot bypass the attempt budget.
+    free = row['base_sha'] != base
     # As a new attempt starts: the stale candidate's head, review, checks, draft and handoff no longer describe
     # it. Branch, worktree and evidence files stay on disk; the event keeps the head that was dropped.
     update(home, ticket_id, 'PENDING', guard=unchanged, head_sha=None, review_json=None, checks_json=None,
            pr_url=None, handoff_json=None, error=None,
            details={'action': 'refresh', 'reason': reason, 'from': state, 'head': head, 'base': base,
-                    'superseded_pr': row['pr_url']})
-    print(json.dumps({'id': ticket_id, 'state': 'PENDING', 'reason': reason, 'attempts_used': row['attempts'],
-                      'maximum_attempts': attempt_limit(c)}))
+                    'free': free, 'superseded_pr': row['pr_url']})
+    note = ('the base moved since this candidate was built, so its rebuild spends no attempt' if free else
+            'the base has not moved, so the rebuild spends an attempt like a retry')
+    print(json.dumps({'id': ticket_id, 'state': 'PENDING', 'reason': reason, 'free': free, 'note': note,
+                      'attempts_used': row['attempts'], 'maximum_attempts': attempt_limit(c)}))
     return 0
 
 
@@ -592,6 +597,10 @@ def dispatch_command(args, repo, home):
             raise
         c, config_error = None, str(exc)
     if args.action == 'status':
+        try:
+            current_base = git(repo, 'rev-parse', c['base_ref']) if c is not None else None
+        except (FactoryError, OSError, KeyError):
+            current_base = None
         with connect(home) as con:
             rows = [dict(r) for r in con.execute('SELECT * FROM tickets ORDER BY updated,id')]
             for row in rows:
@@ -607,7 +616,7 @@ def dispatch_command(args, repo, home):
                 row['verification_current'], row['verification_error'] = candidate_currency(repo, c, row)
             if row['review_json']:
                 row['review_json'] = json.loads(row['review_json'])
-        print(json.dumps({'tickets': rows, 'coordinator_locked': (home / 'coordinator.lock').exists(),
+        print(json.dumps({'tickets': rows, 'base': current_base, 'coordinator_locked': (home / 'coordinator.lock').exists(),
                           'configuration_error': config_error}, indent=2))
         return 0
     if args.action == 'proposal':
