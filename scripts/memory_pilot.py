@@ -54,6 +54,38 @@ Do not guess the codeword: it is only in project memory.
 """
 
 
+def preflight(snap, outbox):
+    """Start the memory server the way the CLI will and list its tools; return (ok, detail).
+
+    A server that dies at start shows up in the CLI only as "CONNECTION_CLOSED", so run it
+    here first and print its own error.
+    """
+    script = FACTORY / 'memory_mcp.py'
+    msgs = [{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
+             'params': {'protocolVersion': '2025-06-18', 'capabilities': {},
+                        'clientInfo': {'name': 'memory-pilot', 'version': '1'}}},
+            {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+            {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}]
+    try:
+        proc = subprocess.run([sys.executable, str(script), '--snapshot', str(snap), '--outbox', str(outbox)],
+                              input=''.join(json.dumps(m) + '\n' for m in msgs), capture_output=True,
+                              text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f'{type(exc).__name__}: {exc}'
+    tools = []
+    for line in proc.stdout.splitlines():
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if msg.get('id') == 2:
+            tools = sorted(t.get('name') for t in (msg.get('result') or {}).get('tools', []))
+    if tools == ['RecallMemory', 'RecordMemory']:
+        return True, 'tools: ' + ', '.join(tools)
+    err = proc.stderr.strip().splitlines()
+    return False, f'exit {proc.returncode}; server stderr: ' + (' | '.join(err[-3:]) if err else '(none)')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--provider', choices=['claude', 'codex'], default='claude')
@@ -79,6 +111,15 @@ def main():
             '--prompt-file', str(prompt), '--result-file', str(result),
             '--memory-snapshot', str(snap), '--memory-outbox', str(outbox)]
     print('Pilot folder:', root)
+    print('Python:', sys.executable, sys.version.split()[0])
+    if sys.version_info < (3, 10):
+        print('WARNING: the factory needs Python 3.10 or newer (GETTING_STARTED.md).')
+    ok, detail = preflight(snap, outbox)
+    print(('PASS ' if ok else 'FAIL ') + 'memory server starts and lists both tools' + ('' if ok else f'  ({detail})'))
+    if not ok:
+        print('\nPILOT FAILED before the agent run: the CLI would report this server as CONNECTION_CLOSED.')
+        print('Kept for inspection:', root)
+        return 1
     print('Running:', ' '.join(argv))
     code = subprocess.run(argv, cwd=work).returncode
 
