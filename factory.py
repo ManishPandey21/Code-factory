@@ -223,6 +223,10 @@ def main(argv=None):
             p.add_argument('--issue', required=True, help='Canonical GitHub Issue URL')
         if name == 'add':
             p.add_argument('--idempotent', action='store_true')
+            p.add_argument('--over-limit', action='store_true',
+                           help="add past the goal's max_tickets; needs --reviewer and --note, recorded in the ledger")
+            p.add_argument('--reviewer')
+            p.add_argument('--note')
         if name in ('hold', 'release'):
             p.add_argument('--hold-version', type=int, required=True)
             p.add_argument('--reason', required=True)
@@ -776,8 +780,15 @@ def dispatch_command(args, repo, home):
         if args.action == 'add':
             t = validate_ticket(json.loads(Path(args.ticket).read_text(encoding='utf-8')))
             validate_handoff(repo, t, required=c.get('workflow') == 'egm')
+            override = None
+            if args.over_limit:
+                if not (args.reviewer or '').strip() or not (args.note or '').strip():
+                    raise FactoryError('--over-limit needs a nonempty --reviewer and --note')
+                override = {'reviewer': args.reviewer.strip(), 'note': args.note.strip()}
+            elif args.reviewer or args.note:
+                raise FactoryError('--reviewer and --note on add are only for --over-limit')
             with connect(home) as con:
-                reply = add_ticket(con, c, t, idempotent=args.idempotent)
+                reply = add_ticket(con, c, t, idempotent=args.idempotent, override=override)
             print(json.dumps(reply))
             return 0
         if args.action == 'reconcile':

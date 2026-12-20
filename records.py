@@ -208,7 +208,7 @@ def refreshed(con, ticket_id):
     return False
 
 
-def add_ticket(con, c, t, idempotent=False):
+def add_ticket(con, c, t, idempotent=False, reservation=None, override=None):
     """Insert a validated ticket and audit event in the caller's transaction."""
     existing = con.execute('SELECT * FROM tickets WHERE id=?', (t['id'],)).fetchone()
     if existing:
@@ -224,12 +224,20 @@ def add_ticket(con, c, t, idempotent=False):
     if t.get('goal') is not None:
         from goals import require_open_goal_covering
         require_open_goal_covering(con, t['goal'], t['paths'])
+        if override is None:
+            from goals import get_goal, goal_load
+            limit = json.loads(get_goal(con, t['goal'])['goal_json']).get('max_tickets', 8)
+            if goal_load(con, t['goal'], reservation) >= limit:
+                raise FactoryError(f'max_tickets {limit} reached for goal {t["goal"]} (tickets plus pending proposals); '
+                                   'raise max_tickets or add with --over-limit --reviewer NAME --note TEXT')
     reject_dependency_cycle(con, t)
     inherited = inherited_attempts(con, t)
     con.execute('INSERT INTO tickets(id,ticket,state,updated,attempts) VALUES(?,?,?,?,?)',
                 (t['id'], json.dumps(t), 'PENDING', time.time(), inherited))
-    record(con, t['id'], 'PENDING', {'action': 'add', 'supersedes': t.get('supersedes', []),
-                                     'inherited_attempts': inherited})
+    details = {'action': 'add', 'supersedes': t.get('supersedes', []), 'inherited_attempts': inherited}
+    if override is not None and t.get('goal') is not None:
+        details['override'] = {'reviewer': override['reviewer'], 'note': override['note']}
+    record(con, t['id'], 'PENDING', details)
     for old in t.get('supersedes', []):
         con.execute("UPDATE tickets SET state='REJECTED',error=?,updated=? WHERE id=?",
                     ('Superseded by ' + t['id'] + '; history kept', time.time(), old))

@@ -80,6 +80,16 @@ python factory.py goal add --repo /path/to/project --file goal.json
  "acceptance": ["..."], "paths": ["pricing", "tests"], "max_tickets": 8, "max_planner_runs": 8}
 ```
 
+`max_tickets` is one limit for every way a ticket joins a goal. It counts every ticket
+of the goal, whatever its state (MERGED and REJECTED included), plus the goal's PROPOSED
+proposals. The planner, `add --ticket`, `intake` and `proposal approve` all check it in
+the transaction that inserts the ticket (the coordinator lock is held), and a refusal
+exits 2. Approving a proposal consumes its own slot, so it is refused only when other
+tickets and proposals already fill the goal; replaying an approved ticket with
+`add --idempotent` is never refused. To go past the limit on purpose, run
+`add --ticket T --over-limit --reviewer NAME --note TEXT`; both are required and are
+recorded in the ticket's PENDING event (`override`).
+
 Each round, autopilot computes a digest of the goal's records (ticket ids and
 states, assets, exploration rows, proposal ids and states). It runs the planner
 (`commands.planner`, a read-only clone of base, Read/Grep only, no shell) only when

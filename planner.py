@@ -453,8 +453,7 @@ def check_proposals(con, goal: dict, result: dict) -> tuple[list[dict], list[dic
 
     invalidate_dependents()
     limit = goal.get('max_tickets', 8)
-    count = sum(1 for _, t in tickets.values() if t.get('goal') == goal_id)  # every goal ticket, whatever its state
-    count += sum(1 for p in stored if p['goal_id'] == goal_id and p['state'] == 'PROPOSED')
+    count = goals.goal_load(con, goal_id)
     for item in items:
         if item['reason'] is None:
             if count >= limit:
@@ -730,7 +729,7 @@ def approve_proposal(con, c, proposal_id, reviewer, note) -> dict:
         if target is None or ot.get('goal') != goal_id or target['state'] not in ('BLOCKED', 'REJECTED'):
             raise FactoryError(f'Proposal {proposal_id} supersedes {old}: only BLOCKED or REJECTED tickets of goal '
                                f'{goal_id} can be superseded')
-    added = records_add_ticket(con, c, ticket)
+    added = records_add_ticket(con, c, ticket, reservation=proposal_id)
     decided_by = 'human:' + reviewer
     con.execute("UPDATE proposals SET state='APPROVED', decided_by=?, note=?, decided=? WHERE id=?",
                 (decided_by, note, time.time(), proposal_id))
