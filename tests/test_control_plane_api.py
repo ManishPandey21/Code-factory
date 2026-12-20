@@ -55,6 +55,21 @@ class ControlPlaneApi(unittest.TestCase):
         self.assertTrue(api.ticket_detail(self.home_dir, self.repo, 'A')['head'])
         self.assertIsNone(api.ticket_detail(self.home_dir, self.repo, 'D')['head'])
 
+    def test_refresh_offered_only_for_a_stale_candidate(self):
+        self.add('A'); self.add('B'); self.cli('run', '--execute')
+        home = locations(self.repo)[1]
+        self.assertNotIn('refresh', api.ticket_detail(home, self.repo, 'B')['commands'])
+        self.assertIn('publish', api.ticket_detail(home, self.repo, 'B')['commands'])
+        self.git('merge', '--no-ff', '-q', '-m', 'merge A', self.states()['A']['head_sha'])
+        self.cli('reconcile', '--execute')
+        commands = api.ticket_detail(home, self.repo, 'B')['commands']
+        self.assertEqual(commands['refresh'], ['python', 'factory.py', 'refresh', '--repo', str(self.repo), '--ticket', 'B'])
+        self.assertNotIn('publish', commands)
+        items = {i['ticket']: i for i in api.queue(home, self.repo)['items']}
+        self.assertEqual(items['B']['need'], 'rebuild against current base')
+        self.assertEqual(items['B']['category'], 'Rebuild')
+        self.assertTrue(items['B']['detail'].startswith('Base changed'))
+
     def test_queue_keys_unique_for_breaker_and_risk_review(self):
         import records
         self.build()

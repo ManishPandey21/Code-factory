@@ -68,9 +68,56 @@ class PlanTests(unittest.TestCase):
         self.assertIn('already attempted', esc['A'])
 
     def test_publish_is_opt_in_and_precedes_agent_work(self):
-        tickets = [ticket('A', 'BLOCKED', error='e'), ticket('B', 'READY', head_sha='d' * 40)]
+        tickets = [ticket('A', 'BLOCKED', error='e'), ticket('B', 'READY', head_sha='d' * 40, verification_current=True)]
         self.assertEqual([a['action'] for a in self.plan(tickets)[0]], ['retry'])
         self.assertEqual([a['action'] for a in self.plan(tickets, publish=True)[0]], ['publish', 'retry'])
+
+    def test_stale_candidate_is_not_published_or_recommended(self):
+        stale = 'Base changed or is dirty; fresh review/checks required'
+        b = ticket('B', 'READY', head_sha='d' * 40, verification_current=False, verification_error=stale)
+        actions, esc = self.plan([b], publish=True)
+        self.assertEqual([a['action'] + ' ' + a['ticket'] for a in actions], ['refresh B'])
+        self.assertEqual(actions[0]['args'], ['--ticket', 'B'])
+        self.assertEqual(esc, {})
+        item = inbox([b], esc)[0]
+        self.assertTrue(item['need'].startswith('rebuild'), item)
+        self.assertEqual(item['detail'], stale)
+        self.assertIn('factory.py refresh --ticket B', item['command'])
+        # A stale risk gate is rebuilt too, never signed off under the standing policy.
+        a = ticket('A', 'AWAITING_HUMAN', head_sha='a' * 40, verification_current=False, verification_error=stale,
+                   review_json={'risk': {'digest': 'x'}})
+        actions, _ = self.plan([a], policy_approve=True)
+        self.assertEqual([x['action'] for x in actions], ['refresh'])
+        self.assertTrue(inbox([a], {})[0]['need'].startswith('rebuild'))
+        # The same refresh is not attempted twice for one candidate.
+        memory = {'attempted': {'refresh:B:' + 'd' * 40: 'factory: Base checkout must be clean'}}
+        actions, esc = self.plan([b], memory, publish=True)
+        self.assertEqual(actions, [])
+        self.assertIn('automatic refresh failed', esc['B'])
+
+    def test_config_gate_or_unrecorded_merge_is_not_stale(self):
+        from runtime import CONFIG_GATE, UNRECORDED_MERGE
+        for error in (CONFIG_GATE[0] + ' at ' + 'f' * 40 + '; commit it', CONFIG_GATE[1] + ' at HEAD; commit it'):
+            b = ticket('B', 'READY', head_sha='d' * 40, verification_current=False, verification_error=error)
+            self.assertEqual(self.plan([b], publish=True), ([], {}))
+            self.assertEqual(inbox([b], {})[0]['need'], 'publish or merge')
+        b = ticket('B', 'READY', head_sha='d' * 40, verification_current=False,
+                   verification_error=UNRECORDED_MERGE + '; run factory.py reconcile --execute')
+        self.assertEqual(self.plan([b], publish=True), ([], {}))
+        item = inbox([b], {})[0]
+        self.assertEqual(item['need'], 'record merge')
+        self.assertIn('reconcile --execute', item['command'])
+
+    def test_config_gate_messages_carry_the_prefixes(self):
+        import tempfile, subprocess
+        from runtime import CONFIG_GATE, FactoryError, require_committed_config
+        with tempfile.TemporaryDirectory() as tmp:
+            git = ['git', '-C', tmp, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+            subprocess.check_call(git[:3] + ['init', '-q'])
+            subprocess.check_call(git + ['commit', '-q', '--allow-empty', '-m', 'empty'])
+            with self.assertRaises(FactoryError) as caught:
+                require_committed_config(Path(tmp), {'x': 1})
+            self.assertTrue(str(caught.exception).startswith(CONFIG_GATE[0]))
 
     def test_repaired_candidate_is_not_published_automatically(self):
         t = ticket('A', 'READY', head_sha='e' * 40, repaired=True)
@@ -141,6 +188,41 @@ class AutopilotIntegration(unittest.TestCase):
         steps = [e for e in events if e['event'] == 'step' and e['action'] == 'reconcile']
         self.assertEqual(steps[0]['returncode'], 0)
         self.assertLess(events.index(steps[0]), next(i for i, e in enumerate(events) if e['event'] == 'plan'))
+
+    def test_inbox_after_sibling_merge_asks_for_rebuild(self):
+        self.add('A'); self.add('B')
+        stop = self.pilot('--execute')[-1]
+        self.assertEqual(stop['states'], {'A': 'READY', 'B': 'READY'})
+        self.git('merge', '--no-ff', '-q', '-m', 'merge A', self.states()['A']['head_sha'])
+        old = self.states()['B']
+        self.assertFalse(old['verification_current'])
+        self.assertTrue(old['verification_error'].startswith('Base changed'), old['verification_error'])
+        listed = {i['ticket']: i for i in json.loads(self.cli('inbox').stdout)['inbox']}
+        self.assertEqual(listed['A']['need'], 'record merge')  # not yet reconciled: never "rebuild A"
+        self.assertTrue(listed['B']['need'].startswith('rebuild'), listed['B'])
+        preview = self.pilot('--publish')[0]['actions']
+        self.assertNotIn('publish B', preview)
+        self.assertNotIn('refresh A', preview)
+        events = self.pilot('--execute', '--publish')
+        stop = events[-1]
+        self.assertTrue(stop['reason'].startswith('quiescent'), stop)
+        self.assertEqual(stop['states'], {'A': 'MERGED', 'B': 'READY'})
+        row = self.states()['B']
+        self.assertTrue(row['verification_current'], row['verification_error'])
+        self.assertEqual(row['base_sha'], self.git('rev-parse', 'HEAD'))
+        self.assertNotEqual(row['head_sha'], old['head_sha'])
+        self.assertEqual(row['attempts'], old['attempts'])  # a refresh spends no attempt
+        steps = [(e['action'], e['ticket']) for e in events if e['event'] == 'step']
+        self.assertLess(steps.index(('refresh', 'B')), steps.index(('run', 'B')))
+        if ('publish', 'B') in steps:  # only the rebuilt, current candidate may be published
+            self.assertLess(steps.index(('run', 'B')), steps.index(('publish', 'B')))
+        ledger = json.loads(self.cli('events', '--limit', '500').stdout)
+        self.assertFalse(ledger['has_more'])
+        b_events = [e for e in ledger['events'] if e['ticket'] == 'B']
+        self.assertNotIn('BLOCKED', [e['state'] for e in b_events])
+        refresh = [e for e in b_events if e['action'] == 'refresh']
+        self.assertEqual([(e['state'], e['reason']) for e in refresh], [('PENDING', old['verification_error'])])
+        self.cli('ledger-verify')
 
     def test_reconcile_refusal_stops_the_round(self):
         self.add('A')

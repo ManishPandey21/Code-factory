@@ -267,6 +267,65 @@ class FactoryTests(unittest.TestCase):
         self.assertEqual(done['changes'],preview['changes'])
         self.assertEqual(self.states()['A']['state'],'MERGED')
         self.assertEqual(json.loads(self.cli('reconcile','--execute').stdout)['changes'],[])
+    def stale_sibling(self):
+        """A and B READY on one base; A merged by hand, so B's evidence no longer describes the base."""
+        self.add('A');self.add('B');self.cli('run','--execute')
+        self.git('merge','--no-ff','-q','-m','merge A',self.states()['A']['head_sha'])
+        self.cli('reconcile','--execute')
+        row=self.states()['B']
+        self.assertEqual((row['state'],row['verification_current']),('READY',False))
+        self.assertTrue(row['verification_error'].startswith('Base changed'),row['verification_error'])
+        return row
+    def test_refresh_refused_when_current(self):
+        self.add('A')
+        p=self.cli('refresh','--ticket','A',code=2)
+        self.assertIn('PENDING',p.stderr)
+        self.cli('run','--execute');row=self.states()['A']
+        self.assertTrue(row['verification_current']);self.assertIsNone(row['verification_error'])
+        p=self.cli('refresh','--ticket','A',code=2)
+        self.assertIn('still current',p.stderr)
+        self.assertEqual(self.states()['A']['state'],'READY')
+        self.git('merge','--ff-only','-q',row['head_sha'])
+        p=self.cli('refresh','--ticket','A',code=2)
+        self.assertIn('reconcile',p.stderr)
+        self.cli('reconcile','--execute')
+        self.assertEqual(self.states()['A']['state'],'MERGED')
+        p=self.cli('refresh','--ticket','A',code=2)
+        self.assertIn('MERGED',p.stderr)
+        self.cli('refresh','--ticket','UNKNOWN',code=2)
+    def test_refresh_keeps_attempts(self):
+        old=self.stale_sibling()
+        # Even a candidate that used the whole attempt budget may be rebuilt on the new base.
+        import sqlite3
+        ledger=sqlite3.connect(self.repo/'.git/infra-factory/ledger.sqlite3')
+        with ledger:
+            ledger.execute("UPDATE tickets SET attempts=3 WHERE id='B'")
+        ledger.close()
+        out=json.loads(self.cli('refresh','--ticket','B').stdout)
+        self.assertEqual((out['state'],out['attempts_used']),('PENDING',3))
+        row=self.states()['B']
+        self.assertEqual((row['state'],row['attempts'],row['head_sha'],row['review_json'],row['pr_url']),('PENDING',3,None,None,None))
+        events=json.loads(self.cli('events','--limit','500').stdout)['events']
+        last=[e for e in events if e['ticket']=='B'][-1]
+        self.assertEqual((last['action'],last['state'],last['reason']),('refresh','PENDING',old['verification_error']))
+        self.cli('refresh','--ticket','B',code=2)  # PENDING: nothing to refresh
+        self.cli('run','--execute')
+        row=self.states()['B']
+        self.assertEqual((row['state'],row['attempts']),('READY',3))
+        self.assertTrue(row['verification_current'],row['verification_error'])
+        self.assertEqual(row['base_sha'],self.git('rev-parse','HEAD'))
+        self.cli('ledger-verify')
+    def test_refresh_is_gated_on_the_committed_config(self):
+        self.stale_sibling()
+        self.git('rm','-q','--cached','.infra-factory/config.json');self.git('commit','-qm','drop config')
+        row=self.states()['B']
+        self.assertFalse(row['verification_current'])
+        p=self.cli('refresh','--ticket','B',code=2)
+        self.assertIn('not committed',p.stderr)
+        self.assertEqual(self.states()['B']['state'],'READY')
+        self.commit()
+        self.cli('refresh','--ticket','B')
+        self.assertEqual(self.states()['B']['state'],'PENDING')
     def test_uncommitted_config_cannot_lower_human_levels(self):
         import test_assurance
         test_assurance.AssuranceTests.configure(self)

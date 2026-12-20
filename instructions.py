@@ -89,7 +89,11 @@ def attempt_history(home, tid):
         if state == 'RUNNING' and type(details.get('attempts')) is int:
             current = {'n': details['attempts'], 'outcome': None, 'error': None,
                        'worktree': details.get('worktree'), 'candidate': None}
-            attempts.append(current)
+            if attempts and attempts[-1]['n'] == current['n']:
+                # A rebuild after `refresh` reuses the attempt number: it replaces the stale candidate's entry.
+                attempts[-1] = current
+            else:
+                attempts.append(current)
             continue
         if current is None:
             continue

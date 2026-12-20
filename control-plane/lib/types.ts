@@ -195,7 +195,7 @@ export interface TicketDetail {
   logs: { directory: string | null; files: { name: string; bytes: number }[]; tails: Record<string, string | null> };
   events: LedgerEvent[];
   autopilot: JournalEvent[];
-  commands: Partial<Record<'approve' | 'reject' | 'hold' | 'release' | 'retry' | 'publish', string[]>>;
+  commands: Partial<Record<'approve' | 'reject' | 'hold' | 'release' | 'retry' | 'publish' | 'refresh', string[]>>;
   not_instrumented: string[];
 }
 

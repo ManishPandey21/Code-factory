@@ -192,6 +192,18 @@ def update(home, ticket_id, state, repair_request=None, details=None, guard=None
 
 
 
+def refreshed(con, ticket_id):
+    """True while the ticket waits to rebuild a candidate `refresh` withdrew; that rebuild spends no attempt.
+
+    Only events recorded while it stayed PENDING (holds, releases, notes) may follow the refresh."""
+    for e in con.execute('SELECT state, details FROM events WHERE ticket_id=? ORDER BY sequence DESC', (ticket_id,)):
+        if json.loads(e['details']).get('action') == 'refresh':
+            return e['state'] == 'PENDING'
+        if e['state'] != 'PENDING':
+            return False
+    return False
+
+
 def add_ticket(con, c, t, idempotent=False):
     """Insert a validated ticket and audit event in the caller's transaction."""
     existing = con.execute('SELECT * FROM tickets WHERE id=?', (t['id'],)).fetchone()

@@ -23,16 +23,26 @@ python factory.py inbox --repo /path/to/project                 # what needs a p
    you made with nothing else waiting is still recorded, and a merged candidate is
    never published. A refusal (dirty base, uncommitted configuration) stops the round.
    The preview writes nothing.
-2. Reads `status`.
-3. **Publishes** READY candidates without a PR (only with `--publish`; draft only).
-4. **Repairs** a BLOCKED candidate whose recorded review says `CHANGES_REQUIRED`,
+2. Reads `status`, including whether each candidate's evidence is still current
+   (`verification_current`, and `verification_error` with the reason when it is not).
+3. **Refreshes** a stale candidate: a READY or AWAITING_HUMAN ticket without a draft PR
+   whose evidence no longer verifies, for example because a sibling was merged and the
+   base moved. `factory.py refresh --ticket ID` moves it back to PENDING and this
+   round's `run` rebuilds it on the current base; the rebuild spends no attempt. One
+   refresh per candidate head; a refused refresh goes to the inbox. A candidate refused
+   only because the configuration is not committed is not stale (commit the
+   configuration), and one whose head is already in the base is recorded by reconcile.
+4. **Publishes** READY candidates without a PR whose evidence is current (only with
+   `--publish`; draft only). A stale candidate is never published or signed off by
+   `policy-approve`; it is refreshed instead.
+5. **Repairs** a BLOCKED candidate whose recorded review says `CHANGES_REQUIRED`,
    when `repair_policy` is configured. One repair per exact candidate head.
-5. **Retries** any other BLOCKED ticket once per distinct failure.
-6. **Runs** whatever `run` would select (dependencies merged, no path overlap,
+6. **Retries** any other BLOCKED ticket once per distinct failure.
+7. **Runs** whatever `run` would select (dependencies merged, no path overlap,
    at most `max_parallel`).
-7. **Plans**: runs the planner once for each OPEN goal whose records changed since
+8. **Plans**: runs the planner once for each OPEN goal whose records changed since
    its last run (see [Goals and the planner](#goals-and-the-planner)).
-8. Repeats until a round changes nothing (`quiescent`), or a budget stops it.
+9. Repeats until a round changes nothing (`quiescent`), or a budget stops it.
 
 Every step is an ordinary `factory.py` subcommand in a child process, so the
 coordinator lock, attempt budget, holds, evidence revalidation and ledger events
@@ -187,7 +197,7 @@ policy invalidates every earlier candidate, so it cannot be widened retroactivel
 Builders cannot edit it (`.infra-factory` is protected).
 
 Only the committed policy counts. Every `--execute` operation (`run`, `approve`,
-`publish`, `repair`, `policy-approve`, `reconcile`, `autopilot`) refuses unless
+`publish`, `repair`, `policy-approve`, `reconcile`, `autopilot`, and `refresh`, which has no preview) refuses unless
 `.infra-factory/config.json` is committed at the base and equal to the active
 configuration (compared as parsed JSON, so line endings and key order do not matter).
 An untracked config, as `init` leaves it, or a local edit never approves anything, and

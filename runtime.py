@@ -196,6 +196,13 @@ def committed_config(repo, ref):
         raise FactoryError(f'Committed configuration at {ref} is not valid JSON; fix and commit {CONFIG_PATH}') from exc
 
 
+# How require_committed_config's refusals begin. A candidate refused only by this gate is not stale:
+# rebuilding it would not help, committing the configuration would (autopilot.stale).
+CONFIG_GATE = ('Configuration is not committed', 'Configuration differs from the committed one')
+# status reports this when a candidate's head is already in the base but reconcile has not recorded it.
+UNRECORDED_MERGE = 'Candidate is merged into the base'
+
+
 def require_committed_config(repo, c, ref='HEAD'):
     """Every --execute operation runs on the committed configuration only.
 
@@ -206,9 +213,9 @@ def require_committed_config(repo, c, ref='HEAD'):
     """
     committed = committed_config(repo, ref)
     if committed is None:
-        raise FactoryError(f'Configuration is not committed at {ref}; commit {CONFIG_PATH} before --execute')
+        raise FactoryError(f'{CONFIG_GATE[0]} at {ref}; commit {CONFIG_PATH} before --execute')
     if config_hash(committed) != config_hash(c):
-        raise FactoryError(f'Configuration differs from the committed one at {ref}; '
+        raise FactoryError(f'{CONFIG_GATE[1]} at {ref}; '
                            f'commit or revert {CONFIG_PATH} before --execute')
 
 

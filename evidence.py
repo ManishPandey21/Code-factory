@@ -14,7 +14,7 @@ from egm import validate_handoff
 from verification_policy import validate_policy, validate_evidence
 from cold_workspace import clone_candidate, env_for_checks
 
-from runtime import FactoryError, changed_entries, command, config, config_hash, diff_paths, dirty, git, invoke, protected, require_committed_config, within
+from runtime import UNRECORDED_MERGE, FactoryError, changed_entries, command, config, config_hash, diff_paths, dirty, git, invoke, protected, require_committed_config, within
 
 
 def sha_file(path):
@@ -405,3 +405,28 @@ def verify_candidate(repo, c, row, require_pass=True, require_approval=True):
             raise FactoryError('Independent risk assessment requires exact-candidate human approval')
     return review
 
+
+def candidate_currency(repo, c, row):
+    """(verification_current, verification_error) for a READY or AWAITING_HUMAN row, as status reports them.
+
+    `row` may hold `ticket` and `review_json` parsed (status, control plane) or as stored. The error is the
+    reason verify_candidate refused, or UNRECORDED_MERGE when the head is already in the base, so a merge
+    reconcile has not recorded yet is never mistaken for a candidate to rebuild."""
+    snapshot = dict(row)
+    for key in ('ticket', 'review_json'):
+        if snapshot.get(key) is not None and not isinstance(snapshot[key], str):
+            snapshot[key] = json.dumps(snapshot[key])
+    try:
+        verify_candidate(repo, c, snapshot, require_approval=row['state'] == 'READY')
+        return True, None
+    except (AssertionError, FactoryError, OSError, KeyError, ValueError, TypeError) as exc:
+        error = str(exc) or type(exc).__name__
+    if row.get('head_sha'):
+        try:
+            merged = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', row['head_sha'],
+                                     c['base_ref']], capture_output=True, timeout=60).returncode == 0
+        except (OSError, KeyError, subprocess.SubprocessError):
+            merged = False
+        if merged:
+            return False, UNRECORDED_MERGE + '; run factory.py reconcile --execute to record it'
+    return False, error

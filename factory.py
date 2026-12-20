@@ -19,11 +19,11 @@ from skill_inventory import helper_prompt
 from egm import validate_handoff
 from verification_policy import validate_policy
 
-from runtime import ACTIVE, CLI_SLOTS, COMPLEXITIES, FactoryError, GIT_LOCK, MAX_ATTEMPTS, STOP, TransientError, VERIFY_LOCK, alive, assert_committed_scope, attempt_limit, changed_entries, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, kill_tree, locations, lock, overlap, protected, require_committed_config, reserved, run_agent, scoped, within
-from records import add_ticket, connect, inherited_attempts, initialize_db, record, reject_dependency_cycle, update, validate_ticket
+from runtime import ACTIVE, CLI_SLOTS, COMPLEXITIES, UNRECORDED_MERGE, FactoryError, GIT_LOCK, MAX_ATTEMPTS, STOP, TransientError, VERIFY_LOCK, alive, assert_committed_scope, attempt_limit, changed_entries, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, kill_tree, locations, lock, overlap, protected, require_committed_config, reserved, run_agent, scoped, within
+from records import add_ticket, connect, inherited_attempts, initialize_db, record, refreshed, reject_dependency_cycle, update, validate_ticket
 from dispatch import builder_key, execute_ticket, reviewer_spec_for, routing_evidence, select_tickets, strict_routing
 from knowledge import assets_merged, set_asset_status
-from evidence import MANIFESTS, TEST_DIRS, acceptance_items, check_evidence_files, cold_checks, guard_verification_inputs, refuse_links, sha_file, toolchain_identity, validate_review_evidence, verification_sensitive, verify_candidate
+from evidence import MANIFESTS, TEST_DIRS, acceptance_items, candidate_currency, check_evidence_files, cold_checks, guard_verification_inputs, refuse_links, sha_file, toolchain_identity, validate_review_evidence, verification_sensitive, verify_candidate
 
 
 def publish(repo, home, c, ticket_id, execute):
@@ -212,12 +212,12 @@ def memory_command(args, repo, home, c):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest='action', required=True)
-    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue', 'autopilot', 'inbox', 'policy-approve', 'ledger-verify', 'memory', 'reconcile'):
+    for name in ('init', 'add', 'status', 'run', 'recover', 'unlock', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'events', 'dashboard', 'intake', 'link-issue', 'autopilot', 'inbox', 'policy-approve', 'ledger-verify', 'memory', 'reconcile', 'refresh'):
         p = subs.add_parser(name)
         p.add_argument('--repo', required=True)
         if name == 'init':
             p.add_argument('--apply', action='store_true')
-        if name in ('add', 'recover', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'intake', 'link-issue', 'policy-approve'):
+        if name in ('add', 'recover', 'publish', 'retry', 'reject', 'hold', 'release', 'approve', 'repair', 'intake', 'link-issue', 'policy-approve', 'refresh'):
             p.add_argument('--ticket', required=True)
         if name in ('intake', 'link-issue'):
             p.add_argument('--issue', required=True, help='Canonical GitHub Issue URL')
@@ -465,6 +465,59 @@ def reconcile_ancestry(con, repo: Path, base: str, rows: list, execute: bool) ->
     return changes
 
 
+REFRESH_REFUSALS = {
+    'PENDING': 'it has no candidate yet; run builds it',
+    'RUNNING': 'it is in flight; wait for it, or recover it if its process is gone',
+    'REVIEWING': 'it is in flight; wait for it, or recover it if its process is gone',
+    'BLOCKED': 'use retry once you have diagnosed the error',
+    'MERGED': 'its candidate is already merged into the base',
+    'REJECTED': 'add a superseding ticket instead',
+}
+
+
+def refresh(repo, home, c, ticket_id):
+    """Move a stale, unmerged READY/AWAITING_HUMAN candidate back to PENDING (finding 03, decision D2).
+
+    The caller holds the coordinator lock. The rebuild spends no attempt (records.refreshed). Refused while
+    the configuration is not committed, so a config refusal is never mistaken for stale evidence."""
+    base = clean_base(repo, c, True)
+    with connect(home) as con:
+        require_unheld(con, ticket_id)
+        row = con.execute('SELECT * FROM tickets WHERE id=?', (ticket_id,)).fetchone()
+    if row is None:
+        raise FactoryError('Unknown ticket: ' + ticket_id)
+    state, head = row['state'], row['head_sha']
+    if state not in ('READY', 'AWAITING_HUMAN'):
+        raise FactoryError(f'Refresh applies only to READY or AWAITING_HUMAN candidates; {ticket_id} is {state}: '
+                           + REFRESH_REFUSALS.get(state, 'nothing to refresh'))
+    if head:
+        merged = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', head, base],
+                                capture_output=True, timeout=60).returncode
+        if merged == 0:
+            raise FactoryError(UNRECORDED_MERGE + '; run factory.py reconcile --execute to record it')
+        if merged != 1:
+            raise FactoryError('Cannot verify candidate ancestry')
+    current, reason = candidate_currency(repo, c, dict(row))
+    if current:
+        raise FactoryError('Candidate evidence is still current on base ' + base + '; publish or approve it '
+                           'instead of rebuilding (status shows verification_current)')
+
+    def unchanged(con):
+        now = con.execute('SELECT state, head_sha FROM tickets WHERE id=?', (ticket_id,)).fetchone()
+        if now is None or (now['state'], now['head_sha']) != (state, head):
+            raise FactoryError('The ticket changed while refreshing; check status and try again')
+
+    # As a new attempt starts: the stale candidate's head, review, checks, draft and handoff no longer describe
+    # it. Branch, worktree and evidence files stay on disk; the event keeps the head that was dropped.
+    update(home, ticket_id, 'PENDING', guard=unchanged, head_sha=None, review_json=None, checks_json=None,
+           pr_url=None, handoff_json=None, error=None,
+           details={'action': 'refresh', 'reason': reason, 'from': state, 'head': head, 'base': base,
+                    'superseded_pr': row['pr_url']})
+    print(json.dumps({'id': ticket_id, 'state': 'PENDING', 'reason': reason, 'attempts_used': row['attempts'],
+                      'maximum_attempts': attempt_limit(c)}))
+    return 0
+
+
 def ticket_rows(con):
     rows = [dict(r) for r in con.execute('SELECT * FROM tickets ORDER BY updated,id')]
     from issue_intake import issue_link
@@ -548,14 +601,10 @@ def dispatch_command(args, repo, home):
                 row['publication_held'] = row['hold_reason'] is not None
         for row in rows:
             row['ticket'] = json.loads(row['ticket'])
-            row['verification_current'] = False
+            # verification_error says why the evidence is not current (None when it is, or not checked).
+            row['verification_current'], row['verification_error'] = False, None
             if row['state'] in ('READY', 'AWAITING_HUMAN') and c is not None:
-                try:
-                    snapshot = dict(row, ticket=json.dumps(row['ticket']))
-                    verify_candidate(repo, c, snapshot, require_approval=row['state'] == 'READY')
-                    row['verification_current'] = True
-                except (AssertionError, FactoryError, OSError, KeyError, ValueError, TypeError):
-                    pass
+                row['verification_current'], row['verification_error'] = candidate_currency(repo, c, row)
             if row['review_json']:
                 row['review_json'] = json.loads(row['review_json'])
         print(json.dumps({'tickets': rows, 'coordinator_locked': (home / 'coordinator.lock').exists(),
@@ -695,6 +744,8 @@ def dispatch_command(args, repo, home):
                 record(con, args.ticket, 'PENDING', {'action': 'retry', 'attempts_used': row['attempts']})
             print(json.dumps({'id': args.ticket, 'state': 'PENDING', 'attempts_used': row['attempts'], 'maximum_attempts': attempt_limit(c)}))
             return 0
+        if args.action == 'refresh':
+            return refresh(repo, home, c, args.ticket)
         if args.action == 'publish':
             with connect(home) as con:
                 require_unheld(con, args.ticket)
@@ -744,9 +795,11 @@ def dispatch_command(args, repo, home):
             return 0
         if not isinstance(c.get('checks'), list) or not c['checks']:
             raise FactoryError('Configure at least one check argv; missing checks are never green')
+        with connect(home) as con:
+            free = {t['id'] for t in selected if refreshed(con, t['id'])}
         for ticket in selected:
             attempts = next(r['attempts'] for r in rows if r['id'] == ticket['id'])
-            if attempts >= attempt_limit(c):
+            if attempts >= attempt_limit(c) and ticket['id'] not in free:
                 raise FactoryError('Maximum attempt budget reached for ' + ticket['id'])
             validate_handoff(repo, ticket, required=c.get('workflow') == 'egm')
             validate_policy(c, ticket)
