@@ -322,3 +322,25 @@ data={'verdict':'PASS','reviewed_head':'abc','base':'def','findings':[]}
     def test_claude_final(self):self.check('claude')
     def test_codex_invalid_json(self):self.check('codex',True)
     def test_claude_error(self):self.check('claude',True)
+
+
+class ResolveCliTests(unittest.TestCase):
+    """Windows npm installs a claude.cmd shim that subprocess without a shell cannot launch by bare name."""
+
+    def setUp(self):
+        sys.path.insert(0, str(ROOT))
+        import agent_bridge
+        self.resolve = agent_bridge.resolve_cli
+
+    def test_uses_the_path_of_the_given_environment(self):
+        with tempfile.TemporaryDirectory() as td:
+            name = 'claude.cmd' if os.name == 'nt' else 'claude'
+            shim = Path(td) / name
+            shim.write_text('@echo off\n' if os.name == 'nt' else '#!/bin/sh\n', encoding='utf-8')
+            shim.chmod(0o755)
+            found = self.resolve('claude', {'PATH': td, 'PATHEXT': '.COM;.EXE;.BAT;.CMD'})
+            self.assertEqual(Path(found).resolve(), shim.resolve())
+
+    def test_missing_cli_keeps_the_bare_name(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(self.resolve('claude', {'PATH': td}), 'claude')
