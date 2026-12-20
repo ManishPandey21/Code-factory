@@ -84,7 +84,7 @@ class AuditRegressions(_base.FactoryTests):
 
     def test_rejecting_holder_releases_paths(self):
         self.add('A', ['shared']); self.add('B', ['shared/module.py'])
-        self.cli('run', '--execute', '--limit', '1'); self.cli('reject', '--ticket', 'A')
+        self.cli('run', '--execute', '--limit', '1'); self.cli('reject', '--ticket', 'A', '--expect-head', self.states()['A']['head_sha'] or 'none', '--reason', 'not wanted')
         self.assertEqual(json.loads(self.cli('run').stdout)['selected'], ['B'])
 
     def test_waiting_explains_unmet_dependency(self):

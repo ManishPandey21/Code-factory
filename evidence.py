@@ -14,7 +14,7 @@ from egm import validate_handoff
 from verification_policy import validate_policy, validate_evidence
 from cold_workspace import clone_candidate, env_for_checks
 
-from runtime import FactoryError, changed_entries, command, config, config_hash, diff_paths, dirty, git, invoke, protected, within
+from runtime import FactoryError, changed_entries, command, config, config_hash, diff_paths, dirty, git, invoke, protected, require_committed_config, within
 
 
 def sha_file(path):
@@ -340,6 +340,7 @@ def verify_candidate(repo, c, row, require_pass=True, require_approval=True):
         raise FactoryError('Configuration changed since verification; fresh review/checks required')
     if git(repo, 'rev-parse', c['base_ref']) != base or git(repo, 'rev-parse', 'HEAD') != base or dirty(repo, True):
         raise FactoryError('Base changed or is dirty; fresh review/checks required')
+    require_committed_config(repo, c, base)
     if git(repo, 'rev-parse', 'refs/heads/' + branch) != head or git(work, 'rev-parse', 'HEAD') != head or dirty(work):
         raise FactoryError('Candidate changed or is dirty')
     review, checks = json.loads(row['review_json']), json.loads(row['checks_json'])

@@ -53,9 +53,14 @@ autopilot, configuration, audits) is indexed in [docs/](docs/README.md).
 
 - **Unreleased:** `factory.py autopilot --execute [--publish]` drives tickets through
   run, review repair and bounded retries, then stops at one `inbox` of human
-  decisions. It never approves or merges. Goals and a read-only planner propose
+  decisions. It never merges, and it approves a risk gate only under a standing
+  `approval_policy` committed in `.infra-factory/config.json`. `run`, `approve`,
+  `publish`, `repair`, `policy-approve` and `autopilot` refuse to execute on an
+  uncommitted or locally edited configuration (planning, intake and issue linking only
+  create or link tickets; every approval path is gated). Goals and a read-only planner propose
   tickets that wait for `proposal approve`/`reject`. See [autopilot](docs/AUTOPILOT.md)
-  and the [control plane](docs/CONTROL_PLANE.md).
+  and the [control plane](docs/CONTROL_PLANE.md). Branch protection for `main` is
+  described in [repository settings](docs/REPOSITORY_SETTINGS.md).
 - **0.5.0:** diff-selected specialist reviews, independent risk and human-review
   gates, bounded repairs, live read-only ledger dashboard.
   [Assurance and operations](docs/ASSURANCE_OPERATIONS.md).
@@ -87,6 +92,9 @@ python -m unittest discover -s infra-code-factory/tests -v
 ```
 
 Tests create disposable repositories; they do not call paid model providers or publish to GitHub. See [current validation](docs/VALIDATION_CURRENT.md) for executed results and limits.
+
+Contributors: after changing tracked files run `python3 scripts/checksums.py --write`
+and commit `SHA256SUMS`; CI's `checksums` job checks it.
 
 ## Context-window management
 

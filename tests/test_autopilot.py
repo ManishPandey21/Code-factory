@@ -43,6 +43,19 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(actions, [])
         self.assertEqual(set(esc), {'A', 'B', 'D', 'E'})
 
+    def test_reject_commands_carry_the_real_head(self):
+        head = 'f' * 40
+        tickets = [ticket('A', 'BLOCKED', attempts=3, error='x', head_sha=head),
+                   ticket('B', 'BLOCKED', attempts=3, error='x', head_sha=None)]
+        _, esc = self.plan(tickets)
+        self.assertIn('--expect-head ' + head, esc['A'])
+        self.assertIn('--expect-head none', esc['B'])
+        items = {i['ticket']: i for i in inbox(tickets, esc)}
+        self.assertIn('--expect-head ' + head, items['A']['command'])
+        self.assertIn('--expect-head none', items['B']['command'])
+        for i in items.values():
+            self.assertNotIn('--expect-head HEAD', i['detail'] + i['command'])
+
     def test_review_findings_prefer_repair_once_per_candidate(self):
         review = {'verdict': 'CHANGES_REQUIRED', 'lenses': {'spec': {'verdict': 'CHANGES_REQUIRED', 'findings': ['missing test']}}}
         t = ticket('A', 'BLOCKED', error='review', head_sha='c' * 40, review_json=review)

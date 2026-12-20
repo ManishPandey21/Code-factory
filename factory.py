@@ -19,7 +19,7 @@ from skill_inventory import helper_prompt
 from egm import validate_handoff
 from verification_policy import validate_policy
 
-from runtime import ACTIVE, CLI_SLOTS, COMPLEXITIES, FactoryError, GIT_LOCK, MAX_ATTEMPTS, STOP, TransientError, VERIFY_LOCK, alive, assert_committed_scope, attempt_limit, changed_entries, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, kill_tree, locations, lock, overlap, protected, reserved, run_agent, scoped, within
+from runtime import ACTIVE, CLI_SLOTS, COMPLEXITIES, FactoryError, GIT_LOCK, MAX_ATTEMPTS, STOP, TransientError, VERIFY_LOCK, alive, assert_committed_scope, attempt_limit, changed_entries, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, kill_tree, locations, lock, overlap, protected, require_committed_config, reserved, run_agent, scoped, within
 from records import add_ticket, connect, inherited_attempts, initialize_db, record, reject_dependency_cycle, update, validate_ticket
 from dispatch import builder_key, execute_ticket, reviewer_spec_for, routing_evidence, select_tickets, strict_routing
 from knowledge import assets_merged, set_asset_status
@@ -134,6 +134,8 @@ def publish(repo, home, c, ticket_id, execute):
 def policy_approve(repo, home, c, args):
     """Sign off a risk gate under the committed approval_policy. Caller holds the lock."""
     import approval_policy
+    if args.execute:
+        require_committed_config(repo, c)
     with connect(home) as con:
         require_unheld(con, args.ticket)
         row = con.execute('SELECT * FROM tickets WHERE id=?', (args.ticket,)).fetchone()
@@ -237,6 +239,10 @@ def main(argv=None):
             p.add_argument('--head', required=True)
         if name in ('approve', 'policy-approve'):
             p.add_argument('--risk-digest', required=True)
+        if name == 'reject':
+            p.add_argument('--expect-head', required=True,
+                           help="head SHA of the candidate you reviewed, or 'none' for a ticket without one")
+            p.add_argument('--reason', required=True)
         if name == 'approve':
             p.add_argument('--reviewer', required=True)
             p.add_argument('--note', required=True)
@@ -490,6 +496,8 @@ def dispatch_command(args, repo, home):
             return show_inbox(repo, home, c)
         if args.max_rounds < 1 or args.max_steps < 0 or args.max_minutes <= 0:
             raise FactoryError('autopilot budgets must be positive')
+        if args.execute:
+            require_committed_config(repo, c)
         with lock(home, 'autopilot.lock'):
             return Autopilot(repo, home, c, execute=args.execute, publish=args.publish,
                              max_rounds=args.max_rounds, max_steps=args.max_steps,
@@ -546,6 +554,7 @@ def dispatch_command(args, repo, home):
             print(json.dumps(intake(repo, home, c, args)))
             return 0
         if args.action == 'approve':
+            require_committed_config(repo, c)
             with connect(home) as con:
                 require_unheld(con, args.ticket)
                 row = con.execute('SELECT * FROM tickets WHERE id=?', (args.ticket,)).fetchone()
@@ -565,18 +574,36 @@ def dispatch_command(args, repo, home):
             return policy_approve(repo, home, c, args)
         if args.action == 'repair':
             from repair import repair_candidate
+            if args.execute:
+                require_committed_config(repo, c)
             return repair_candidate(sys.modules[__name__], repo, home, c, args)
         if args.action == 'reject':
+            reason = args.reason.strip()
+            if not reason:
+                raise FactoryError('Reject needs a nonempty --reason')
+            expected = None if args.expect_head == 'none' else args.expect_head.lower()
+            if expected is not None and not re.fullmatch('[0-9a-f]{40}', expected):
+                raise FactoryError('pass the full 40-character head (status shows it, or none)')
+
+            def reviewed(con):
+                head = con.execute('SELECT head_sha FROM tickets WHERE id=?', (args.ticket,)).fetchone()
+                if head is None or head['head_sha'] != expected:
+                    raise FactoryError('The candidate changed since you reviewed it; review the current candidate again '
+                                       '(status shows its head) and reject with its --expect-head')
+
             with connect(home) as con:
                 require_unheld(con, args.ticket)
                 row = con.execute('SELECT * FROM tickets WHERE id=?', (args.ticket,)).fetchone()
             if not row or row['state'] not in ('PENDING', 'BLOCKED', 'READY', 'AWAITING_HUMAN'):
                 raise FactoryError('Reject applies only to inactive unmerged tickets')
+            with connect(home) as con:
+                reviewed(con)
             if row['head_sha']:
                 merged = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', row['head_sha'], c['base_ref']], timeout=60).returncode
                 if merged != 1:
                     raise FactoryError('Candidate merged or ancestry unavailable; explicit revert ticket required')
-            update(home, args.ticket, 'REJECTED', error='Candidate rejected; base and evidence retained. Remote draft, if any, must be closed separately.')
+            update(home, args.ticket, 'REJECTED', error='Rejected: ' + reason, guard=reviewed,
+                   details={'action': 'reject', 'reason': reason, 'head': expected})
             print('Rejected without modifying base or deleting work. This is not a production rollback.')
             return 0
         if args.action == 'retry':
@@ -594,6 +621,10 @@ def dispatch_command(args, repo, home):
         if args.action == 'publish':
             with connect(home) as con:
                 require_unheld(con, args.ticket)
+            if args.execute:
+                # A refusal of the configuration says nothing about the candidate, so it must
+                # not reach the handler below that demotes a READY ticket.
+                require_committed_config(repo, c)
             try:
                 return publish(repo, home, c, args.ticket, args.execute)
             except TransientError:
@@ -617,6 +648,8 @@ def dispatch_command(args, repo, home):
         base = git(repo, 'rev-parse', c['base_ref'])
         if git(repo, 'rev-parse', 'HEAD') != base or dirty(repo, allow_config=True):
             raise FactoryError('Base checkout must be clean and HEAD must equal configured base_ref')
+        if args.execute:
+            require_committed_config(repo, c, base)
         with connect(home) as con:
             # Manual merges are recognized only by exact candidate ancestry.
             rows = [dict(r) for r in con.execute('SELECT * FROM tickets ORDER BY updated,id')]

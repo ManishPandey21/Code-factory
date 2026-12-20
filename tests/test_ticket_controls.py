@@ -58,7 +58,7 @@ class TicketControlTests(unittest.TestCase):
         self.add('A', title='REJECT'); self.cli('run', '--execute', code=1)
         self.hold()
         self.cli('retry', '--ticket', 'A', code=2)
-        self.cli('reject', '--ticket', 'A', code=2)
+        self.cli('reject', '--ticket', 'A', '--expect-head', self.states()['A']['head_sha'] or 'none', '--reason', 'not wanted', code=2)
         ticket = json.loads((self.home / 'A.json').read_text(encoding='utf-8'))
         ticket.update(id='B', supersedes=['A'])
         replacement = self.home / 'B.json'; replacement.write_text(json.dumps(ticket), encoding='utf-8')

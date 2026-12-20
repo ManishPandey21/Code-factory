@@ -9,7 +9,7 @@ retained work, resets your base branch or kills processes the factory did not st
 | Situation | Command | What it does |
 |---|---|---|
 | A ticket is BLOCKED and you have diagnosed why | `retry --repo PATH --ticket ID` | Requeues it. Old evidence is kept; the next run uses a fresh worktree. At most three attempts in total. Does not restart a running task. |
-| You do not want a candidate | `reject --repo PATH --ticket ID` | Marks an inactive, unmerged candidate REJECTED. Files and evidence stay; a published draft, its branch and your base are untouched. Close the draft through normal GitHub review. |
+| You do not want a candidate | `reject --repo PATH --ticket ID --expect-head SHA\|none --reason TEXT` | Marks an inactive, unmerged candidate REJECTED and records the reason. `--expect-head` is the head you reviewed (`none` for a ticket without one); if the candidate changed since, for example after a repair, the reject is refused and you review the current candidate again. Files and evidence stay; a published draft, its branch and your base are untouched. Close the draft through normal GitHub review. |
 | A ticket shows RUNNING or REVIEWING but its process is gone | `recover --repo PATH --ticket ID` | Recovers it only after confirming the local owner process is gone. It does not prove orphaned child processes exited: check them before reusing test resources. |
 | `coordinator.lock` was left by a killed controller | `unlock --repo PATH` | Removes the lock only if no ticket is in flight and the recorded owner is a dead process on this machine. |
 | Pause or resume an inactive ticket | `hold` / `release` | Durable, versioned holds. See [ticket controls](TICKET_CONTROLS.md). |

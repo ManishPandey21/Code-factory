@@ -117,6 +117,76 @@ class PolicyIntegration(unittest.TestCase):
         self.assertEqual(self.states()['B']['state'], 'AWAITING_HUMAN')
         self.cli('policy-approve', '--ticket', 'B', '--head', '0' * 40, '--risk-digest', 'x', '--execute', code=2)
 
+    def uncommit_config(self):
+        self.git('rm', '-q', '--cached', '.infra-factory/config.json'); self.git('commit', '-qm', 'drop config')
+        self.assertEqual(self.git('ls-tree', 'HEAD', '.infra-factory/config.json'), '')
+        self.assertIn('?? .infra-factory/config.json', self.git('status', '--porcelain', '--untracked-files=all'))
+
+    def test_uncommitted_policy_is_refused(self):
+        self.configure_policy(); self.add('B')
+        self.cli('run', '--execute')
+        row = self.states()['B']
+        self.assertEqual(row['state'], 'AWAITING_HUMAN')
+        self.uncommit_config()
+        p = self.cli('autopilot', '--execute', code=2)
+        self.assertIn('not committed', p.stderr)
+        self.assertEqual(self.states()['B']['state'], 'AWAITING_HUMAN')
+        journal = self.repo / '.git/infra-factory/autopilot/journal.jsonl'
+        text = journal.read_text(encoding='utf-8') if journal.exists() else ''
+        self.assertNotIn('"action": "policy-approve"', text)  # not even attempted on an uncommitted policy
+        p = self.cli('policy-approve', '--ticket', 'B', '--head', row['head_sha'],
+                     '--risk-digest', row['review_json']['risk']['digest'], '--execute', code=2)
+        self.assertIn('not committed', p.stderr)
+        self.assertEqual(self.states()['B']['state'], 'AWAITING_HUMAN')
+
+    def test_uncommitted_config_refuses_approve_publish_and_repair(self):
+        self.configure_policy(); self.add('B'); self.add('A')
+        self.cli('run', '--execute')
+        ready = self.states()['B']
+        self.cli('policy-approve', '--ticket', 'B', '--head', ready['head_sha'],
+                 '--risk-digest', ready['review_json']['risk']['digest'], '--execute')
+        self.assertEqual(self.states()['B']['state'], 'READY')
+        waiting = self.states()['A']
+        self.assertEqual(waiting['state'], 'AWAITING_HUMAN')
+        before = self.states()
+        self.uncommit_config()
+        p = self.cli('approve', '--ticket', 'A', '--head', waiting['head_sha'],
+                     '--risk-digest', waiting['review_json']['risk']['digest'],
+                     '--reviewer', 'Person', '--note', 'ok', code=2)
+        self.assertIn('not committed', p.stderr)
+        p = self.cli('publish', '--ticket', 'B', '--execute', code=2)
+        self.assertIn('not committed', p.stderr)
+        p = self.cli('repair', '--ticket', 'A', '--head', waiting['head_sha'], '--source', 'review', '--execute', code=2)
+        self.assertIn('not committed', p.stderr)
+        after = self.states()
+        self.assertEqual(after['B']['state'], 'READY')  # a gate refusal never demotes a READY candidate
+        self.assertIsNone(after['B']['error'])
+        for tid in ('A', 'B'):
+            self.assertEqual({k: after[tid][k] for k in ('state', 'head_sha', 'attempts', 'error')},
+                             {k: before[tid][k] for k in ('state', 'head_sha', 'attempts', 'error')})
+
+    def test_modified_committed_config_is_refused(self):
+        self.configure_policy(); self.add('B')
+        self.cli('run', '--execute')
+        row = self.states()['B']
+        c = json.loads(self.cfg.read_text(encoding='utf-8')); c['timeout_seconds'] = 11
+        self.cfg.write_text(json.dumps(c), encoding='utf-8')
+        p = self.cli('policy-approve', '--ticket', 'B', '--head', row['head_sha'],
+                     '--risk-digest', row['review_json']['risk']['digest'], '--execute', code=2)
+        self.assertRegex(p.stderr, 'dirty|differs from the committed')
+        self.assertEqual(self.states()['B']['state'], 'AWAITING_HUMAN')
+
+    def test_committed_policy_approves(self):
+        self.configure_policy(); self.add('B')
+        self.cli('run', '--execute')
+        row = self.states()['B']
+        self.cli('policy-approve', '--ticket', 'B', '--head', row['head_sha'],
+                 '--risk-digest', row['review_json']['risk']['digest'], '--execute')
+        row = self.states()['B']
+        self.assertEqual(row['state'], 'READY')
+        self.assertTrue(row['verification_current'])
+        self.assertEqual(row['review_json']['human_approval']['decided_by'], 'policy')
+
     def test_unsafe_policy_config_is_refused(self):
         self.configure_policy(max_level='high')
         self.add('B', code=2)

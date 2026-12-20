@@ -91,6 +91,54 @@ class AssuranceTests(unittest.TestCase):
         self.cli('repair',*args,'--execute',code=2)
         self.approve(new);self.cli('publish','--ticket','A')
 
+    def reject_args(self, head, reason='r'):
+        return ['reject', '--ticket', 'A', '--expect-head', head, '--reason', reason]
+
+    def test_stale_reject_refused_after_repair(self):
+        self.configure(risk=False);self.add('A', title='REPAIR');self.cli('run','--execute',code=1)
+        old=self.states()['A'];self.assertEqual(old['state'],'BLOCKED')
+        self.cli('repair','--ticket','A','--head',old['head_sha'],'--source','review','--execute')
+        new=self.states()['A'];self.assertEqual(new['state'],'READY');self.assertNotEqual(new['head_sha'],old['head_sha'])
+        out=self.cli(*self.reject_args(old['head_sha']),code=2)
+        self.assertIn('changed since',out.stderr)
+        after=self.states()['A'];self.assertEqual(after['state'],'READY');self.assertEqual(after['head_sha'],new['head_sha'])
+        self.cli(*self.reject_args('none'),code=2)  # a candidate with a head is not 'none'
+
+    def test_reject_records_reason(self):
+        self.configure(risk=False);self.add('A');self.cli('run','--execute')
+        head=self.states()['A']['head_sha']
+        self.cli(*self.reject_args(head,'wrong approach'))
+        row=self.states()['A'];self.assertEqual(row['state'],'REJECTED');self.assertEqual(row['error'],'Rejected: wrong approach')
+        with factory.connect(factory.locations(self.repo)[1]) as con:
+            events=[json.loads(r[0]) for r in con.execute("SELECT details FROM events WHERE ticket_id='A' AND state='REJECTED' ORDER BY sequence")]
+        details=[e for e in events if e.get('action')=='reject'][-1]
+        self.assertEqual((details['action'],details['reason'],details['head']),('reject','wrong approach',head))
+        self.cli('ledger-verify')
+
+    def test_reject_needs_full_head_and_accepts_upper_case(self):
+        self.configure(risk=False);self.add('A');self.cli('run','--execute')
+        head=self.states()['A']['head_sha']
+        for bad in (head[:7], head+'0', 'HEAD', 'g'*40, 'NONE'):
+            out=self.cli(*self.reject_args(bad),code=2)
+            self.assertIn('pass the full 40-character head',out.stderr)
+            self.assertNotIn('changed since',out.stderr)
+        self.assertEqual(self.states()['A']['state'],'READY')
+        self.cli(*self.reject_args(head.upper(),'upper case'))
+        self.assertEqual(self.states()['A']['state'],'REJECTED')
+
+    def test_reject_pending_without_head(self):
+        self.configure();self.add('A')
+        self.assertIsNone(self.states()['A']['head_sha'])
+        self.cli(*self.reject_args('none'))
+        self.assertEqual(self.states()['A']['state'],'REJECTED')
+
+    def test_reject_requires_both_flags(self):
+        self.configure();self.add('A')
+        self.cli('reject','--ticket','A','--reason','r',code=2)
+        self.cli('reject','--ticket','A','--expect-head','none',code=2)
+        self.cli('reject','--ticket','A','--expect-head','none','--reason','  ',code=2)
+        self.assertEqual(self.states()['A']['state'],'PENDING')
+
     def test_repair_budget_cannot_reset(self):
         self.configure(risk=False);self.add('A',title='REPAIR ALWAYS');self.cli('run','--execute',code=1)
         for attempt in (2,3):

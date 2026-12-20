@@ -183,6 +183,35 @@ def config(repo):
     return c
 
 
+CONFIG_PATH = '.infra-factory/config.json'
+
+
+def committed_config(repo, ref):
+    """The configuration as committed at `ref`, parsed; None when the file is not in that tree."""
+    if not git(repo, 'ls-tree', ref, '--', CONFIG_PATH):
+        return None
+    try:
+        return json.loads(git(repo, 'show', ref + ':' + CONFIG_PATH))
+    except ValueError as exc:
+        raise FactoryError(f'Committed configuration at {ref} is not valid JSON; fix and commit {CONFIG_PATH}') from exc
+
+
+def require_committed_config(repo, c, ref='HEAD'):
+    """Every --execute operation runs on the committed configuration only.
+
+    The working copy may hold an untracked config during setup (init, status,
+    previews), but an approval policy or lowered human_review_levels that was never
+    committed must not decide anything. Parsed JSON is compared through config_hash,
+    so line endings and key order do not matter.
+    """
+    committed = committed_config(repo, ref)
+    if committed is None:
+        raise FactoryError(f'Configuration is not committed at {ref}; commit {CONFIG_PATH} before --execute')
+    if config_hash(committed) != config_hash(c):
+        raise FactoryError(f'Configuration differs from the committed one at {ref}; '
+                           f'commit or revert {CONFIG_PATH} before --execute')
+
+
 COMPLEXITIES = ('routine', 'complex')
 
 

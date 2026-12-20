@@ -161,11 +161,14 @@ UPDATE_FIELDS = frozenset({'branch', 'worktree', 'base_sha', 'head_sha', 'review
                            'handoff_json'})
 
 
-def update(home, ticket_id, state, repair_request=None, **kwargs):
+def update(home, ticket_id, state, repair_request=None, details=None, guard=None, **kwargs):
+    """Move a ticket. `guard(con)` runs first in the same transaction; `details` extend the event."""
     if set(kwargs) - UPDATE_FIELDS:
         raise FactoryError('Unknown ticket update column')
     values = {'state': state, 'updated': time.time(), **kwargs}
     with connect(home) as con:
+        if guard is not None:
+            guard(con)
         if repair_request is not None:
             con.execute('''CREATE TABLE IF NOT EXISTS repair_requests (
                 ticket_id TEXT NOT NULL, head TEXT NOT NULL, receipt TEXT NOT NULL,
@@ -174,7 +177,7 @@ def update(home, ticket_id, state, repair_request=None, **kwargs):
                         (ticket_id, repair_request['head'], repair_request['receipt']))
             record(con, ticket_id, state, {'action': 'repair', **repair_request})
         con.execute('UPDATE tickets SET ' + ','.join(f'{k}=?' for k in values) + ' WHERE id=?', [*values.values(), ticket_id])
-        record(con, ticket_id, state, kwargs)
+        record(con, ticket_id, state, {**kwargs, **(details or {})})
         import knowledge
         if state == 'RUNNING':
             # A new attempt replaces the ticket's candidate: its earlier rows no longer describe it.

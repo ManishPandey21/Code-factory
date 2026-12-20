@@ -36,10 +36,10 @@ Interview the product owner with the existing Matt Pocock requirements workflow,
 
 ```bash
 python /absolute/infra-code-factory/factory.py retry --repo PROJECT --ticket TICKET-1
-python /absolute/infra-code-factory/factory.py reject --repo PROJECT --ticket TICKET-1
+python /absolute/infra-code-factory/factory.py reject --repo PROJECT --ticket TICKET-1 --expect-head SHA|none --reason "..."
 ```
 
-Retry requires BLOCKED and fewer than three attempts. Reject applies to inactive, unmerged candidates; retains files/evidence, does not close a remote draft, delete a branch or reset main. Close a published failed draft through normal GitHub review. Recovery does not prove orphan processes exited; inspect and isolate them before reusing external test resources.
+Retry requires BLOCKED and fewer than three attempts. Reject applies to inactive, unmerged candidates and records your reason; `--expect-head` must be the head you reviewed (`none` for a ticket without one), and the reject is refused if the candidate changed since; retains files/evidence, does not close a remote draft, delete a branch or reset main. Close a published failed draft through normal GitHub review. Recovery does not prove orphan processes exited; inspect and isolate them before reusing external test resources.
 
 ## Evidence and limits
 
