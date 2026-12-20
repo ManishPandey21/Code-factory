@@ -344,3 +344,42 @@ class ResolveCliTests(unittest.TestCase):
     def test_missing_cli_keeps_the_bare_name(self):
         with tempfile.TemporaryDirectory() as td:
             self.assertEqual(self.resolve('claude', {'PATH': td}), 'claude')
+
+
+@unittest.skipUnless(os.name == 'posix', 'Executable fixture uses POSIX shebang')
+class ReviewerLoginDiagnosticsTests(unittest.TestCase):
+    def run_reviewer(self, env_extra, credential=False):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / 'prompt.txt').write_text('Review independently', encoding='utf-8')
+            home = d / 'home'
+            (home / '.claude').mkdir(parents=True)
+            if credential:
+                (home / '.claude' / '.credentials.json').write_text('{"fixture":"x"}', encoding='utf-8')
+            fixture = d / 'claude'
+            fixture.write_text('#!' + sys.executable + '\nimport json, sys\nsys.stdin.read()\n'
+                               'print(json.dumps({"type": "result", "is_error": True, '
+                               '"result": "Not logged in \\u00b7 Please run /login"}))\nsys.exit(1)\n', encoding='utf-8')
+            fixture.chmod(0o755)
+            env = {k: v for k, v in os.environ.items() if k not in ('ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN')}
+            env.update({'HOME': str(home), 'CLAUDE_CONFIG_DIR': str(home / '.claude'),
+                        'PATH': str(d) + os.pathsep + env.get('PATH', '')}, **env_extra)
+            return subprocess.run([sys.executable, str(ROOT / 'agent_bridge.py'), '--provider', 'claude',
+                                   '--mode', 'reviewer', '--model', 'fixture', '--prompt-file', str(d / 'prompt.txt'),
+                                   '--result-file', str(d / 'result.json')],
+                                  env=env, capture_output=True, text=True, encoding='utf-8')
+
+    def test_failed_cli_output_reaches_the_log(self):
+        p = self.run_reviewer({}, credential=True)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('claude exited 1: Not logged in', p.stderr)
+        self.assertNotIn('no Claude login reaches', p.stderr)
+
+    def test_warns_when_no_login_reaches_the_reviewer(self):
+        p = self.run_reviewer({})
+        self.assertIn('no Claude login reaches the reviewer profile', p.stderr)
+        self.assertIn('CLAUDE_CODE_OAUTH_TOKEN', p.stderr)
+
+    def test_token_counts_as_a_login(self):
+        p = self.run_reviewer({'CLAUDE_CODE_OAUTH_TOKEN': 'fixture-token'})
+        self.assertNotIn('no Claude login reaches', p.stderr)
