@@ -351,8 +351,11 @@ class FactoryTests(unittest.TestCase):
             ledger.execute("UPDATE tickets SET pr_url=? WHERE id='B'",(url,))
         ledger.close()
         p=self.cli('refresh','--ticket','B',code=2)
-        self.assertIn('close or merge',p.stderr)
         self.assertIn(url,p.stderr)
+        # A closed PR never clears pr_url, so "close it, then refresh" would loop; name what works.
+        self.assertNotIn('then refresh',p.stderr)
+        self.assertIn('reconcile --execute',p.stderr)
+        self.assertIn('reject --ticket B --expect-head',p.stderr)
         row=self.states()['B']
         self.assertEqual((row['state'],row['pr_url']),('READY',url))
     def test_refresh_event_records_base_and_free_only(self):

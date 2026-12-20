@@ -497,7 +497,10 @@ def refresh(repo, home, c, ticket_id):
                            + REFRESH_REFUSALS.get(state, 'nothing to refresh'))
     if row['pr_url']:
         # A rebuilt head belongs to no open PR, and a merge of the old draft could then never be recorded.
-        raise FactoryError(f'{ticket_id} has a draft PR ({row["pr_url"]}); close or merge that PR first, then refresh')
+        # Closing the PR does not clear pr_url, so name the two ways out that work.
+        raise FactoryError(f'{ticket_id} has a draft PR ({row["pr_url"]}); refresh would orphan it. If you merge it, '
+                           f'reconcile --execute records the merge; otherwise close it, then '
+                           f'reject --ticket {ticket_id} --expect-head {head or "none"} --reason TEXT and add a superseding ticket')
     if head:
         merged = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', head, base],
                                 capture_output=True, timeout=60).returncode
