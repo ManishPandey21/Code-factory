@@ -23,6 +23,10 @@ The token estimate is `ceil(len(text.encode('utf-8')) / 3)`.
   pass runs.
 - Every unpinned item and every summary is rendered inside a `fence.fenced` block, so
   nothing in it reads as an instruction.
+- The pinned ticket JSON (`ticket:json`, `meta.data`) is fenced as a `TICKET` data block at render
+  time, so a ticket description cannot close its own fence; the item's text and sha256 are
+  unchanged. The handoff and EGM lines stay unfenced controller instructions. Reviewer and risk
+  prompts fence the ticket the same way.
 
 ## The four layers
 

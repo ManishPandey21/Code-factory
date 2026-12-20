@@ -37,10 +37,14 @@ def item_cost(item: Item) -> int:
     return tokens(fenced(item.label, item.text, nonce='0' * 16)) + 1
 
 
+def _latest_summary(items):
+    return next((i for i in reversed(items) if i.kind == 'summary'), None)
+
+
 def unpinned_tokens(items) -> int:
     """The history the prompt carries, counted as rendered (the latest summary under its SUMMARY fence)."""
     items = list(items)
-    latest = next((i for i in reversed(items) if i.kind == 'summary'), None)
+    latest = _latest_summary(items)
     return sum(item_cost(replace(i, label='SUMMARY') if i is latest else i) for i in items if not i.pinned)
 
 
@@ -58,9 +62,10 @@ def settings(c: dict, spec: dict | None) -> dict:
 
 def render(items, header: bool = False) -> str:
     items = list(items)
-    latest_summary = next((i for i in reversed(items) if i.kind == 'summary'), None)
+    latest_summary = _latest_summary(items)
     parts = [i.text for i in items if i.kind == 'rules']
-    parts += [i.text for i in items if i.kind == 'ticket']
+    # A data item is fenced at render time only; its text and sha256 stay as they are. Handoff and EGM rules are not data.
+    parts += [fenced(i.label, i.text) if i.meta.get('data') else i.text for i in items if i.kind == 'ticket']
     if latest_summary is not None:
         parts.append(fenced('SUMMARY', latest_summary.text))
     for n, i in enumerate(i for i in items if i.kind == 'skill'):
@@ -79,7 +84,7 @@ def _history_parts(items, latest_summary) -> list[str]:
 def rendered_unpinned_tokens(items) -> int:
     """Tokens of the unpinned part of the final render: the latest summary, then the other history."""
     items = list(items)
-    latest = next((i for i in reversed(items) if i.kind == 'summary'), None)
+    latest = _latest_summary(items)
     parts = [] if latest is None else [fenced('SUMMARY', latest.text)]
     parts += _history_parts(items, latest)
     return tokens('\n'.join(parts)) if parts else 0
@@ -361,6 +366,7 @@ def reduce(items, budget: int, soft_cap: int, compactor=None) -> Reduction:
         if replaced:
             record('snip', new, replaced)
             cur = new
+    # item_cost(i) is never below i's share of the render, so this pass cannot fire while the loop above ran to completion.
     if rendered_unpinned_tokens(cur) > budget:  # the final render is still over: one more snip pass
         new, replaced = _snip_history(cur, lambda x: rendered_unpinned_tokens(x) > budget)
         if replaced:
