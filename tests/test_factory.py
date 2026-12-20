@@ -335,10 +335,54 @@ class FactoryTests(unittest.TestCase):
             ledger.execute("UPDATE tickets SET attempts=3 WHERE id='A'")
         ledger.close()
         (Path(row['worktree'])/'stray.txt').write_text('x',encoding='utf-8')
-        self.cli('refresh','--ticket','A')
-        p=self.cli('run','--execute',code=2)
-        self.assertIn('Maximum attempt budget reached for A',p.stderr)
-        self.assertEqual((self.states()['A']['state'],self.states()['A']['attempts']),('PENDING',3))
+        # At the attempt limit a rebuild that would not be free is refused up front, like retry, so the
+        # ticket never sits PENDING at the limit where every later run --execute would refuse.
+        p=self.cli('refresh','--ticket','A',code=2)
+        self.assertIn('Maximum attempt budget reached; a replacement inherits this history',p.stderr)
+        self.assertIn('reject',p.stderr)
+        self.assertEqual((self.states()['A']['state'],self.states()['A']['attempts']),('READY',3))
+        self.cli('run','--execute')  # nothing is wedged
+    def test_refresh_refused_while_a_draft_pr_is_open(self):
+        self.stale_sibling()
+        import sqlite3
+        url='https://github.com/Owner/Project/pull/7'
+        ledger=sqlite3.connect(self.repo/'.git/infra-factory/ledger.sqlite3')
+        with ledger:
+            ledger.execute("UPDATE tickets SET pr_url=? WHERE id='B'",(url,))
+        ledger.close()
+        p=self.cli('refresh','--ticket','B',code=2)
+        self.assertIn('close or merge',p.stderr)
+        self.assertIn(url,p.stderr)
+        row=self.states()['B']
+        self.assertEqual((row['state'],row['pr_url']),('READY',url))
+    def test_refresh_event_records_base_and_free_only(self):
+        self.stale_sibling()
+        self.cli('refresh','--ticket','B')
+        import sqlite3
+        ledger=sqlite3.connect(self.repo/'.git/infra-factory/ledger.sqlite3')
+        try:
+            last=json.loads(ledger.execute("SELECT details FROM events WHERE ticket_id='B' ORDER BY sequence DESC").fetchone()[0])
+        finally:
+            ledger.close()
+        self.assertEqual(last['action'],'refresh')
+        self.assertEqual(last['base'],self.git('rev-parse','HEAD'))
+        self.assertIs(last['free'],True)
+        self.assertNotIn('superseded_pr',last)
+    def test_merged_from_ignores_non_object_details(self):
+        sys.path.insert(0,str(ROOT))
+        import factory
+        class Con:
+            def execute(self,*args):
+                return [{'details':'[]'},{'details':'"text"'},{'details':json.dumps({'action':'ancestry','previous':'READY'})}]
+        self.assertEqual(factory.merged_from(Con(),'A'),'READY')
+    def test_status_checks_take_no_optional_git_lock(self):
+        # A console poll must never take index.lock while the operator merges in the base checkout.
+        sys.path.insert(0,str(ROOT))
+        import runtime
+        from unittest import mock
+        with mock.patch.object(runtime.subprocess,'check_output',return_value=b'') as call:
+            runtime.dirty(self.repo)
+        self.assertEqual(call.call_args.kwargs['env']['GIT_OPTIONAL_LOCKS'],'0')
     def test_refresh_is_gated_on_the_committed_config(self):
         self.stale_sibling()
         self.git('rm','-q','--cached','.infra-factory/config.json');self.git('commit','-qm','drop config')

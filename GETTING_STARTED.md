@@ -94,7 +94,7 @@ This step is required: `run`, `approve`, `publish`, `repair`, `policy-approve`,
 `.infra-factory/config.json` is committed and unchanged, so an unreviewed config can
 never build, approve, repair or publish work. `plan`, `intake` and `link-issue` only
 create or link tickets and are not gated; nothing they produce runs without a gated
-`run`. Before you commit, `init`, `status`, `inbox` and the `run` preview work;
+`run`. Before you commit, `init`, `status`, `inbox` and the `run` and `reconcile` previews work;
 previews of an existing candidate (`publish`, `repair`, `policy-approve`) are refused
 until the configuration is committed.
 

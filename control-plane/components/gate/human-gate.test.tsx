@@ -12,11 +12,13 @@ function item(ticket: string, need: string, category: string): GateItem {
   };
 }
 
-const ITEMS: GateItem[] = [
+const DEFAULT_ITEMS: GateItem[] = [
   item('T1', 'context breaker open', 'Context breaker'),
   item('T1', 'human risk review', 'Risk approval'),
   item('T2', 'human risk review', 'Risk approval'),
 ];
+let ITEMS = DEFAULT_ITEMS;
+let COMMANDS: TicketDetail['commands'] = {};
 
 function detail(id: string): TicketDetail {
   return {
@@ -28,7 +30,7 @@ function detail(id: string): TicketDetail {
     context: { breaker: { open: false, failures: 0 }, boundaries: [] },
     diff: { files: [], stat: '', patch: '', truncated: false },
     logs: { directory: null, files: [], tails: {} },
-    events: [], autopilot: [], commands: {}, not_instrumented: [],
+    events: [], autopilot: [], commands: COMMANDS, not_instrumented: [],
   };
 }
 
@@ -43,7 +45,7 @@ const { HumanGate } = await import('./human-gate');
 const selected = () => screen.getAllByRole('option').map((o) => o.getAttribute('aria-selected') === 'true');
 const pane = () => within(screen.getByRole('main'));
 
-beforeEach(() => { search = ''; });
+beforeEach(() => { search = ''; ITEMS = DEFAULT_ITEMS; COMMANDS = {}; });
 afterEach(cleanup);
 
 describe('HumanGate', () => {
@@ -65,6 +67,16 @@ describe('HumanGate', () => {
     expect(pane().getByText('T2 needs human risk review')).toBeTruthy();
     fireEvent.keyDown(document.body, { key: 'k' });
     expect(selected()).toEqual([false, true, false]);
+  });
+
+  it.each([
+    ['rebuild against current base', 'Rebuild', 'factory.py refresh --ticket T3 (or rerun autopilot with --execute)'],
+    ['record merge', 'Record merge', 'factory.py reconcile --execute (or rerun autopilot with --execute)'],
+  ])('shows the next command for a %s item even when approve is offered', (need, category, command) => {
+    ITEMS = [{ ...item('T3', need, category), command }];
+    COMMANDS = { approve: ['python', 'factory.py', 'approve'] };
+    render(<HumanGate />);
+    expect(pane().getByText(`next: ${command}`)).toBeTruthy();
   });
 
   it('?ticket= preselects the first item for that ticket', () => {

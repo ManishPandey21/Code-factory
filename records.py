@@ -208,8 +208,15 @@ def refreshed(con, ticket_id):
     return False
 
 
-def add_ticket(con, c, t, idempotent=False, reservation=None, override=None):
-    """Insert a validated ticket and audit event in the caller's transaction."""
+# What a person can do when the goal limit refuses `add`; other callers pass their own (limit_hint).
+OVER_LIMIT_HINT = 'add it with --over-limit --reviewer NAME --note TEXT'
+MANUAL_ADD = '`factory.py add --over-limit --reviewer NAME --note TEXT`'
+
+
+def add_ticket(con, c, t, idempotent=False, reservation=None, override=None, limit_hint=OVER_LIMIT_HINT):
+    """Insert a validated ticket and audit event in the caller's transaction.
+
+    `limit_hint` ends the refusal when the goal is at max_tickets: the remedy open to that caller."""
     existing = con.execute('SELECT * FROM tickets WHERE id=?', (t['id'],)).fetchone()
     if existing:
         if not idempotent:
@@ -229,7 +236,7 @@ def add_ticket(con, c, t, idempotent=False, reservation=None, override=None):
             limit = json.loads(get_goal(con, t['goal'])['goal_json']).get('max_tickets', 8)
             if goal_load(con, t['goal'], reservation) >= limit:
                 raise FactoryError(f'max_tickets {limit} reached for goal {t["goal"]} (tickets plus pending proposals); '
-                                   'raise max_tickets or add with --over-limit --reviewer NAME --note TEXT')
+                                   + limit_hint)
     reject_dependency_cycle(con, t)
     inherited = inherited_attempts(con, t)
     con.execute('INSERT INTO tickets(id,ticket,state,updated,attempts) VALUES(?,?,?,?,?)',

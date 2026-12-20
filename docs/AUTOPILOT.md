@@ -25,15 +25,19 @@ python factory.py inbox --repo /path/to/project                 # what needs a p
    The preview writes nothing.
 2. Reads `status`, including whether each candidate's evidence is still current
    (`verification_current`, and `verification_error` with the reason when it is not).
-3. **Refreshes** a stale candidate: a READY or AWAITING_HUMAN ticket without a draft PR
-   whose evidence no longer verifies, for example because a sibling was merged and the
-   base moved. `factory.py refresh --ticket ID` moves it back to PENDING and this
-   round's `run` rebuilds it on the current base. The rebuild spends no attempt only
-   when the base moved since the candidate was built; otherwise it counts like a retry.
-   One refresh per ticket and base: a refused refresh, or a rebuild that is stale again
-   on the same base, goes to the inbox instead of looping. A candidate refused only
-   because the configuration is not committed or differs from the committed one is not
-   stale (commit or revert it), and one whose head is already in the base is recorded
+3. **Refreshes** a stale candidate whose base moved: a READY or AWAITING_HUMAN ticket
+   without a draft PR whose evidence no longer verifies because, for example, a sibling
+   was merged. `factory.py refresh --ticket ID` moves it back to PENDING and this
+   round's `run` rebuilds it on the current base, spending no attempt. Autopilot
+   refreshes only when the candidate's build base differs from the current base: any
+   other stale cause (a touched worktree, edited evidence) goes to the inbox as
+   "diagnose", because a rebuild would spend an attempt and might discard good work;
+   fix the cause, then `refresh` it yourself or `reject` it. One refresh per ticket and
+   base: a refused refresh, or a candidate already refreshed once on this base, goes to
+   the inbox instead of looping. A candidate refused only because the configuration is
+   not committed or differs from the committed one, or because the base checkout is
+   dirty or not at `base_ref`, is not stale: the inbox says "fix the base checkout or
+   commit/revert the configuration". One whose head is already in the base is recorded
    by reconcile.
 4. **Publishes** READY candidates without a PR whose evidence is current (only with
    `--publish`; draft only). A stale candidate is never published or signed off by
@@ -88,7 +92,10 @@ exits 2. Approving a proposal consumes its own slot, so it is refused only when 
 tickets and proposals already fill the goal; replaying an approved ticket with
 `add --idempotent` is never refused. To go past the limit on purpose, run
 `add --ticket T --over-limit --reviewer NAME --note TEXT`; both are required and are
-recorded in the ticket's PENDING event (`override`).
+recorded in the ticket's PENDING event (`override`). `--over-limit` applies only to a
+ticket with a `goal`. `proposal approve` and `intake` have no override: their refusal
+says to reject another pending proposal (approve only) or to add the ticket by hand
+with `add --over-limit`. No command raises `max_tickets` of an existing goal.
 
 Each round, autopilot computes a digest of the goal's records (ticket ids and
 states, assets, exploration rows, proposal ids and states). It runs the planner

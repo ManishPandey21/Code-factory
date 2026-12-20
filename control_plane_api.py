@@ -212,13 +212,14 @@ CATEGORY = {'diagnose': 'Escalated failure', 'human risk review': 'Risk approval
             'release hold': 'Held by operator', 'review and merge draft PR': 'Merge',
             'publish or merge': 'Publish or merge', 'review repaired candidate, then publish': 'Repaired code review',
             'rebuild against current base': 'Rebuild', 'record merge': 'Record merge',
+            'fix the base checkout or commit/revert the configuration': 'Fix base or config',
             'approve plan': 'Plan approval', 'confirm goal complete': 'Confirm goal complete',
             'planner failed': 'Planner failure', 'planner unavailable': 'Planner failure',
             'context breaker open': 'Context breaker',
             'planner idle': 'Planner idle'}
 PRIORITY = {'Escalated failure': 'critical', 'Risk approval': 'high', 'Repaired code review': 'high',
             'Held by operator': 'medium', 'Publish or merge': 'normal', 'Merge': 'normal',
-            'Rebuild': 'normal', 'Record merge': 'normal',
+            'Rebuild': 'normal', 'Record merge': 'normal', 'Fix base or config': 'high',
             'Plan approval': 'high', 'Confirm goal complete': 'normal', 'Planner failure': 'high',
             'Planner idle': 'normal', 'Context breaker': 'high'}
 
@@ -301,9 +302,13 @@ def commands(row, repo):
     """Exact CLI commands a person may run for this ticket ({reviewer}/{note}/{reason} are filled by the UI)."""
     base = ['python', 'factory.py']
     target = ['--repo', str(repo), '--ticket', row['id']]
+    from autopilot import setup_blocked, stale
     out = {}
+    # Both need verification_error from currency(): a candidate that no longer verifies is not approvable or
+    # publishable, and refresh only helps a stale one (not a base checkout or configuration problem).
+    unverifiable = stale(row) or setup_blocked(row)
     risk = (row['review_json'] or {}).get('risk') or {}
-    if row['state'] == 'AWAITING_HUMAN' and row['head_sha'] and risk.get('digest'):
+    if row['state'] == 'AWAITING_HUMAN' and row['head_sha'] and risk.get('digest') and not unverifiable:
         out['approve'] = base + ['approve', *target, '--head', row['head_sha'], '--risk-digest', risk['digest'],
                                  '--reviewer', '{reviewer}', '--note', '{note}']
     if row['state'] in ('PENDING', 'BLOCKED', 'READY', 'AWAITING_HUMAN'):
@@ -314,10 +319,10 @@ def commands(row, repo):
         out['release'] = base + ['release', *target, '--hold-version', str(row['hold_version']), '--reason', '{reason}']
     if row['state'] == 'BLOCKED':
         out['retry'] = base + ['retry', *target]
-    from autopilot import stale
-    if stale(row):  # needs verification_error from currency(); never offered without it
-        out['refresh'] = base + ['refresh', *target]
-    elif row['state'] == 'READY' and not row['pr_url']:
+    if stale(row):
+        if row['hold_reason'] is None:  # refresh refuses a held ticket
+            out['refresh'] = base + ['refresh', *target]
+    elif row['state'] == 'READY' and not row['pr_url'] and not unverifiable:
         out['publish'] = base + ['publish', *target, '--execute']
     return out
 
@@ -331,7 +336,9 @@ def currency(repo, c, rows):
         base = None
     for row in rows:
         row['verification_current'], row['verification_error'], row['current_base'] = False, None, base
-        if c and row['state'] in ('READY', 'AWAITING_HUMAN'):
+        # A row with a draft PR is merged or closed through GitHub; nothing here depends on its currency,
+        # and verifying it on every poll only adds Git processes in the operator's checkout.
+        if c and row['state'] in ('READY', 'AWAITING_HUMAN') and not row.get('pr_url'):
             row['verification_current'], row['verification_error'] = candidate_currency(repo, c, row)
 
 

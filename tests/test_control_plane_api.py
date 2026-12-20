@@ -70,6 +70,34 @@ class ControlPlaneApi(unittest.TestCase):
         self.assertEqual(items['B']['category'], 'Rebuild')
         self.assertTrue(items['B']['detail'].startswith('Base changed'))
 
+    def test_stale_risk_gate_offers_refresh_not_approve(self):
+        self.configure()
+        self.add('A', title='ASK_HUMAN fixture'); self.add('B', title='ASK_HUMAN fixture'); self.cli('run', '--execute')
+        home = locations(self.repo)[1]
+        self.assertEqual({t: r['state'] for t, r in self.states().items()}, {'A': 'AWAITING_HUMAN', 'B': 'AWAITING_HUMAN'})
+        self.assertIn('approve', api.ticket_detail(home, self.repo, 'B')['commands'])
+        self.git('merge', '--no-ff', '-q', '-m', 'merge A', self.states()['A']['head_sha'])
+        self.cli('reconcile', '--execute')
+        commands = api.ticket_detail(home, self.repo, 'B')['commands']
+        self.assertNotIn('approve', commands)  # approve would refuse: the evidence no longer verifies
+        self.assertIn('refresh', commands)
+        items = {i['ticket']: i for i in api.queue(home, self.repo)['items']}
+        self.assertEqual(items['B']['category'], 'Rebuild')
+        self.assertIn('factory.py refresh --ticket B', items['B']['command'])
+        # refresh refuses a held ticket, so it is not offered for one.
+        self.cli('hold', '--ticket', 'B', '--hold-version', '0', '--reason', 'look first')
+        commands = api.ticket_detail(home, self.repo, 'B')['commands']
+        self.assertNotIn('refresh', commands)
+        self.assertIn('release', commands)
+
+    def test_currency_skips_rows_with_a_draft_pr(self):
+        from unittest import mock
+        rows = [{'id': 'B', 'state': 'READY', 'pr_url': 'https://github.com/o/r/pull/1'}]
+        with mock.patch('evidence.candidate_currency', side_effect=AssertionError('must not verify')):
+            api.currency(self.repo, {'base_ref': 'HEAD'}, rows)
+        self.assertEqual((rows[0]['verification_current'], rows[0]['verification_error']), (False, None))
+        self.assertIsNotNone(rows[0]['current_base'])
+
     def test_queue_keys_unique_for_breaker_and_risk_review(self):
         import records
         self.build()

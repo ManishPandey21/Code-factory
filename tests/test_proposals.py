@@ -325,6 +325,8 @@ class GoalLimitTests(unittest.TestCase):
         with self.assertRaises(FactoryError) as ctx:
             self.add(ticket('G-M1', ['src/m.py']))
         self.assertIn('max_tickets 1 reached for goal G', str(ctx.exception))
+        self.assertIn('--over-limit --reviewer NAME --note TEXT', str(ctx.exception))
+        self.assertNotIn('raise max_tickets', str(ctx.exception))
         self.assertEqual(self.count('tickets'), 0)
 
     def test_approve_consumes_its_own_reservation(self):
@@ -338,6 +340,10 @@ class GoalLimitTests(unittest.TestCase):
         with self.assertRaises(FactoryError) as ctx:
             self.approve('G-P1')
         self.assertIn('max_tickets', str(ctx.exception))
+        # proposal approve has no --over-limit: name what a person can do from here.
+        self.assertIn('reject another pending proposal, or add the ticket by hand with '
+                      '`factory.py add --over-limit --reviewer NAME --note TEXT`', str(ctx.exception))
+        self.assertNotIn('raise max_tickets', str(ctx.exception))
         self.assertEqual(self.count('proposals', "state='PROPOSED'"), 1)
         self.assertEqual(self.count('tickets'), 1)
 
@@ -387,6 +393,14 @@ class GoalLimitCliTests(unittest.TestCase):
         self.cli('add', '--ticket', t2, '--over-limit', '--reviewer', 'ann', code=2)
         self.cli('add', '--ticket', t2, '--reviewer', 'ann', '--note', 'n', code=2)
         self.cli('add', '--ticket', t2, '--over-limit', '--reviewer', 'ann', '--note', 'extra')
+
+    def test_over_limit_needs_a_goal_ticket(self):
+        tf = self.home / 'plain.json'
+        t = {k: v for k, v in ticket('P-1', ['src/p.py']).items() if k != 'goal'}
+        tf.write_text(json.dumps(t), encoding='utf-8')
+        p = self.cli('add', '--ticket', str(tf), '--over-limit', '--reviewer', 'ann', '--note', 'extra', code=2)
+        self.assertIn('--over-limit applies only to goal tickets', p.stderr)
+        self.assertEqual(json.loads(self.cli('status').stdout)['tickets'], [])
 
 
 if __name__ == '__main__':

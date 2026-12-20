@@ -19,7 +19,7 @@ from skill_inventory import helper_prompt
 from egm import validate_handoff
 from verification_policy import validate_policy
 
-from runtime import ACTIVE, CLI_SLOTS, COMPLEXITIES, UNRECORDED_MERGE, FactoryError, GIT_LOCK, MAX_ATTEMPTS, STOP, TransientError, VERIFY_LOCK, alive, assert_committed_scope, attempt_limit, changed_entries, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, kill_tree, locations, lock, overlap, protected, require_committed_config, reserved, run_agent, scoped, within
+from runtime import ACTIVE, CLI_SLOTS, COMPLEXITIES, UNRECORDED_MERGE, FactoryError, GIT_LOCK, MAX_ATTEMPTS, STOP, TransientError, VERIFY_LOCK, alive, assert_committed_scope, attempt_limit, changed_entries, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, kill_tree, locations, lock, overlap, protected, require_clean_base, require_committed_config, reserved, run_agent, scoped, within
 from records import add_ticket, connect, inherited_attempts, initialize_db, record, refreshed, reject_dependency_cycle, update, validate_ticket
 from dispatch import builder_key, execute_ticket, reviewer_spec_for, routing_evidence, select_tickets, strict_routing
 from knowledge import assets_merged, set_asset_status
@@ -419,7 +419,7 @@ def merged_from(con, ticket_id):
     for e in con.execute("SELECT details FROM events WHERE ticket_id=? AND state='MERGED' ORDER BY sequence DESC",
                          (ticket_id,)):
         details = json.loads(e['details'])
-        if details.get('action') == 'ancestry':
+        if isinstance(details, dict) and details.get('action') == 'ancestry':
             previous = details.get('previous')
             return previous if previous in RESTORABLE else None
     return None
@@ -480,10 +480,11 @@ REFRESH_REFUSALS = {
 
 
 def refresh(repo, home, c, ticket_id):
-    """Move a stale, unmerged READY/AWAITING_HUMAN candidate back to PENDING (finding 03, decision D2).
+    """Move a stale, unmerged READY/AWAITING_HUMAN candidate without a draft PR back to PENDING (finding 03, D2).
 
-    The caller holds the coordinator lock. The rebuild spends no attempt (records.refreshed). Refused while
-    the configuration is not committed, so a config refusal is never mistaken for stale evidence."""
+    The caller holds the coordinator lock. The rebuild spends no attempt only when the base moved
+    (records.refreshed); otherwise it spends one and is refused at the limit. Refused while the configuration
+    is not committed, so a config refusal is never mistaken for stale evidence."""
     base = clean_base(repo, c, True)
     with connect(home) as con:
         require_unheld(con, ticket_id)
@@ -494,6 +495,9 @@ def refresh(repo, home, c, ticket_id):
     if state not in ('READY', 'AWAITING_HUMAN'):
         raise FactoryError(f'Refresh applies only to READY or AWAITING_HUMAN candidates; {ticket_id} is {state}: '
                            + REFRESH_REFUSALS.get(state, 'nothing to refresh'))
+    if row['pr_url']:
+        # A rebuilt head belongs to no open PR, and a merge of the old draft could then never be recorded.
+        raise FactoryError(f'{ticket_id} has a draft PR ({row["pr_url"]}); close or merge that PR first, then refresh')
     if head:
         merged = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', head, base],
                                 capture_output=True, timeout=60).returncode
@@ -512,14 +516,19 @@ def refresh(repo, home, c, ticket_id):
             raise FactoryError('The ticket changed while refreshing; check status and try again')
 
     # Only a moved base makes the rebuild free; any other cause (a touched worktree, edited evidence)
-    # spends an attempt like a retry, so refreshing cannot bypass the attempt budget.
+    # spends an attempt like a retry, so refreshing cannot bypass the attempt budget. At the limit it is
+    # refused here, as retry is: a PENDING ticket at the limit would make every later run --execute refuse.
     free = row['base_sha'] != base
-    # As a new attempt starts: the stale candidate's head, review, checks, draft and handoff no longer describe
-    # it. Branch, worktree and evidence files stay on disk; the event keeps the head that was dropped.
+    if not free and row['attempts'] >= attempt_limit(c):
+        raise FactoryError('Maximum attempt budget reached; a replacement inherits this history. Reject it '
+                           f'(reject --ticket {ticket_id} --expect-head {head or "none"} --reason "..."), '
+                           'then add a superseding ticket')
+    # As a new attempt starts: the stale candidate's head, review, checks and handoff no longer describe it.
+    # Branch, worktree and evidence files stay on disk; the event keeps the head that was dropped.
     update(home, ticket_id, 'PENDING', guard=unchanged, head_sha=None, review_json=None, checks_json=None,
-           pr_url=None, handoff_json=None, error=None,
+           handoff_json=None, error=None,
            details={'action': 'refresh', 'reason': reason, 'from': state, 'head': head, 'base': base,
-                    'free': free, 'superseded_pr': row['pr_url']})
+                    'free': free})
     note = ('the base moved since this candidate was built, so its rebuild spends no attempt' if free else
             'the base has not moved, so the rebuild spends an attempt like a retry')
     print(json.dumps({'id': ticket_id, 'state': 'PENDING', 'reason': reason, 'free': free, 'note': note,
@@ -537,9 +546,7 @@ def ticket_rows(con):
 
 
 def clean_base(repo, c, execute):
-    base = git(repo, 'rev-parse', c['base_ref'])
-    if git(repo, 'rev-parse', 'HEAD') != base or dirty(repo, allow_config=True):
-        raise FactoryError('Base checkout must be clean and HEAD must equal configured base_ref')
+    base = require_clean_base(repo, c)
     if execute:
         require_committed_config(repo, c, base)
     return base
@@ -782,6 +789,8 @@ def dispatch_command(args, repo, home):
             validate_handoff(repo, t, required=c.get('workflow') == 'egm')
             override = None
             if args.over_limit:
+                if t.get('goal') is None:
+                    raise FactoryError('--over-limit applies only to goal tickets')
                 if not (args.reviewer or '').strip() or not (args.note or '').strip():
                     raise FactoryError('--over-limit needs a nonempty --reviewer and --note')
                 override = {'reviewer': args.reviewer.strip(), 'note': args.note.strip()}

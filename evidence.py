@@ -14,7 +14,7 @@ from egm import validate_handoff
 from verification_policy import validate_policy, validate_evidence
 from cold_workspace import clone_candidate, env_for_checks
 
-from runtime import CONFIG_GATE, UNRECORDED_MERGE, FactoryError, changed_entries, command, config, config_hash, diff_paths, dirty, git, invoke, protected, require_committed_config, within
+from runtime import SETUP_GATES, UNRECORDED_MERGE, FactoryError, changed_entries, command, config, config_hash, diff_paths, dirty, git, invoke, protected, require_clean_base, require_committed_config, within
 
 
 def sha_file(path):
@@ -411,7 +411,9 @@ def candidate_currency(repo, c, row):
 
     `row` may hold `ticket` and `review_json` parsed (status, control plane) or as stored. The error is the
     reason verify_candidate refused, or UNRECORDED_MERGE when the head is already in the base, so a merge
-    reconcile has not recorded yet is never mistaken for a candidate to rebuild."""
+    reconcile has not recorded yet is never mistaken for a candidate to rebuild. A refusal that starts with
+    runtime.SETUP_GATES (configuration not committed, base checkout dirty or away from base_ref) is about
+    the base checkout, not the candidate, and is reported before any candidate check."""
     snapshot = dict(row)
     for key in ('ticket', 'review_json'):
         if snapshot.get(key) is not None and not isinstance(snapshot[key], str):
@@ -420,11 +422,14 @@ def candidate_currency(repo, c, row):
         # The gate first, against the current base: a local or uncommitted config edit reports the gate's own
         # message (runtime.CONFIG_GATE), not "Configuration changed since verification", which reads as stale.
         require_committed_config(repo, c, c['base_ref'])
+        # Then the checkout: a stray file or another branch in the base would otherwise read as
+        # "Base changed or is dirty", which is stale, and every candidate would be offered a rebuild.
+        require_clean_base(repo, c)
         verify_candidate(repo, c, snapshot, require_approval=row['state'] == 'READY')
         return True, None
     except (AssertionError, FactoryError, OSError, KeyError, ValueError, TypeError) as exc:
         error = str(exc) or type(exc).__name__
-        if error.startswith(CONFIG_GATE):
+        if error.startswith(SETUP_GATES):
             return False, error
     if row.get('head_sha'):
         try:

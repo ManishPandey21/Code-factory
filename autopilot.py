@@ -39,14 +39,28 @@ def stale(ticket):
     """Why an unpublished READY/AWAITING_HUMAN candidate needs a rebuild (status' verification_error), else None.
 
     Not stale: current evidence, a draft PR (merge or close it through GitHub), a refusal of the configuration
-    gate (committing the configuration fixes that, a rebuild would not) and a merge reconcile has not recorded."""
-    from runtime import CONFIG_GATE, UNRECORDED_MERGE
+    gate or of an unclean base checkout (see setup_blocked: fixing the checkout helps, a rebuild would not) and
+    a merge reconcile has not recorded."""
+    from runtime import SETUP_GATES, UNRECORDED_MERGE
     if ticket['state'] not in ('READY', 'AWAITING_HUMAN') or ticket.get('pr_url') or ticket.get('verification_current'):
         return None
     error = ticket.get('verification_error')
-    if not isinstance(error, str) or not error or error.startswith((*CONFIG_GATE, UNRECORDED_MERGE)):
+    if not isinstance(error, str) or not error or error.startswith((*SETUP_GATES, UNRECORDED_MERGE)):
         return None
     return error
+
+
+SETUP_NEED = 'fix the base checkout or commit/revert the configuration'
+
+
+def setup_blocked(ticket):
+    """The gate's message when an unpublished READY/AWAITING_HUMAN candidate cannot be verified because the
+    configuration is not committed (or differs) or the base checkout is dirty or not at base_ref; else None."""
+    from runtime import SETUP_GATES
+    if ticket['state'] not in ('READY', 'AWAITING_HUMAN') or ticket.get('pr_url') or ticket.get('verification_current'):
+        return None
+    error = ticket.get('verification_error')
+    return error if isinstance(error, str) and error.startswith(SETUP_GATES) else None
 
 
 def unrecorded_merge(ticket):
@@ -79,8 +93,12 @@ def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_ap
             if key in attempted and attempted[key] != 'ok':
                 escalations[tid] = 'automatic refresh failed: ' + attempted[key]
             elif key in attempted:
-                escalations[tid] = ('stale again on the same base after an automatic refresh and rebuild: '
-                                    + stale(t))
+                escalations[tid] = 'already refreshed once on this base: ' + stale(t)
+            elif not t.get('current_base') or t.get('base_sha') == t.get('current_base'):
+                # Only a moved base is not the builder's failure (D2). Anything else (a touched worktree,
+                # edited evidence) needs a person; a rebuild would spend an attempt and may discard good work.
+                escalations[tid] = ('stale on the base it was built on, so it was not refreshed automatically '
+                                    '(a refresh would spend an attempt): ' + stale(t))
             else:
                 actions.append({'action': 'refresh', 'ticket': tid, 'key': key, 'args': ['--ticket', tid]})
             continue
@@ -247,9 +265,28 @@ def inbox(tickets, escalations, waiting=None, notes=None, planning=(), context=(
                               'detail': t['hold_reason'],
                               'command': f'factory.py release --ticket {tid} --hold-version {t.get("hold_version")} --reason "..."'}))
         elif tid in escalations:
+            head = t.get('head_sha') or 'none'
+            if state in ('READY', 'AWAITING_HUMAN'):
+                # retry refuses anything but BLOCKED; refresh rebuilds the candidate once its cause is fixed.
+                command = (f'factory.py status (inspect {tid}); once the cause is fixed, factory.py refresh --ticket {tid}, '
+                           f'or factory.py reject --ticket {tid} --expect-head {head} --reason "..."')
+            elif state in ('RUNNING', 'REVIEWING'):
+                command = f'factory.py recover --ticket {tid} (after confirming its owner exited)'
+            else:
+                command = (f'factory.py status (inspect {tid}), then retry, reject (--expect-head {head} '
+                           f'--reason "...") or add a superseding ticket')
             items.append((0, {'ticket': tid, 'state': state, 'need': 'diagnose', 'detail': escalations[tid],
-                              'command': f'factory.py status (inspect {tid}), then retry, reject (--expect-head {t.get("head_sha") or "none"} '
-                                         f'--reason "...") or add a superseding ticket'}))
+                              'command': command}))
+        elif setup_blocked(t):
+            from runtime import CONFIG_GATE
+            if setup_blocked(t).startswith(CONFIG_GATE):
+                command = ('commit or revert .infra-factory/config.json through your normal review, '
+                           'then factory.py status')
+            else:
+                command = ('in the base checkout, remove or commit stray changes (git status) and check out '
+                           'base_ref, then factory.py status')
+            items.append((1, {'ticket': tid, 'state': state, 'need': SETUP_NEED, 'detail': setup_blocked(t),
+                              'command': command}))
         elif stale(t):
             items.append((2, {'ticket': tid, 'state': state, 'need': 'rebuild against current base',
                               'detail': stale(t),
