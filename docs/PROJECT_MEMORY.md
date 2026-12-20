@@ -97,6 +97,13 @@ reject commands.
 
 Not verified here: a live Claude or Codex CLI calling these tools. The tests drive the server over
 stdio and check the CLI arguments with fixture CLIs; run one authenticated pilot before relying on it.
+`scripts/memory_pilot.py` is that pilot: it runs one builder through `agent_bridge.py` with a snapshot
+holding a random codeword, then checks that the agent recalled it, proposed a memory, that the
+proposal passes the controller's validation and (for Claude) that the transcript shows both tool calls:
+
+```
+python scripts/memory_pilot.py --provider claude --model claude-sonnet-5-5 --effort low
+```
 
 ## Configuration
 
