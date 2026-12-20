@@ -47,6 +47,7 @@ then follow [Getting started](../GETTING_STARTED.md). Everything below is refere
 | Page | Topic |
 |---|---|
 | [Audit](AUDIT.md) | Production release blockers. Read before any unattended use. |
+| [Audit of 20 Dec 2026](AUDIT_2026_12_20.md) | The 15 findings of that audit, their validated verdicts, fixes and tests. |
 | [Audit v0.4.0](AUDIT_V040.md), [Reference audit](REFERENCE_AUDIT.md) | Earlier audits. |
 | [ARTEX review](ARTEX_REVIEW.md), [Machinist review](MACHINIST_REVIEW.md) | Comparisons that shaped autopilot and ticket controls. |
 | [Current validation](VALIDATION_CURRENT.md) | What has been executed and its limits. |

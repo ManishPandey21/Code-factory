@@ -52,4 +52,6 @@ Therefore the requested absolute guarantee—no code can become mergeable withou
 5. **Release/rollback contract.** An unmerged failed candidate is discarded logically, not reverted on main. A merged regression requires a new revert candidate with fresh verification; database/external side effects require tested compensating actions and backups. Never reset shared main automatically.
 6. **Operational pilot.** Authenticate actual CLI versions in isolated profiles; exercise two independent tickets, failure/timeouts, process death/orphans, evidence tampering, remote-base movement, network interruption and merge queue. Verify logs/alerts/retention and resource isolation. Windows/macOS behavior remains untested.
 
+The remediation of the 20 Dec 2026 audit (15 findings, validated verdicts, tests and the owner decisions) is recorded in [AUDIT_2026_12_20.md](AUDIT_2026_12_20.md). It does not remove the blockers above.
+
 These are engineering/deployment blockers, not a request for permission to complete reversible local work. No external target repository or protected runner was configured in this session.
