@@ -59,12 +59,12 @@ organisation-level per-model effort cap set on the account is invisible locally.
 Next to each result file the bridge writes `<result>.routing.json` (mode 0600, exclusive create,
 stale files refused): provider, mode, requested model and effort, the effort controls applied, the
 overrides removed, settings caps found, models that served the run with token counts and cost,
-duration, turns, the names of tools whose use was denied (never their inputs), exit status and an
-outcome (`ok`, `cli_failed`, `routing_refused`, `error`). It never contains credentials or
+duration, turns, the names of tools whose use was denied (never their inputs), exit status (`exit_code`, the bridge's own; `cli_exit_code`, the CLI's own, when it ran) and an
+outcome (`ok`, `prompt_too_long`, `cli_failed`, `routing_refused`, `error`). `prompt_too_long` only when an overflow marker was written; a CLI that exits 3 for any other reason is `cli_failed` and the bridge exits 1. It never contains credentials or
 environment values. Builders also keep their full `stream-json` transcript
 (`builder-result.transcript.jsonl`). The factory records the builder's routing in the ledger and
-attaches each reviewer's to its review; for a strict command, missing or unsuccessful routing
-evidence blocks the ticket. Schema, exit status, provider, requested model and
+attaches each reviewer's to its review. A strict goal planner is checked the same way before its result is read, and its routing is recorded on the `planner_result` event. For a strict command, missing or unsuccessful routing
+evidence blocks the ticket (or fails the planner run). Schema, exit status, provider, requested model and
 effort must match the configured route. The controller preserves the explicit
 `served_models_verified` flag; Codex remains unverified for served-model identity.
 

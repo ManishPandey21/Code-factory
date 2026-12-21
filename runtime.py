@@ -151,6 +151,38 @@ def validate_context(c):
             raise FactoryError(f'command {name}: max_history_tokens must be a positive integer')
 
 
+def validate_strict_command(name, spec):
+    """A strict-routing command must name the route its receipt is checked against, and its argv must agree."""
+    argv = spec.get('argv')
+    if not isinstance(argv, list) or '--strict-routing' not in argv:
+        return
+    problems = []
+    valid = {}
+    for field in ('provider', 'model', 'effort'):
+        value = spec.get(field)
+        if not isinstance(value, str) or not value.strip():
+            problems.append(f'commands.{name}.{field} is required (the route the agent must report; '
+                            'configure.py writes it)')
+        else:
+            valid[field] = value
+
+    def after(flag):
+        if flag not in argv:
+            return None
+        i = argv.index(flag)
+        return argv[i + 1] if i + 1 < len(argv) else ''
+
+    for flag, field in (('--provider', 'provider'), ('--effort', 'effort')):
+        if field in valid and flag in argv and after(flag) != valid[field]:
+            problems.append(f'commands.{name}.{field} is {valid[field]!r} but its argv passes {flag} {after(flag)!r}')
+    if 'model' in valid and '--model' in argv and after('--model') not in ('{model}', valid['model']):
+        problems.append(f"commands.{name}.model is {valid['model']!r} but its argv passes --model "
+                        f"{after('--model')!r}; use {{model}} in argv")
+    if problems:
+        raise FactoryError(f'{CONFIG_PATH}: a command with --strict-routing must carry its route: '
+                           + '; '.join(problems))
+
+
 def config(repo):
     c = json.loads((repo / '.infra-factory/config.json').read_text(encoding='utf-8'))
     if not isinstance(c, dict) or c.get('version') != 1 or not isinstance(c.get('base_ref'), str):
@@ -162,6 +194,8 @@ def config(repo):
     if (not isinstance(c.get('commands'), dict) or not all(isinstance(x, dict) for x in c['commands'].values())
             or not isinstance(c.get('checks'), list)):
         raise FactoryError('Config requires a commands object of command objects and a checks array')
+    for name, spec in c['commands'].items():
+        validate_strict_command(name, spec)
     if c.get('workflow', 'classic') not in ('classic', 'egm'):
         raise FactoryError('workflow must be classic or egm')
     if 'skill_inventory' in c:

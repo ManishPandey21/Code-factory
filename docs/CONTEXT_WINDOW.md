@@ -15,9 +15,22 @@ The token estimate is `ceil(len(text.encode('utf-8')) / 3)`.
   `memory` (the [project-memory](PROJECT_MEMORY.md) block, rendered verbatim after the skills).
 - **Unpinned** items are the history: `summary`, `attempt`, `log_tail`, `repair`,
   `upstream` (dependency handoffs) and `exploration` (failed approaches).
-- The budget (`max_history_tokens`) covers unpinned items only.
+- The budget (`max_history_tokens`) covers unpinned items only, each counted as it is sent:
+  `item_cost` is the token estimate of the item's fenced block (preamble, `<<DATA ...>>` and
+  `<<END ...>>` lines included) plus one for the newline that joins it. The latest summary is
+  costed under its `SUMMARY` fence. Pinned items, including the already-fenced `memory` block,
+  are not counted against the budget. The counted cost is never below the rendered size, so the
+  final render fits whenever the counted history does; one more snip pass after the main loop is a
+  safeguard that, by that invariant, does not change the result. A history still over budget after
+  every item is snipped is sent as is and recorded. Fence lines are part of the count from this
+  version on: `compact_boundary` `before_tokens`/`after_tokens` and `context_budget.unpinned_tokens`
+  changed meaning (they now include fence lines), and ledger rows written before count text only.
 - Every unpinned item and every summary is rendered inside a `fence.fenced` block, so
   nothing in it reads as an instruction.
+- The pinned ticket JSON (`ticket:json`, `meta.data`) is fenced as a `TICKET` data block at render
+  time, so a ticket description cannot close its own fence; the item's text and sha256 are
+  unchanged. The handoff and EGM lines stay unfenced controller instructions. Reviewer and risk
+  prompts fence the ticket the same way.
 
 ## The four layers
 
@@ -95,7 +108,7 @@ result matching `prompt is too long|context.{0,20}(length|window)`; Codex overfl
 output containing `context_length_exceeded`. The bridge writes
 `<result stem>.overflow.json` as the marker.
 
-The retry budget is half of the unpinned tokens actually sent in the failed prompt,
+The retry budget is half of the unpinned tokens (as costed above) actually sent in the failed prompt,
 after reduction, not of the raw history. A second overflow fails the attempt with
 `prompt too long after reactive compaction`, and so does a retry that would not send
 fewer unpinned tokens than the failed prompt: the builder is not run again on the same
@@ -112,12 +125,18 @@ It uses the same bridge in `--mode compactor`, which gets no tool grants:
 "commands": {
   "compactor": {
     "argv": ["python3", "/path/to/agent_bridge.py", "--provider", "claude", "--mode", "compactor",
-             "--model", "claude-sonnet-5-5", "--effort", "low", "--strict-routing",
+             "--model", "{model}", "--effort", "low", "--strict-routing",
              "--prompt-file", "{prompt_file}", "--result-file", "{result_file}"],
-    "stdin_prompt": false
+    "stdin_prompt": false,
+    "provider": "claude",
+    "model": "your-model-id",
+    "effort": "low"
   }
 }
 ```
+
+A command with `--strict-routing` must carry `provider`, `model` and `effort` that match its
+argv, or the config does not load. Put the pinned model ID in `model` (`configure.py` writes it for you).
 
 Without it, layers 1 to 3 still run. Its runs are logged as `compactor-<k>-*` files, and
 its routing evidence as `compactor_routing`. A summary file that was deleted or edited
@@ -126,7 +145,8 @@ once per summary file.
 
 ## Ledger events
 
-`compact_boundary`, `context_budget` (pinned and unpinned tokens against the budget),
+`compact_boundary`, `context_budget` (pinned and unpinned tokens against the budget, plus `rendered_unpinned_tokens`, measured
+from the final render; ledgers written before it existed lack the field),
 `autocompact_failed`, `context_breaker_open`, `context_breaker_reset`, `compactor_routing`
 and `context_summary_unusable`. They are written inside the transaction that writes the
 ticket record, so `ledger-verify` stays green.

@@ -263,7 +263,16 @@ def write_overflow(a, matched):
     fd = os.open(overflow_path(a), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'w', encoding='utf-8') as stream:
         stream.write(json.dumps({'schema': 1, 'provider': a.provider, 'matched': matched[:200]}))
+    a.overflow_confirmed = True
     return OVERFLOW_EXIT
+
+
+def bridge_exit_code(a, code):
+    """The bridge's own exit code. 3 means a confirmed overflow (marker written) and nothing else:
+    a CLI that exits 3 for an unrelated reason is reported as a plain failure (1)."""
+    if code == OVERFLOW_EXIT and not getattr(a, 'overflow_confirmed', False):
+        return 1
+    return code
 
 
 def validate_grants(a):
@@ -422,7 +431,7 @@ def main():
     if marker.exists() or marker.is_symlink():
         raise ValueError('Overflow marker path already exists; stale evidence cannot be reused')
     if not a.strict_routing:
-        return run(a, None)
+        return bridge_exit_code(a, run(a, None))
     evidence_path = a.evidence_file or a.result_file.with_name(a.result_file.stem + '.routing.json')
     if evidence_path.exists() or evidence_path.is_symlink():
         raise ValueError('Routing evidence path already exists; stale evidence cannot be reused')
@@ -438,16 +447,19 @@ def main():
             raise RoutingError(f'model {a.model!r} is not a full Claude model id; aliases can be remapped')
         if a.provider == 'codex' and a.effort not in CODEX_EFFORTS:
             raise RoutingError(f'effort {a.effort!r} is not supported for codex ({", ".join(CODEX_EFFORTS)})')
-        code = run(a, evidence)
+        code = bridge_exit_code(a, run(a, evidence))
         evidence['exit_code'] = code
-        evidence['outcome'] = ('ok' if code == 0 else 'prompt_too_long' if code == OVERFLOW_EXIT
-                               else 'cli_failed')
+        evidence['outcome'] = ('ok' if code == 0 else 'prompt_too_long'
+                               if getattr(a, 'overflow_confirmed', False) else 'cli_failed')
         return code
     except (OSError, ValueError) as exc:
         evidence['outcome'] = 'routing_refused' if isinstance(exc, RoutingError) else 'error'
         evidence['error'] = str(exc)
         raise
     finally:
+        cli_code = getattr(a, 'cli_exit_code', None)
+        if cli_code is not None:
+            evidence['cli_exit_code'] = cli_code
         evidence['finished_at'] = time.time()
         write_evidence(evidence_path, evidence)
 
@@ -482,6 +494,7 @@ def run(a, evidence):
                     # Codex reports no per-run model usage here; the requested pair is recorded as is.
                     evidence['served_models_verified'] = False
                 returncode, tail = stream_output(args, prompt.encode('utf-8'), env)
+                a.cli_exit_code = returncode
                 if returncode:
                     matched = overflow_match('codex', tail[-CODEX_MATCH_BYTES:].decode('utf-8', 'replace'))
                     return write_overflow(a, matched) if matched else returncode
@@ -518,6 +531,7 @@ def run(a, evidence):
                 args += ['--allowedTools', *rules]
             # Permission modes retain host/tool restrictions; no bypass flags. Never --fallback-model.
             result = subprocess.run(args, input=prompt, text=True, stdout=subprocess.PIPE, env=env, encoding='utf-8')
+            a.cli_exit_code = result.returncode   # recorded now: later parsing may raise and evidence still needs it
             if transcript is not None:
                 fd = os.open(transcript, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, 'w', encoding='utf-8') as stream:

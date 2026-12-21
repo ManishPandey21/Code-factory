@@ -266,7 +266,74 @@ sys.stdin.read()
             self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
             evidence = json.loads((d / 'result.routing.json').read_text(encoding='utf-8'))
             self.assertEqual(evidence['outcome'], 'prompt_too_long')
+            self.assertEqual(evidence['cli_exit_code'], 1)
+            self.assertEqual(evidence['exit_code'], 3)
             self.assertTrue((d / 'result.overflow.json').exists())
+
+    def strict_claude(self, d, body):
+        fixture = d / 'claude'
+        fixture.write_text('#!' + sys.executable + '\n' + body, encoding='utf-8')
+        fixture.chmod(0o755)
+        env = dict(os.environ, PATH=str(d) + os.pathsep + os.environ['PATH'])
+        return subprocess.run([sys.executable, str(ROOT / 'agent_bridge.py'), '--provider', 'claude', '--mode', 'builder',
+                               '--model', 'claude-opus-4-1-20250805', '--effort', 'high', '--strict-routing',
+                               '--prompt-file', str(d / 'prompt.txt'), '--result-file', str(d / 'result.json')],
+                              env=env, capture_output=True, text=True, encoding='utf-8')
+
+    def test_cli_exit_code_survives_an_error_after_the_cli_returned(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            # The bridge cannot write its transcript (the path is taken), so it raises after the CLI exited 5.
+            (d / 'result.transcript.jsonl').write_text('taken', encoding='utf-8')
+            p = self.strict_claude(d, 'import sys\nsys.stdin.read()\nprint("not json")\nraise SystemExit(5)\n')
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            evidence = json.loads((d / 'result.routing.json').read_text(encoding='utf-8'))
+            self.assertEqual(evidence['outcome'], 'error')
+            self.assertEqual(evidence['cli_exit_code'], 5)
+
+    def test_routing_refused_evidence_has_no_cli_exit_code(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = self.overflow_setup(td)
+            fixture = d / 'claude'
+            fixture.write_text('#!' + sys.executable + '\nraise RuntimeError("must never run")\n', encoding='utf-8')
+            fixture.chmod(0o755)
+            p = subprocess.run([sys.executable, str(ROOT / 'agent_bridge.py'), '--provider', 'claude', '--mode', 'builder',
+                                '--model', 'opus', '--effort', 'high', '--strict-routing',
+                                '--prompt-file', str(d / 'prompt.txt'), '--result-file', str(d / 'result.json')],
+                               env=dict(os.environ, PATH=str(d) + os.pathsep + os.environ['PATH']),
+                               capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            evidence = json.loads((d / 'result.routing.json').read_text(encoding='utf-8'))
+            self.assertEqual(evidence['outcome'], 'routing_refused')
+            self.assertNotIn('cli_exit_code', evidence)
+
+    def test_cli_exit_3_without_overflow_is_cli_failed(self):
+        for provider in ('claude', 'codex'):
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as td:
+                d = self.overflow_setup(td)
+                fixture = d / provider
+                fixture.write_text('#!' + sys.executable + '\nimport sys\nsys.stderr.write("license server unreachable")\n'
+                                   'raise SystemExit(3)\n', encoding='utf-8')
+                fixture.chmod(0o755)
+                env = dict(os.environ, PATH=str(d) + os.pathsep + os.environ['PATH'])
+                model = 'claude-opus-4-1-20250805' if provider == 'claude' else 'gpt-5'
+                effort = 'high'
+                for strict in (True, False):
+                    for name in ('result.json', 'result.routing.json'):
+                        (d / name).unlink(missing_ok=True)
+                    cmd = [sys.executable, str(ROOT / 'agent_bridge.py'), '--provider', provider, '--mode', 'builder',
+                           '--model', model, '--effort', effort, '--prompt-file', str(d / 'prompt.txt'),
+                           '--result-file', str(d / 'result.json')]
+                    if strict:
+                        cmd.append('--strict-routing')
+                    p = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding='utf-8')
+                    self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                    self.assertFalse((d / 'result.overflow.json').exists())
+                    if strict:
+                        evidence = json.loads((d / 'result.routing.json').read_text(encoding='utf-8'))
+                        self.assertEqual(evidence['outcome'], 'cli_failed')
+                        self.assertEqual(evidence['cli_exit_code'], 3)
+                        self.assertEqual(evidence['exit_code'], 1)
 
     def test_compactor_mode_returns_summary_and_refuses_grants(self):
         for provider in ('claude', 'codex'):

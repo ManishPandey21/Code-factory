@@ -623,6 +623,59 @@ class PlannerRunTests(unittest.TestCase):
         prompts = sorted((locations(self.repo)[1] / 'logs').glob('planner-G-*/planner-prompt.txt'))
         self.assertIn(row['reason'], prompts[-1].read_text(encoding='utf-8'))
 
+    def strict_planner(self, receipt):
+        """A strict planner: the fake planner, then a routing receipt next to its result ('none' writes no receipt)."""
+        wrapper = self.home / 'strict_planner.py'
+        wrapper.write_text(
+            'import json, subprocess, sys\n'
+            'from pathlib import Path\n'
+            'mode, agent, prompt, result, events = sys.argv[1:6]\n'
+            'subprocess.run([sys.executable, agent, "planner", prompt, result, events], check=True)\n'
+            'good = {"schema": 1, "outcome": "ok", "exit_code": 0, "provider": "codex",\n'
+            '        "requested_model": "fixture", "requested_effort": "low"}\n'
+            'if mode == "wrong_model":\n'
+            '    good["requested_model"] = "other"\n'
+            'if mode != "none":\n'
+            '    Path(result).with_name(Path(result).stem + ".routing.json").write_text(json.dumps(good), encoding="utf-8")\n',
+            encoding='utf-8')
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        c['commands']['planner'] = {'argv': [sys.executable, str(wrapper), receipt, str(ROOT / 'tests/fake_agent.py'), '{prompt_file}',
+                                             '{result_file}', str(self.events), '--strict-routing'],
+                                    'stdin_prompt': False, 'provider': 'codex', 'model': 'fixture', 'effort': 'low'}
+        self.cfg.write_text(json.dumps(c), encoding='utf-8'); self.commit()
+
+    def test_strict_planner_without_routing_evidence_fails_the_run(self):
+        self.strict_planner('none')
+        self.add_goal()
+        result = json.loads(self.plan('G', '--execute', code=1).stdout)
+        self.assertIn('Missing routing evidence', result['error'])
+        self.assertEqual((result['run'], result['proposed']), (1, []))
+        self.assertEqual(self.proposals(), {})
+        self.assertEqual(self.goal_row()['planner_runs'], 1)
+        self.assertEqual([e['action'] for e in self.goal_events() if e.get('action') in ('planner_failed', 'planner_result')],
+                         ['planner_failed'])
+
+    def test_strict_planner_with_mismatched_routing_fails(self):
+        self.strict_planner('wrong_model')
+        self.add_goal()
+        result = json.loads(self.plan('G', '--execute', code=1).stdout)
+        self.assertIn('does not match configured requested_model', result['error'])
+        self.assertEqual(self.proposals(), {})
+        self.assertEqual(self.goal_row()['planner_runs'], 1)
+
+    def test_strict_planner_routing_recorded(self):
+        self.strict_planner('ok')
+        self.add_goal()
+        result = json.loads(self.plan('G', '--execute').stdout)
+        self.assertEqual((result['error'], result['proposed']), (None, ['G-A', 'G-B']))
+        [done] = [e for e in self.goal_events() if e.get('action') == 'planner_result']
+        routing = done['routing']
+        self.assertEqual((routing['provider'], routing['requested_model'], routing['requested_effort']),
+                         ('codex', 'fixture', 'low'))
+        self.assertTrue(routing['file'].endswith('planner-result.routing.json'))
+        self.assertEqual(len(routing['sha256']), 64)
+        self.assertTrue(json.loads(self.cli('ledger-verify').stdout)['ok'])
+
     def test_garbage_output_counts_run_and_records_failure(self):
         cases = {
             'GARB': None,

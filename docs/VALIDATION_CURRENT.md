@@ -1,5 +1,26 @@
 # Current hardening validation
 
+## 20 December 2026
+
+Local environment: Linux, Python 3.13.18, Git 2.43.0. Head `5ff9566` on the Phase 3 branch (PR #19), before the audit record commit.
+
+| Check | Result |
+| --- | --- |
+| Local full suite, one pytest process per `tests/test_*.py` file (41 files), 6 in parallel | 611 passed, 0 failed, 0 skipped, no file timed out |
+| Console: `npm test` in `control-plane/` | 2 test files, 10 tests passed |
+| Console: `npm run typecheck` | Passed (no errors) |
+| Console: `npm run build` | Passed; 8 routes built |
+| `python3 scripts/checksums.py --check` | OK: `SHA256SUMS` matches 243 tracked files (before this commit's regeneration) |
+| CI on 5ff9566, push event: Ubuntu 3.10 / 3.14 | Passed: 611 tests each (21 and 20 min) |
+| CI on 5ff9566, push event: macOS 3.10 / 3.14 | Passed: 611 tests each (47 min each) |
+| CI on 5ff9566, push event: Windows 3.10 / 3.14 | Passed: 611 tests each, 80 skipped (POSIX-only fixtures) (74 and 64 min) |
+| CI on 5ff9566: `console` and `checksums` jobs | Passed (push and pull_request events) |
+
+The local run covers Python 3.13 on Linux only. Windows, macOS and Python 3.10/3.14 are covered only by the CI row above.
+The audit remediation this validates is recorded in [AUDIT_2026_12_20.md](AUDIT_2026_12_20.md).
+
+## 13 November 2026
+
 13 November 2026. Local environment: Linux, Python 3.12.14, Git 2.52.0.
 
 | Check | Result |

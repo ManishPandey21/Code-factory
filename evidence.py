@@ -440,3 +440,31 @@ def candidate_currency(repo, c, row):
         if merged:
             return False, UNRECORDED_MERGE + '; run factory.py reconcile --execute to record it'
     return False, error
+
+
+def strict_routing(spec):
+    return isinstance(spec, dict) and '--strict-routing' in spec.get('argv', [])
+
+
+def routing_evidence(result_path, spec):
+    """The bridge's routing evidence for one agent run; required when the command pins routing."""
+    path = Path(result_path).with_name(Path(result_path).stem + '.routing.json')
+    if path.is_symlink() or not path.is_file():
+        if strict_routing(spec):
+            raise FactoryError(f'Missing routing evidence {path.name} for a strict-routing command')
+        return None
+    data = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(data, dict) or data.get('outcome') != 'ok':
+        raise FactoryError(f'Routing evidence {path.name} does not record a successful run')
+    if strict_routing(spec):
+        if data.get('schema') != 1 or type(data.get('exit_code')) is not int or data['exit_code'] != 0:
+            raise FactoryError('Invalid routing evidence schema or exit status')
+        for field, expected in (('provider', spec.get('provider')), ('requested_model', spec.get('model')),
+                                ('requested_effort', spec.get('effort'))):
+            if not expected or data.get(field) != expected:
+                raise FactoryError('Routing evidence does not match configured ' + field)
+    return {'file': str(path), 'sha256': sha_file(path), 'provider': data.get('provider'),
+            'requested_model': data.get('requested_model'), 'requested_effort': data.get('requested_effort'),
+            'served_models': data.get('served_models'),
+            'served_models_verified': data.get('served_models_verified', False), 'total_cost_usd': data.get('total_cost_usd'),
+            'duration_ms': data.get('duration_ms'), 'num_turns': data.get('num_turns')}

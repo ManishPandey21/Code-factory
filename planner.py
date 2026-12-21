@@ -18,7 +18,7 @@ import time
 import goals
 from agent_skills import ROLE_SKILLS, skill_block
 from cold_workspace import bootstrap_homes, clone_candidate, remove_checkout
-from evidence import toolchain_identity
+from evidence import routing_evidence, toolchain_identity
 from fence import fenced
 from records import MANUAL_ADD, add_ticket as records_add_ticket, connect, inherited_attempts, record, subject, validate_ticket
 from runtime import FactoryError, config, config_hash, dirty, git, overlap, run_agent, worktree_root
@@ -643,6 +643,7 @@ def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
             raise FactoryError('Configuration changed during the planner run')
         if toolchain_identity(c) != tools_before:
             raise FactoryError('External commands or skill content changed during the planner run')
+        routing = routing_evidence(result_path, spec)  # a strict planner must prove its route before its answer is read
         result = read_result(result_path)
         _shape(result, goal_id)
     except Exception as exc:  # noqa: BLE001 - timeouts, exits, bad output: the run counts and is recorded
@@ -665,7 +666,7 @@ def run_planner(repo: Path, home: Path, c: dict, goal_id: str) -> dict:
         record(con, subject('goal', goal_id), 'OPEN',
                {'action': 'planner_result', 'run': run, 'proposed': len(valid), 'invalid': len(invalid),
                 'first_invalid': invalid[0]['reason'][:MAX_ERROR_CHARS] if invalid else None,
-                'complete': complete, 'complete_ignored': ignored})
+                'complete': complete, 'complete_ignored': ignored, **({'routing': routing} if routing else {})})
         if complete:
             goals.set_goal_state(con, goal_id, 'COMPLETE_PROPOSED', note=rationale[:MAX_GOAL_TEXT])
     return {'run': run, 'proposed': [p['id'] for p in valid],
