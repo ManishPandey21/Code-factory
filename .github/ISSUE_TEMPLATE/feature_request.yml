@@ -1,0 +1,29 @@
+name: Feature request
+description: Propose a new capability or a change to how the factory works.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What you would like the factory to do. Commands or screens you have in mind help.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety
+      description: Changes to gates, evidence, reviews, the ledger or agent prompts change the factory's safety claims.
+      options:
+        - label: This proposal changes a gate, evidence, review, ledger or prompt behavior

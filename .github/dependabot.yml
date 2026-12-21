@@ -1,0 +1,19 @@
+# Version updates for the only third-party dependencies: GitHub Actions and the console's npm packages.
+# The factory itself is standard-library Python with no pip dependencies.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: npm
+    directory: /control-plane
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      console-minor-and-patch:
+        update-types: [minor, patch]

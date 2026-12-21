@@ -91,6 +91,12 @@ Full history: [CHANGELOG.md](CHANGELOG.md).
   [hardening setup](docs/HARDENING_SETUP.md) and [named evidence](docs/NAMED_EVIDENCE.md);
   old READY receipts are not reused.
 
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) to set up and send a change, and the
+[code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately as described in
+[SECURITY.md](SECURITY.md), never in a public issue.
+
 ## Test the toolkit
 
 ```bash

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/ManishPandey21/Code-factory/security/advisories/new
+    about: Report vulnerabilities privately, never in a public issue. See SECURITY.md.
+  - name: Getting started
+    url: https://github.com/ManishPandey21/Code-factory/blob/main/GETTING_STARTED.md
+    about: Install, configure and run your first ticket.

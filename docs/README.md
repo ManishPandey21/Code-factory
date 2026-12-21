@@ -9,7 +9,10 @@ then follow [Getting started](../GETTING_STARTED.md). Everything below is refere
 |---|---|
 | [Getting started](../GETTING_STARTED.md) | Setting up a project: install → configure → first ticket → publish. |
 | [Ticket schema](TICKET_SCHEMA.md) | Writing or validating a ticket JSON file. |
-| [Repository settings](REPOSITORY_SETTINGS.md) | Applying branch protection to `main` and the required CI checks (owner). |
+| [Repository settings](REPOSITORY_SETTINGS.md) | Applying branch protection to `main`, the required CI checks and the security settings (owner). |
+| [Contributing](../CONTRIBUTING.md) | Set-up, what a change must include, the checks to run, and how pull requests are reviewed. |
+| [Security policy](../SECURITY.md) | Supported versions, how to report a vulnerability privately, what is in scope. |
+| [Code of conduct](../CODE_OF_CONDUCT.md) | Contributor Covenant 2.1 and how to report a conduct problem. |
 | [Recovery commands and limits](RECOVERY.md) | A ticket is BLOCKED or stuck, the lock is stale, or you need to know where state lives. |
 | [Ledger verification](LEDGER.md) | Checking the hash-chained event ledger, pinning its head. |
 | [Coordinator session](COORDINATOR.md) | Driving the factory from Claude Code or Codex Desktop; starting a project from scratch. |
