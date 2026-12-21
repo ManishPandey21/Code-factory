@@ -21,6 +21,7 @@ then follow [Getting started](../GETTING_STARTED.md). Everything below is refere
 | [Issue intake](ISSUE_INTAKE.md) | Creating tickets from GitHub Issues and keeping the link. |
 | [Usage tracing](USAGE_TRACING.md) | Inspecting the local per-invocation usage store. |
 | [Project memory](PROJECT_MEMORY.md) | Giving builders owner-approved notes from earlier work; reviewing memory proposals. |
+| [On-demand skills](ON_DEMAND_SKILLS.md) | Letting builders load named skills (and their MCP tools) with the `Skill` tool. |
 
 ## Configuration
 

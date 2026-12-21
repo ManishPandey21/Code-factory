@@ -214,6 +214,13 @@ def config(repo):
     validate_approval_policy(c.get('approval_policy'), policy)
     from project_memory import validate_settings as validate_memory_settings
     validate_memory_settings(c.get('memory'))
+    from coordinator import validate_settings as validate_coordinator_settings
+    validate_coordinator_settings(c)
+    from skill_catalog import SkillConfigError, validate_settings as validate_skill_settings
+    try:
+        validate_skill_settings(c)
+    except SkillConfigError as exc:
+        raise FactoryError(str(exc)) from None
     return c
 
 
