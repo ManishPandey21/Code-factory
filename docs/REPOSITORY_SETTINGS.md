@@ -73,12 +73,13 @@ The repository is public, so these are free. State on 21 Dec 2026, read with
 |---|---|---|
 | Secret scanning | on | Alerts on committed credentials. |
 | Secret scanning push protection | on | Blocks a push that contains a known credential format. |
+| Dependency graph | **off** | The `dependency-review` check needs it and fails with "Dependency review is not supported on this repository" until it is on. Dependabot alerts need it too. Turn it on in Settings → Code security. |
 | Private vulnerability reporting | **off** | [SECURITY.md](../SECURITY.md) asks reporters to use it. Turn it on. |
 | Dependabot alerts | unknown (needs owner access to read) | Alerts on vulnerable dependencies of the console. Turn it on. |
 | Dependabot security updates | **off** | Opens pull requests that fix those alerts. Turn it on. |
 | CodeQL default setup | not configured | Leave it off: `.github/workflows/codeql.yml` is the advanced setup, and GitHub refuses both at once. |
 
-Apply the missing ones as the owner:
+Turn on the dependency graph first, in Settings → Code security (Advanced Security), then apply the rest as the owner:
 
 ```
 gh api --method PUT repos/ManishPandey21/Code-factory/private-vulnerability-reporting
