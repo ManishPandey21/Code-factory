@@ -6,6 +6,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fence import unfence  # noqa: E402
+
 mode, prompt_path, result_path, event_dir = sys.argv[1:5]  # bridge grants may follow
 if mode == 'compactor':  # its prompt holds no ticket JSON; trailing argv picks a failure
     if 'fail' in sys.argv[5:]:
@@ -86,7 +89,7 @@ else:
     verdict = 'CHANGES_REQUIRED' if 'REJECT' in ticket['title'] else 'PASS'
     if 'MUTATE' in ticket['title']:
         Path('reviewer-edit.txt').write_text('bad', encoding='utf-8')
-    evidence = json.loads(prompt.split('COLD_TEST_EVIDENCE\n',1)[1])
+    evidence = json.loads(unfence('COLD_TEST_EVIDENCE', prompt))
     result = {'verdict':verdict,'reviewed_head':head,'base':base,'findings':[], 'evidence_digest':evidence['digest'],
               'tests_confirmed':True,'covered_files':evidence['files'],'acceptance_covered':list(range(len(evidence['acceptance'])))}
     result['acceptance_tests'] = [{'acceptance': i, 'tests': [{'check': evidence['checks'][0]['id'],
