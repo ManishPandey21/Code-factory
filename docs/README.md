@@ -27,6 +27,7 @@ then follow [Getting started](../GETTING_STARTED.md). Everything below is refere
 
 | Page | Read it when |
 |---|---|
+| [Configuration](CONFIGURATION.md) | Where settings live, and every environment variable the factory and console read. |
 | [Hardening setup](HARDENING_SETUP.md) | Writing the mandatory verification policy; migrating from v0.2. |
 | [Named evidence](NAMED_EVIDENCE.md) | Configuring named test reports and negative controls. |
 | [Assurance and operations](ASSURANCE_OPERATIONS.md) | Specialist reviews, risk and human-review gates, repairs, the live dashboard. |
