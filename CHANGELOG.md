@@ -1,5 +1,8 @@
-# Unreleased
+# Changelog
 
+## Unreleased
+
+- Reshape `CHANGELOG.md` into one layout: `# Changelog`, then `## Unreleased`, then one `## X.Y.Z — title` section per release, newest first. Entry text is unchanged. The 0.5.0 section and an older "Local pilot audit hardening" block had been inserted between the `0.4.2` heading and its entries; 0.5.0 now comes before 0.4.2, and that block, written after 0.5.0 and never released, is now `### Local pilot audit hardening` under `## Unreleased`. Add `docs/RELEASING.md` (version rules, how a release is cut, tagged and published) and `tests/test_versioning.py`, which fails when a version heading is not a level-2 heading, versions do not descend, or the README title differs from the latest released version.
 - Add a `lint` CI job: ruff 0.17.8 with only syntax-error (E9) and pyflakes (F) rules (`ruff.toml`), so unused or undefined names fail the build; no style or formatting rules. Remove 33 unused imports and one unused variable (`factory.py` publish kept the `verify_candidate` call, which refuses a stale candidate, and dropped only the assignment). `factory.py` keeps `assert_committed_scope`, `run_agent`, `routing_evidence`, `guard_verification_inputs` and `sha_file` as marked re-exports, because tests call them as `factory.<name>`. ruff is a development tool; the factory still has no pip dependencies.
 - Fence the cold test evidence and the changed-file list as data in reviewer and risk prompts. The reviewer prompt's `COLD_TEST_EVIDENCE` and the risk prompt's `CHANGED_FILES` now sit in nonce-fenced blocks with those labels, each announced by a sentence ("The cold test evidence is in the COLD_TEST_EVIDENCE data block below.", "The changed paths are in the CHANGED_FILES data block below."); before, they followed a bare heading line, so a builder-influenced test log or file name could pose as prompt text after them. Add `fence.unfence(label, text)`, which returns a top-level block's text and never a block forged inside another one. A custom reviewer or risk command that parsed the text after the `COLD_TEST_EVIDENCE` or `CHANGED_FILES` line must read the fenced block instead; the test fixtures and the sample app's scripted agent do.
 - Add `SECURITY.md` (private vulnerability reporting, supported versions, scope and known limits), `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), issue forms for bugs and features (blank issues off; security reports pointed to the Security tab) and a pull request template.
@@ -64,9 +67,7 @@
 - Add the MIT licence and Linux/macOS/Windows CI for Python 3.10 and 3.14.
 - Breaking: count-only evidence and policies without negative controls require migration; see docs/NAMED_EVIDENCE.md.
 
-# 0.4.2 — durable ticket controls and skill navigation
-
-## Unreleased — Local pilot audit hardening
+### Local pilot audit hardening
 
 - Add builder context-window management: typed prompt items under a token budget, Snip, MicroCompact, Context Collapse and AutoCompact layers, non-destructive `compact_boundary` ledger events, verbatim skill re-injection, a compactor circuit breaker (`context reset-breaker`), and one reactive retry on prompt-too-long. Add `context show [--expand N]`, a `context` field on `/api/ticket`, optional `context` config and `commands.compactor`. See `docs/CONTEXT_WINDOW.md`.
 - Auto-protect repository paths referenced by checks/verification argv, including base-only deleted inputs.
@@ -75,7 +76,6 @@
 - Reject malformed GitHub API shapes with controlled errors before repair allocation.
 - Accept legacy pinned Claude model IDs, allowlist ledger update columns, and display the configured attempt budget.
 - Keep AUDIT.md production blockers explicit; native macOS/Windows pilots and external trust infrastructure remain outstanding.
-
 
 ## 0.5.0 — Candidate assurance and live operations
 
@@ -86,6 +86,7 @@
 - Configure specialist/risk routes for either Claude or Codex through the existing fresh-profile bridge.
 - Revalidate raw review/risk/routing artifacts at publication; preserve legacy configurations.
 
+## 0.4.2 — durable ticket controls and skill navigation
 
 - Add a table of contents matching all eight headings in the shared skill.
 - Adapt Machinist's durable private holds with version-checked hold/release,
@@ -95,7 +96,7 @@
 - Keep status and hold management usable when execution configuration is broken.
 - Record the source comparison, upgrade limits and behavioral tests.
 
-# 0.4.1 — Matt Pocock and Superpowers integration
+## 0.4.1 — Matt Pocock and Superpowers integration
 
 - Add a selected installed-skill inventory with availability, invocation flags,
   and hashes of skill directories and bundled references.
@@ -108,7 +109,7 @@
 - Document task-specific use of Matt and Superpowers alongside EGM, without
   competing design loops or recursive agent allocation.
 
-# 0.4.0 — EGM integration candidate
+## 0.4.0 — EGM integration candidate
 
 - Add official EGM workflow instructions and matching Claude/Codex skill entries.
 - Add `egm.py` to bind approved designs, five review-stage reports and ticket scope.
@@ -120,8 +121,6 @@
   preserve served-model verification limits in controller evidence.
 - Add regression and real-Git handoff tests. No paid model run, GitHub publication,
   merge, deployment or external plugin installation performed in this audit.
-
-# Changelog
 
 ## 0.3.4 — model/effort routing and attempt history (11 November 2026)
 

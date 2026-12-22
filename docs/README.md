@@ -10,6 +10,7 @@ then follow [Getting started](../GETTING_STARTED.md). Everything below is refere
 | [Getting started](../GETTING_STARTED.md) | Setting up a project: install → configure → first ticket → publish. |
 | [Ticket schema](TICKET_SCHEMA.md) | Writing or validating a ticket JSON file. |
 | [Repository settings](REPOSITORY_SETTINGS.md) | Applying branch protection to `main`, the required CI checks and the security settings (owner). |
+| [Releasing](RELEASING.md) | Version numbers, the CHANGELOG layout and how a release is cut and tagged. |
 | [Contributing](../CONTRIBUTING.md) | Set-up, what a change must include, the checks to run, and how pull requests are reviewed. |
 | [Security policy](../SECURITY.md) | Supported versions, how to report a vulnerability privately, what is in scope. |
 | [Code of conduct](../CODE_OF_CONDUCT.md) | Contributor Covenant 2.1 and how to report a conduct problem. |
