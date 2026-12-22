@@ -22,8 +22,8 @@ jobs:
         # Neither language needs a build: Python is interpreted and the console is analyzed from source.
         language: [python, javascript-typescript]
     steps:
-      - uses: actions/checkout@v4
-      - uses: github/codeql-action/init@v3
+      - uses: actions/checkout@v7
+      - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
           build-mode: none
@@ -32,6 +32,6 @@ jobs:
             paths-ignore:
               - control-plane/node_modules
               - control-plane/.next
-      - uses: github/codeql-action/analyze@v3
+      - uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}
