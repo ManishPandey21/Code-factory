@@ -1,0 +1,59 @@
+name: Bug report
+description: Something in the factory, its CLI or the console does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems go to the Security tab, not here (see SECURITY.md).
+        Remove tokens, private repository names and personal data from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The exact commands you ran, starting from a clean checkout if you can.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The command output or error, and the relevant `status` or `ledger-verify` output.
+      render: text
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - CLI (factory.py, autopilot, planner)
+        - Agent runs (agent_bridge.py, routing, context window)
+        - Checks, evidence or reviews
+        - Ledger
+        - Console (control-plane)
+        - Docs
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit or version
+      description: Output of `git rev-parse --short HEAD` in your factory checkout.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: OS, Python version, Git version; Node version for console issues; agent CLI if relevant.
+      placeholder: macOS 15, Python 3.12.4, Git 2.47.0
+    validations:
+      required: true

@@ -11,6 +11,7 @@ the reviewer passes, citing the tests the controller actually observed.
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -131,6 +132,15 @@ def ticket_from(prompt):
     return json.JSONDecoder().raw_decode(prompt[prompt.index('{'):])[0]
 
 
+def _data_block(label, prompt):
+    # The factory fences agent inputs as <<DATA LABEL nonce>> ... <<END LABEL nonce>>.
+    match = re.search(r'^<<DATA ' + label + r' ([0-9a-f]{16})>>\n(.*?)\n<<END ' + label + r' \1>>$',
+                      prompt, re.M | re.S)
+    if match is None:
+        raise ValueError('no ' + label + ' data block in the prompt')
+    return match.group(2)
+
+
 def main(argv):
     mode, prompt_path, result_path = argv[:3]
     prompt = Path(prompt_path).read_text(encoding='utf-8')
@@ -148,7 +158,7 @@ def main(argv):
         Path(result_path).write_text('{}', encoding='utf-8')
         return 0
     git = lambda *a: subprocess.check_output(['git', *a], text=True, encoding='utf-8').strip()
-    evidence = json.loads(prompt.split('COLD_TEST_EVIDENCE\n', 1)[1])
+    evidence = json.loads(_data_block('COLD_TEST_EVIDENCE', prompt))
     check = evidence['checks'][0]
     test_file = 'tests/test_core.py' if ticket['id'] == 'TIP-001' else 'tests/test_cli.py'
     wanted = json.dumps(['tipcalc', 'repo', test_file], separators=(',', ':'))
