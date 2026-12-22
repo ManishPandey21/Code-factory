@@ -10,6 +10,14 @@ automatically.
 Standalone Python 3.10+ source with no pip dependencies. Needs Git 2.29+, and for
 real runs, logged-in Claude Code or Codex CLIs and the GitHub CLI (`gh`).
 
+## Requirements
+
+- Python 3.10 or newer, standard library only: there is nothing to `pip install`.
+- Git 2.29 or newer.
+- For real runs: a logged-in Claude Code or Codex CLI, and the GitHub CLI (`gh`) to publish
+  draft PRs.
+- Node 22 and npm, only for the console in `control-plane/`.
+
 ## 5-minute quick experience
 
 See a full run before reading anything else. This needs only Python and Git: no
@@ -122,6 +130,24 @@ Owner-approved markdown notes give builders the conventions, lessons and decisio
 work, with staleness warnings and the `RecallMemory` / `RecordMemory` tools. Manage them with
 `factory.py memory list|show|add|approve|reject|retire|verify|reindex --repo R`. See
 [project memory](docs/PROJECT_MEMORY.md).
+
+## Repository layout
+
+The factory is a set of standard-library modules at the top level, run as
+`python factory.py ...`. Grouped by job:
+
+| Group | Modules and folders |
+|---|---|
+| Entry points | `factory.py` (the CLI), `configure.py` (writes `.infra-factory/config.json`), `autopilot.py` (the supervised loop) |
+| Agents and prompts | `agent_bridge.py` (runs Claude/Codex with strict routing), `dispatch.py`, `instructions.py`, `context_window.py`, `fence.py`, `handoff.py`, `agent_skills.py`, `skill_inventory.py`, `usage_trace.py` |
+| Checks, evidence and gates | `evidence.py`, `cold_workspace.py`, `check_paths.py`, `path_safety.py`, `test_report.py`, `verification_policy.py`, `review_policy.py`, `approval_policy.py`, `repair.py`, `runtime_requirements.py` |
+| Ledger and records | `records.py`, `ledger_chain.py`, `ledger_view.py` (the `dashboard` API), `control_plane_api.py`, `ticket_controls.py`, `knowledge.py` |
+| Planning and intake | `planner.py`, `goals.py`, `issue_intake.py`, `egm.py` |
+| Project memory | `project_memory.py`, `memory_mcp.py` |
+| Shared runtime | `runtime.py` (configuration, Git boundaries, process lifecycle) |
+| Folders | `control-plane/` (Next.js console), `web/` (built-in dashboard page), `skills/`, `.claude/skills/` and `.agents/skills/` (agent role skills), `scripts/` (checksums and pilots), `examples/` (quickstart and the sample app), `tests/`, `docs/` |
+
+Configuration and environment variables: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ## Further reading
 
