@@ -21,7 +21,6 @@ Assertion failures become ``<failure type="AssertionError">``; anything else
 factory never accepts as proof that a test caught a defect.
 """
 import compileall
-import io
 import os
 from pathlib import Path
 import re

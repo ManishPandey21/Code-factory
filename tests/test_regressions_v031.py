@@ -198,7 +198,6 @@ class AuditRegressions(_base.FactoryTests):
 
     def test_mixed_lens_verdict_is_not_mislabelled(self):
         sys.path.insert(0, str(ROOT))
-        import factory
         self.assertIn("'INCONCLUSIVE'", (ROOT / 'dispatch.py').read_text(encoding='utf-8').split('verdicts = {')[1][:260])
 
     def test_sigterm_kills_agents_releases_lock_and_blocks_ticket(self):
