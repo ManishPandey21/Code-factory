@@ -39,6 +39,14 @@ FULL_CLAUDE_ID = re.compile(r'claude-(?:[a-z]+(?:-[0-9]+)+|[0-9]+(?:-[0-9]+)*-[a
 MODEL_OVERRIDES = ('ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL',
                    'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL',
                    'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_SUBAGENT_EFFORT')
+# What reviewer_environment copies into a fresh reviewer profile (docs/CONFIGURATION.md).
+PLATFORM_KEYS = frozenset({'PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ'})
+# Network reachability is host configuration, not builder context: without these a
+# reviewer behind a corporate proxy/private CA cannot reach its provider. Matched case-blind.
+NETWORK_KEYS = frozenset({'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'ALL_PROXY', 'SSL_CERT_FILE',
+                          'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE'})
+AUTH_KEYS = {'codex': frozenset({'OPENAI_API_KEY', 'CODEX_API_KEY'}),
+             'claude': frozenset({'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'})}
 
 
 class RoutingError(ValueError):
@@ -114,15 +122,8 @@ def write_evidence(path, data):
 @contextlib.contextmanager
 def reviewer_environment(provider):
     """Keep the entire CLI lifetime inside a new, nonpersistent user profile."""
-    platform_keys = {'PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT',
-                     'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ'}
-    # Network reachability is host configuration, not builder context: without
-    # these a reviewer behind a corporate proxy/private CA cannot reach its provider.
-    platform_keys |= {k for k in os.environ if k.upper() in {
-        'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'ALL_PROXY', 'SSL_CERT_FILE',
-        'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE'}}
-    auth_keys = ({'OPENAI_API_KEY', 'CODEX_API_KEY'} if provider == 'codex'
-                 else {'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'})
+    platform_keys = set(PLATFORM_KEYS) | {k for k in os.environ if k.upper() in NETWORK_KEYS}
+    auth_keys = AUTH_KEYS['codex' if provider == 'codex' else 'claude']
     env = {key: value for key, value in os.environ.items()
            if key in platform_keys | auth_keys}
     source_home = Path.home()

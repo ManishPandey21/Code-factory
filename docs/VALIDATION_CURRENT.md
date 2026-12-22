@@ -6,7 +6,7 @@ Local environment: Linux, Python 3.13.18, Git 2.43.0. Head `2056709` on the audi
 
 | Check | Result |
 | --- | --- |
-| Local full suite, one pytest process per `tests/test_*.py` file (44 files), 6 in parallel | 623 passed, 0 failed, no file timed out |
+| Local full suite, one pytest process per `tests/test_*.py` file (44 files), 6 in parallel | 624 passed, 0 failed, no file timed out (after the review fix) |
 | `ruff check .` (ruff 0.17.8, rules `E9`, `F`) | All checks passed |
 | Console: `npm run lint` in `control-plane/` | 0 errors, 18 warnings (the four React Compiler rules set to warn) |
 | Console: `npm test` | 2 test files, 10 tests passed |
