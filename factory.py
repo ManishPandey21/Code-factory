@@ -23,8 +23,9 @@ from runtime import UNRECORDED_MERGE, FactoryError, TransientError, alive, attem
 from records import add_ticket, connect, initialize_db, record, refreshed, update, validate_ticket
 from dispatch import builder_key, execute_ticket, reviewer_spec_for, select_tickets
 from knowledge import assets_merged, set_asset_status
-# Re-exported: tests and scripts reach these as factory.<name>.
-from runtime import assert_committed_scope, run_agent  # noqa: F401
+# Re-exported: tests and scripts reach these as factory.<name>, and repair.py as f.<name>
+# (tests/test_module_surface.py checks the repair.py names).
+from runtime import assert_committed_scope, overlap, reserved, run_agent  # noqa: F401
 from dispatch import routing_evidence  # noqa: F401
 from evidence import guard_verification_inputs, sha_file  # noqa: F401
 from evidence import candidate_currency, refuse_links, verify_candidate
