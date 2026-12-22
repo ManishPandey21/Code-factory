@@ -298,6 +298,13 @@ def main(argv=None):
     p.add_argument('--ticket', required=True)
     p.add_argument('--reviewer', help='reset-breaker: who resets it')
     p.add_argument('--expand', type=int, help='show: print the items boundary SEQUENCE replaced')
+    p = subs.add_parser('fan-out', help='run isolated read-only worker agents in parallel (RunParallel)')
+    p.add_argument('--repo', required=True)
+    p.add_argument('--tasks', required=True, type=Path,
+                   help='JSON list of {id, prompt, mode: research|review, description}')
+    p.add_argument('--limit', type=int, help='workers at once (default coordinator.max_workers)')
+    p = subs.add_parser('coordinator', help='write the coordinator session\'s Agent tool config and system segment')
+    p.add_argument('--repo', required=True)
     p = subs.add_parser('plan', help='preview or run the planner for one goal; proposals wait for a person')
     p.add_argument('--repo', required=True)
     p.add_argument('--goal', required=True)
@@ -307,6 +314,28 @@ def main(argv=None):
     repo, home = locations(args.repo)
     from usage_trace import traced
     return traced(home, args, lambda: dispatch_command(args, repo, home))
+
+
+def coordinator_command(repo, home, c):
+    """Write the coordinator session's MCP config (the Agent tool) and system segment; print how to start it."""
+    import coordinator
+    coordinator.validate_settings(c)
+    coordinator.worker_spec(c)
+    folder = home / 'coordinator'
+    folder.mkdir(parents=True, exist_ok=True)
+    server = Path(__file__).resolve().with_name('coordinator_mcp.py')
+    mcp = {'mcpServers': {'factory_coordinator': {'type': 'stdio', 'command': sys.executable,
+                                                  'args': [str(server), '--repo', str(repo)],
+                                                  'env': {coordinator.DEPTH_ENV: '0'}}}}
+    (folder / 'mcp.json').write_text(json.dumps(mcp, indent=2), encoding='utf-8')
+    (folder / 'system-segment.md').write_text(coordinator.coordinator_segment(c), encoding='utf-8')
+    print(json.dumps({'mcp_config': str(folder / 'mcp.json'), 'system_segment': str(folder / 'system-segment.md'),
+                      'start': f'claude --mcp-config "{folder / "mcp.json"}" --append-system-prompt '
+                               f'"$(cat "{folder / "system-segment.md"}")" '
+                               '--allowedTools mcp__factory_coordinator__Agent',
+                      'note': 'Agent calls can take minutes; set MCP_TOOL_TIMEOUT (ms) above your timeout_seconds.'},
+                     indent=2))
+    return 0
 
 
 def goal_command(args, home):
@@ -658,6 +687,17 @@ def dispatch_command(args, repo, home):
                              max_minutes=args.max_minutes).loop()
     if args.action == 'memory':
         return memory_command(args, repo, home, c)
+    if args.action == 'fan-out':
+        import coordinator
+        try:
+            tasks = json.loads(args.tasks.read_text(encoding='utf-8'))
+        except (OSError, ValueError) as exc:
+            raise FactoryError(f'cannot read --tasks: {exc}') from None
+        summary = coordinator.run_parallel(repo, home, c, tasks, limit=args.limit)
+        print(json.dumps(summary, indent=2))
+        return 0 if all(r['ok'] for r in summary['results']) else 1
+    if args.action == 'coordinator':
+        return coordinator_command(repo, home, c)
     if args.action == 'unlock':
         # A killed controller can leave coordinator.lock behind with no RUNNING ticket
         # (for example during add/retry/publish); recover cannot clear that case.

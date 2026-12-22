@@ -23,29 +23,90 @@ BUILDER_HELPERS = {
 }
 
 
-def metadata(path):
+NAME = re.compile(r'[a-z0-9-]{1,64}')
+# Keys a SKILL.md may carry. Only these are interpreted; `allowed-tools` and `metadata` are tolerated.
+MANIFEST_KEYS = ('name', 'description', 'license', 'compatibility', 'mcps', 'disable-model-invocation')
+TOLERATED_KEYS = ('allowed-tools', 'metadata')
+MAX_DESCRIPTION = 1024
+MAX_COMPATIBILITY = 500
+
+
+def _scalar(raw, path):
+    raw = raw.strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in '\'"':
+        return raw[1:-1]
+    if raw[:1] in ('&', '*', '!', '|', '>', '{', '['):
+        raise ValueError(f'Unsupported frontmatter value: {path}')
+    return raw
+
+
+def manifest(path):
+    """The SKILL.md frontmatter: name, description, license, compatibility, mcps and the invocation flag.
+
+    Deliberately a strict, flat subset of YAML: simple unquoted top-level keys, plain or quoted
+    scalars, `[a, b]` lists and `- item` block lists. Unknown syntax (quoted/escaped keys, aliases,
+    merges, nested maps) must never hide an invocation restriction, so it is refused. Values of the
+    tolerated keys (`allowed-tools`, `metadata`) are skipped without being interpreted.
+    """
+    path = Path(path)
     text = path.read_text(encoding='utf-8')
     match = re.match(r'\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)', text, re.S)
     if not match:
         raise ValueError(f'Skill has no YAML frontmatter: {path}')
-    # Deliberately support only simple, unquoted top-level YAML keys. Unknown
-    # syntax (quoted/escaped keys, aliases or merges) must never hide an invocation
-    # restriction. Indented scalar/list continuations are left uninterpreted.
-    seen = set()
+    raw, key = {}, None
     for line in match[1].splitlines():
-        if not line.strip() or line[0].isspace() or line.startswith('#'):
+        if not line.strip() or line.startswith('#'):
             continue
-        key = re.match(r'([A-Za-z][A-Za-z0-9_-]*):', line)
-        if not key or key[1] in seen:
+        if line[0].isspace():
+            item = re.match(r'\s+-\s+(.*)$', line)
+            if key == 'mcps' and item and isinstance(raw[key], list):
+                raw[key].append(_scalar(item[1], path))
+            elif key not in TOLERATED_KEYS:
+                raise ValueError(f'Unsupported indented frontmatter line: {path}')
+            continue
+        found = re.match(r'([A-Za-z][A-Za-z0-9_-]*):(.*)$', line)
+        if not found or found[1] in raw:
             raise ValueError(f'Unsupported or duplicate frontmatter key: {path}')
-        seen.add(key[1])
-    name = re.search(r'^name:\s*[\'"]?([a-z0-9-]+)[\'"]?\s*$', match[1], re.M)
-    if not name:
+        key, value = found[1], found[2].strip()
+        if key in TOLERATED_KEYS:
+            raw[key] = None
+        elif key == 'mcps':
+            if value.startswith('['):
+                if not value.endswith(']'):
+                    raise ValueError(f'Unsupported mcps list: {path}')
+                inner = value[1:-1].strip()
+                raw[key] = [_scalar(v, path) for v in inner.split(',')] if inner else []
+            elif value:
+                raise ValueError(f'mcps must be a list: {path}')
+            else:
+                raw[key] = []
+        else:
+            raw[key] = _scalar(value, path) if value else ''
+    name = raw.get('name') or ''
+    if not NAME.fullmatch(name):
         raise ValueError(f'Skill has no plain name: {path}')
-    flag = re.search(r'^disable-model-invocation:\s*(.*?)\s*$', match[1], re.M)
-    if flag and flag[1] not in ('true', 'false'):
+    flag = raw.get('disable-model-invocation')
+    if flag is not None and flag not in ('true', 'false'):
         raise ValueError(f'Unsupported invocation flag: {path}')
-    return name[1], bool(flag and flag[1] == 'true')
+    description = raw.get('description') or ''
+    if '\n' in description or len(description) > MAX_DESCRIPTION:
+        raise ValueError(f'Skill description must be one line of at most {MAX_DESCRIPTION} characters: {path}')
+    compatibility = raw.get('compatibility') or ''
+    if len(compatibility) > MAX_COMPATIBILITY:
+        raise ValueError(f'Skill compatibility is longer than {MAX_COMPATIBILITY} characters: {path}')
+    mcps = raw.get('mcps') or []
+    for server in mcps:
+        if not NAME.fullmatch(server or ''):
+            raise ValueError(f'Unsupported MCP server name {server!r}: {path}')
+    if len(set(mcps)) != len(mcps):
+        raise ValueError(f'Duplicate MCP server in mcps: {path}')
+    return {'name': name, 'description': description, 'license': raw.get('license') or '',
+            'compatibility': compatibility, 'mcps': list(mcps), 'user_invoked_only': flag == 'true'}
+
+
+def metadata(path):
+    data = manifest(path)
+    return data['name'], data['user_invoked_only']
 
 
 def skill_files(path):

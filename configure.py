@@ -21,6 +21,7 @@ from pathlib import Path
 import sys
 
 from skill_inventory import builder_skills
+from skill_catalog import validate_settings as validate_skill_settings
 from agent_skills import (BUILDER_ROLE_SKILLS, GIT_READ_COMMANDS, PLANNER_ROLE_SKILLS, REVIEWER_ROLE_SKILLS,
                           default_builder_commands, role_skills, safe_command)
 
@@ -52,7 +53,7 @@ def parse_route(text):
     return role, (provider, model, effort)
 
 
-def mapping(bridge, skill, role, provider, model, effort, helpers=None, commands=()):
+def mapping(bridge, skill, role, provider, model, effort, helpers=None, commands=(), on_demand=()):
     """One agent command. Builders get the primary/helper/role skills, read-only access to those
     skill folders and the granted shell commands; reviewers get the reviewer skill and no shell. The planner
     runs like a reviewer (read-only, no shell, JSON answer) with the planner skill."""
@@ -72,13 +73,17 @@ def mapping(bridge, skill, role, provider, model, effort, helpers=None, commands
         if helpers:
             d['support_skills'] = dict(helpers)
         d['role_skills'] = role_skills(BUILDER_ROLE_SKILLS)
-        folders = [str(Path(skill).parent)] + [str(Path(h).parent) for h in (helpers or {}).values()]
+        folders = ([str(Path(skill).parent)] + [str(Path(h).parent) for h in (helpers or {}).values()]
+                   + [str(Path(s).parent) for s in on_demand])
         for folder in dict.fromkeys(folders):
             d['argv'] += ['--read-dir', folder]
         for prefix in commands:
             d['argv'] += ['--allow-command', prefix]
         # Project memory tools (RecallMemory / RecordMemory); the controller fills in both per run.
         d['argv'] += ['--memory-snapshot', '{memory_snapshot}', '--memory-outbox', '{memory_outbox}']
+        if on_demand:
+            # On-demand skills (Skill / SkillTool); the controller writes the catalog and outbox per run.
+            d['argv'] += ['--skill-catalog', '{skill_catalog}', '--skill-outbox', '{skill_outbox}']
     else:
         d['role_skills'] = role_skills(PLANNER_ROLE_SKILLS if role == 'planner' else REVIEWER_ROLE_SKILLS)
     return d
@@ -99,6 +104,9 @@ def main(argv=None):
     p.add_argument('--builder-command', action='append', default=[], metavar='PREFIX',
                    help='shell command prefix builders may run, e.g. "python3 -m pytest" (repeatable); '
                         'default: test runners derived from the project checks. Read-only git is always granted')
+    p.add_argument('--on-demand-skill', action='append', type=Path, default=[], metavar='SKILL.md',
+                   help='skill builders may load with the Skill tool (repeatable); MCP servers it declares '
+                        'must be listed in the config\'s skill_mcps')
     p.add_argument('--no-compactor', action='store_true',
                    help='configure no context summariser; history is still snipped, shortened and collapsed')
     p.add_argument('--apply', action='store_true')
@@ -157,10 +165,18 @@ def main(argv=None):
         p.error('Choose explicit --provider/--model or --route for every role; missing: ' + ', '.join(sorted(missing)))
     if a.egm:
         c['workflow'] = 'egm'
+    if a.on_demand_skill:
+        c['on_demand_skills'] = [str(s.expanduser().resolve()) for s in a.on_demand_skill]
+    try:
+        on_demand = list(validate_skill_settings(c).values())
+    except ValueError as exc:
+        p.error(str(exc))
+    on_demand = [s['path'] for s in on_demand]
     shell = list(dict.fromkeys((a.builder_command or default_builder_commands(c.get('checks'))) +
                                list(GIT_READ_COMMANDS)))
     try:
-        commands = {role: mapping(bridge, skill, role, *routes[role], helpers=helpers, commands=shell)
+        commands = {role: mapping(bridge, skill, role, *routes[role], helpers=helpers, commands=shell,
+                                  on_demand=on_demand)
                     for role in roles + tuple(r for r in OPTIONAL_ROLES if r in routes)}
     except (OSError, ValueError) as exc:
         p.error(str(exc))
