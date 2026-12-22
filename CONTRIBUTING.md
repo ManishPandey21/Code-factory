@@ -77,7 +77,7 @@ A name imported only so other code can reach it as `factory.<name>` keeps a
 For console changes, from `control-plane/`:
 
 ```bash
-npm ci && npm run typecheck && npm test && npm run build
+npm ci && npm run typecheck && npm run lint && npm test && npm run build
 ```
 
 The Python suite runs on Linux, macOS and Windows with Python 3.10 and 3.14. It runs real

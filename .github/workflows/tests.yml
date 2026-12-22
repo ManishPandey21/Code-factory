@@ -54,6 +54,7 @@ jobs:
           cache-dependency-path: control-plane/package-lock.json
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run lint
       - run: npm test
       - run: npm run build
   lint:
