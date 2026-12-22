@@ -55,11 +55,22 @@ def toolchain_identity(c):
                         sibling = Path(arg).resolve().with_name(name)
                         if sibling.is_file():
                             files[str(sibling)] = sha_file(sibling)
+        if '--skill-catalog' in argv:
+            # The bridge starts skill_mcp.py beside itself; pin it and the module it imports.
+            for arg in argv:
+                if Path(arg).name == 'agent_bridge.py' and Path(arg).is_absolute():
+                    for name in ('skill_mcp.py', 'fence.py'):
+                        sibling = Path(arg).resolve().with_name(name)
+                        if sibling.is_file():
+                            files[str(sibling)] = sha_file(sibling)
         skill = spec.get('primary_skill')
         if skill and Path(skill).is_file():
             path = Path(skill).resolve();files[str(path)] = sha_file(path)
         for helper in list(spec.get('support_skills', {}).values()) + list(spec.get('role_skills', {}).values()):
             files.update(skill_files(helper))
+    for skill in c.get('on_demand_skills', []):
+        # On-demand skills are pinned like role skills, so a body re-read for a later prompt is checked.
+        files.update(skill_files(str(Path(skill).resolve())))
     return files
 
 

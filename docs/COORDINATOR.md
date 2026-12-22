@@ -11,6 +11,28 @@ your changes. Locate the installed Superpowers `test-driven-development/SKILL.md
 [SKILL_ROUTING.md](SKILL_ROUTING.md). Skills from another session are not
 automatically on your desktop.
 
+## Agent tool and parallel workers
+
+The coordinator can hand research and review questions to isolated, read-only worker agents.
+
+- **LLM-driven:** `python3 factory.py coordinator --repo R` writes an MCP config for the
+  `factory_coordinator` server (the `Agent` tool) and a system-prompt segment, and prints
+  the `claude` command that starts the session with both. Each `Agent(description, prompt,
+  mode)` call runs one worker. Several calls in one turn run in parallel.
+- **Programmatic:** `python3 factory.py fan-out --repo R --tasks tasks.json` (or
+  `coordinator.run_parallel` from Python) runs a list of
+  `{id, prompt, mode: research|review, description}` tasks and prints the results in order.
+
+A worker runs through `agent_bridge.py` in reviewer mode: plan permission mode, a fresh profile,
+no shell and no memory or skill tools. It runs in its own cold checkout of the base commit, and it
+fails if it changes that checkout. It runs the command named by `coordinator.command`, otherwise
+`worker`, then `reviewer_standards`, then `reviewer`. Settings, all optional:
+`"coordinator": {"max_workers": 2, "max_depth": 1, "command": "worker"}` (workers 1-2, the
+controller's limit on agent CLIs running at once; depth 1-3). `FACTORY_AGENT_DEPTH` counts levels, and fan-out refuses at `max_depth`. Workers never get
+the Agent tool, so they can't delegate further. Code changes are still tickets. Agent calls can
+take minutes, so set `MCP_TOOL_TIMEOUT` (in milliseconds) above `timeout_seconds`. Results are
+kept under `<factory home>/fanout/`.
+
 ## Classic coordinator prompt
 
 For the EGM alternative, read `skills/infra-factory/SKILL.md` and follow
