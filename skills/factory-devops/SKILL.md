@@ -12,8 +12,9 @@ draft, follow CI, and stop at the inbox. Merge and deploy stay human acts.
 
 1. **Preview.** `factory.py autopilot --repo <repo>` shows the plan without running.
 2. **Run.** `factory.py autopilot --repo <repo> --execute` builds, verifies, repairs
-   from review findings and retries each distinct failure once, within the step,
-   time and round budgets. Add `--publish` only if the user authorized draft PRs.
+   routine review findings (only with `repair_policy.auto`) and retries each distinct
+   other failure once, within the step, time and round budgets. Other review
+   findings go to the inbox. Add `--publish` only if the user authorized draft PRs.
 3. **Inbox.** When the loop stops, read `factory.py inbox --repo <repo>` and relay
    each item: what it needs (diagnose, approve, publish), why, and the exact command.
 4. **Publish.** For a READY ticket the user wants shipped:

@@ -19,7 +19,8 @@ flowchart TD
   AP -->|factory.py run| B[Builder agent<br/>own git worktree]
   B --> V[Controller: cold-checkout checks<br/>+ negative controls]
   V --> R[Review lenses<br/>standards · spec · specialists]
-  R -->|CHANGES_REQUIRED| RP[Repair<br/>max 3 attempts, loop detector]
+  R -->|CHANGES_REQUIRED, all routine,<br/>repair_policy.auto| RP[Automatic repair<br/>max 3 attempts, loop detector]
+  R -. CHANGES_REQUIRED, needs a person .-> INBOX
   RP --> B
   R -->|PASS| RA[Risk assessor]
   RA -->|low / below threshold| READY[READY]
@@ -63,7 +64,7 @@ The skills live in `skills/<name>/SKILL.md`, with thin entry points in `.claude/
 
 The differences that matter:
 
-- **The Tester is not an LLM, and it does not loop until 100% pass.** Repairs are bounded at three attempts. A repeated failure fingerprint or repeated review findings stop the loop and go to the inbox. An unbounded fix-until-green loop is how agents learn to delete tests.
+- **The Tester is not an LLM, and it does not loop until 100% pass.** Attempts are bounded at three. Only review findings a deterministic classifier finds routine are repaired without a person, and only with `repair_policy.auto`; every other review finding goes to the inbox with the exact command. A repeated failure fingerprint or repeated review findings also stop the loop and go to the inbox. An unbounded fix-until-green loop is how agents learn to delete tests.
 - **There is no auto-merge, deploy, self-heal or rollback.** Merge and deploy are human acts. Adding them would need the blockers in `docs/AUDIT.md` closed first.
 - **Approval can be automatic only under a standing policy a human wrote** (`approval_policy`; see `docs/AUTOPILOT.md`). The policy is limited to low or medium risk. It never covers critical-role tickets, repaired candidates or protected paths, and every use is recorded as `decided_by: policy`.
 
@@ -205,7 +206,7 @@ app/ledger/page.tsx
 - its longest-path **layer**;
 - its `depends_on` edges, marked `met` only when the upstream ticket is **MERGED** (the same rule `dispatch.py` uses);
 - its review verdicts;
-- its **holder**: who has the ticket right now. That is You (in the Human Gate queue or held), Builder (RUNNING), Reviewers (REVIEWING), Controller (PENDING, waiting to dispatch or on a merge) or Autopilot (BLOCKED with a retry or repair left, or READY to publish).
+- its **holder**: who has the ticket right now. That is You (in the Human Gate queue or held), Builder (RUNNING), Reviewers (REVIEWING), Controller (PENDING, waiting to dispatch or on a merge) or Autopilot (BLOCKED with a retry or automatic repair left, or READY to publish). A ticket whose review findings need a person is in the Human Gate queue, so You hold it.
 
 When the ledger has goals, the view draws one lane per goal: a header with the goal's id, state, objective, ticket and proposal counts and planner runs, then that goal's tickets and pending proposals. Tickets without a goal follow in their own lane. Proposals are drawn as **dashed amber cards** joined by dotted amber edges; they are not tickets until approved, and clicking one opens it in the Human Gate (`/gate?ticket=proposal:ID`). A goal waiting for confirmation links to the Human Gate the same way.
 

@@ -1,5 +1,30 @@
 # Current hardening validation
 
+## 23 December 2026
+
+### Automatic repair of routine review findings
+
+Local environment: Linux (Ubuntu 24.04.5 LTS), Python 3.13.18, Git 2.43.0. Head `8623577` on the automatic repair branch (PR #27), before the validation record commit.
+
+| Check | Result |
+| --- | --- |
+| Local full suite, one pytest process per `tests/test_*.py` file (47 files), 6 in parallel | 701 passed in 47 files |
+| `ruff check .` (ruff 0.17.8, rules `E9`, `F`) | All checks passed |
+| `python3 scripts/checksums.py --check` | OK: `SHA256SUMS` matches 276 tracked files (after regeneration for this record) |
+| CI on PR #27 | Not recorded here; see the PR's checks |
+
+Test files new or changed since `317c98b`, with the number of tests pytest collects in each:
+
+| File | Change | Tests |
+| --- | --- | --- |
+| `tests/test_auto_repair.py` | New | 48 |
+| `tests/test_autopilot.py` | Changed | 39 |
+| `tests/test_control_plane_api.py` | Changed | 20 |
+| `tests/test_approval_policy.py` | Changed | 14 |
+| `tests/assurance_agent.py` | Changed (fixture agent used by the tests) | none of its own |
+
+The local run covers Python 3.13 on Linux only. No console files were changed, so no console checks were run.
+
 ## 22 December 2026
 
 Local environment: Linux, Python 3.13.18, Git 2.43.0. Head `2056709` on the audit branch (PR #26), before the audit record commit.

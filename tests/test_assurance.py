@@ -18,7 +18,9 @@ POLICY = {'specialists': {'security': {'paths': ['A.py'], 'focus': 'Security bou
           'risk': {'minimum_level': 'low', 'human_review_levels': ['high', 'critical'],
                    'path_levels': [{'paths': ['A.py'], 'level': 'high'}]}}
 
-class AssuranceTests(unittest.TestCase):
+class AssuranceFixture(unittest.TestCase):
+    """Factory sandbox and assurance helpers, with no tests: subclass it to reuse them
+    without collecting AssuranceTests' tests a second time."""
     setUp = FactoryTests.setUp
     tearDown = FactoryTests.tearDown
     git = FactoryTests.git
@@ -45,6 +47,8 @@ class AssuranceTests(unittest.TestCase):
                         '--risk-digest', digest or row['review_json']['risk']['digest'],
                         '--reviewer', 'Human operator', '--note', 'Reviewed candidate and rollback', code=code)
 
+
+class AssuranceTests(AssuranceFixture):
     def test_specialist_and_independent_risk_require_exact_approval(self):
         self.configure();self.add('A');self.cli('run', '--execute')
         row = self.states()['A']
