@@ -210,7 +210,7 @@ class AutoClassifierTests(unittest.TestCase):
                 repair.validate_policy({'max_repairs': 2, 'auto': auto})
 
 
-class AutoRepairTests(test_assurance.AssuranceTests):
+class AutoRepairTests(test_assurance.AssuranceFixture):
     def configure_auto(self):
         self.configure(risk=False)
         c = json.loads(self.cfg.read_text(encoding='utf-8'))
