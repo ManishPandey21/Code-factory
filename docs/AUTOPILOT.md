@@ -273,7 +273,7 @@ meanwhile; only the summarising step is paused. Inspect boundaries with
 | Option | Default | Meaning |
 |---|---|---|
 | `--max-steps` | 6 | `run`/`repair`/`plan` invocations (the steps that start agents) |
-| `--max-minutes` | 240 | wall clock; a step starts only if one full `timeout_seconds` still fits |
+| `--max-minutes` | 240 | wall clock, a hard limit: an agent step starts only if one full `timeout_seconds` still fits, and no step outlives the deadline. A step still running at the deadline gets SIGTERM (CTRL_BREAK on Windows), so the controller kills its agents, records the ticket BLOCKED and releases the lock; after 30 s its process group is killed. On Windows the stop signal reaches the controller only between Python steps, so a controller blocked waiting may be killed without unwinding: its ticket then stays RUNNING with a dead owner, and `factory.py recover --ticket ID` (see [RECOVERY.md](RECOVERY.md)) moves it to BLOCKED and removes the dead owner's lock. The journal gets a `timeout` event and the run stops with `time budget expired during <step>` |
 | `--max-rounds` | 12 | planning rounds |
 
 Exit code 0 means quiescent or preview; 3 means a budget stopped it (rerun later

@@ -8,6 +8,7 @@ this module changes a ticket, a file or a ref.
 from __future__ import annotations
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -289,11 +290,20 @@ def _git(repo, *args):
 
 
 def _tail(path):
+    """The last TAIL characters of a text file, reading at most 4*TAIL bytes from its end (review 4.8).
+
+    UTF-8 needs at most four bytes a character, so the bounded read still holds TAIL characters;
+    a character cut at the read's start decodes as a replacement that the final slice drops.
+    """
     try:
-        data = path.read_text(encoding='utf-8', errors='replace')
+        with path.open('rb') as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - 4 * TAIL))
+            data = handle.read().decode('utf-8', errors='replace')
     except OSError:
         return None
-    return data[-TAIL:]
+    # Universal newlines, as read_text gave before.
+    return data.replace('\r\n', '\n').replace('\r', '\n')[-TAIL:]
 
 
 def commands(row, repo):

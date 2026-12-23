@@ -10,7 +10,9 @@ configuration, releases holds or changes its own budget.
 """
 from __future__ import annotations
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
@@ -21,6 +23,12 @@ from knowledge import fingerprint  # lives in knowledge; autopilot.fingerprint s
 FACTORY = Path(__file__).resolve().with_name('factory.py')
 # Steps that start agents (builders, reviewers, the planner). They draw on the agent-step budget.
 AGENT_STEPS = ('run', 'repair', 'plan')
+# Read-only child commands (status, the run preview) are bounded on their own, so the final
+# inbox can still be read after the run's deadline has passed.
+READ_TIMEOUT = 300
+# After the deadline the controller gets SIGTERM and this long to kill its agents, record
+# BLOCKED and release its lock (runtime.interrupt) before its process group is killed.
+TERM_GRACE = 30
 # BLOCKED errors that describe a situation a person must look at, not a retryable failure.
 INSPECT_FIRST = ('publication', 'recovered stale task', 'merge ancestry lost')
 
@@ -411,6 +419,8 @@ class Autopilot:
         self.state_dir = self.home / 'autopilot'
         self.out = out
         self.started = time.monotonic()
+        # One monotonic deadline for the whole run: no child command outlives it (review 4.4).
+        self.deadline = self.started + max_minutes * 60
         self.steps = 0
 
     def config_committed(self):
@@ -443,10 +453,30 @@ class Autopilot:
             f.write(json.dumps(event, sort_keys=True) + '\n')
         self.out(json.dumps(event, sort_keys=True))
 
-    def factory(self, action, *args):
+    def factory(self, action, *args, timeout=READ_TIMEOUT):
+        """Run one factory subcommand, bounded by `timeout` seconds.
+
+        On expiry the child gets SIGTERM first: its interrupt handler kills the agents it owns,
+        records the ticket BLOCKED and releases the lock. After TERM_GRACE its whole process
+        group is killed. Raises StepTimeout with whatever output the child wrote.
+        """
         argv = [sys.executable, str(FACTORY), action, '--repo', str(self.repo), *args]
-        p = subprocess.run(argv, capture_output=True, text=True, encoding='utf-8', errors='replace')
-        return p.returncode, p.stdout, p.stderr
+        posix = os.name == 'posix'
+        p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                             text=True, encoding='utf-8', errors='replace', start_new_session=posix,
+                             creationflags=0 if posix else subprocess.CREATE_NEW_PROCESS_GROUP)
+        try:
+            stdout, stderr = p.communicate(timeout=max(0.0, timeout))
+        except subprocess.TimeoutExpired:
+            stdout, stderr = _stop(p)
+            raise StepTimeout(action, timeout, (stderr or stdout or '').strip()[-1500:]) from None
+        except BaseException:
+            _stop(p)
+            raise
+        return p.returncode, stdout, stderr
+
+    def remaining(self):
+        return self.deadline - time.monotonic()
 
     def tickets(self):
         code, stdout, stderr = self.factory('status')
@@ -500,7 +530,7 @@ class Autopilot:
         """
         if self.steps >= self.max_steps:
             return f'agent-step budget used ({self.steps}/{self.max_steps})'
-        remaining = self.max_minutes * 60 - (time.monotonic() - self.started)
+        remaining = self.remaining()
         if remaining < self.c['timeout_seconds']:
             return f'time budget cannot cover another step ({int(remaining)}s left, step timeout {self.c["timeout_seconds"]}s)'
         return None
@@ -508,7 +538,18 @@ class Autopilot:
     def step(self, rnd, memory, action):
         if action['action'] in AGENT_STEPS:
             self.steps += 1
-        code, stdout, stderr = self.factory(action['action'], *action['args'])
+        remaining = self.remaining()
+        if remaining <= 0:
+            raise StepTimeout(action['action'], 0, 'the run deadline passed before the step started')
+        try:
+            code, stdout, stderr = self.factory(action['action'], *action['args'], timeout=remaining)
+        except StepTimeout as exc:
+            if action['action'] != 'retry':
+                memory['attempted'][action['key']] = 'interrupted at the run deadline'
+            self.save_memory(memory)
+            self.journal({'event': 'timeout', 'round': rnd, 'action': action['action'], 'ticket': action.get('ticket'),
+                          'after_seconds': round(exc.timeout, 1), 'detail': exc.detail or None})
+            raise
         tail = (stderr or stdout).strip()[-1500:]
         if 'fingerprint' in action:
             memory['fingerprints'].setdefault(action['ticket'], []).append(action['fingerprint'])
@@ -521,10 +562,19 @@ class Autopilot:
 
     def loop(self):
         memory = self.load_memory()
-        stop, waiting, escalations = None, {}, {}
+        self.rnd, self.waiting = 0, {}
+        try:
+            stop = self.rounds(memory)
+        except StepTimeout as exc:
+            stop = f'time budget expired during {exc.action}; the step was interrupted (see journal)'
+        return self.finish(memory, stop)
+
+    def rounds(self, memory):
+        stop, escalations = None, {}
         rnd = 0
         while stop is None:
             rnd += 1
+            self.rnd = rnd
             if rnd > self.max_rounds:
                 stop = f'round budget used ({self.max_rounds})'
                 break
@@ -541,6 +591,7 @@ class Autopilot:
                                               can_repair=self.can_repair, publish=self.publish, auto_policy=self.auto_policy,
                                               policy_approve=self.policy_approve)
             selected, waiting, refused = self.run_preview()
+            self.waiting = waiting
             plan = [a['action'] + ' ' + a['ticket'] for a in actions] + (['run ' + ','.join(selected)] if selected else [])
             plan += [a['action'] + ' ' + a['ticket'] for a in self.planner_actions()]
             self.journal({'event': 'plan', 'round': rnd, 'actions': plan, 'escalations': escalations,
@@ -561,6 +612,7 @@ class Autopilot:
                 break
             # Retries and repairs change which tickets are runnable, so ask again.
             selected, waiting, refused = self.run_preview() if acted else (selected, waiting, refused)
+            self.waiting = waiting
             if refused:
                 stop = 'run refused: ' + refused
                 break
@@ -595,6 +647,10 @@ class Autopilot:
                 break
             if not acted:
                 stop = 'quiescent: nothing more can proceed without a person'
+        return stop
+
+    def finish(self, memory, stop):
+        rnd, waiting = self.rnd, self.waiting
         final = self.tickets()
         _, escalations = plan_round(final, json.loads(json.dumps(memory)), attempt_limit=self.attempt_limit,
                                     can_repair=self.can_repair, publish=self.publish, auto_policy=self.auto_policy,
@@ -646,3 +702,34 @@ def show_inbox(repo, home, c, out=print):
     items = inbox(tickets, escalations, waiting, policy_notes(tickets, memory), pilot.planning(), pilot.context()) + memory_inbox(repo, home, c)
     out(json.dumps({'inbox': items}, indent=2))
     return 0
+
+
+class StepTimeout(Exception):
+    """A child factory command outlived the time it was given and was stopped."""
+
+    def __init__(self, action, timeout, detail):
+        super().__init__(f'{action} exceeded {timeout:.0f}s')
+        self.action, self.timeout, self.detail = action, timeout, detail
+
+
+def _stop(p):
+    """Stop a child started in its own process group: SIGTERM, TERM_GRACE seconds, then kill the group."""
+    if p.poll() is None:
+        try:
+            if os.name == 'posix':
+                os.killpg(p.pid, signal.SIGTERM)
+            else:
+                p.send_signal(signal.CTRL_BREAK_EVENT)
+        except (ProcessLookupError, OSError):
+            pass
+    try:
+        return p.communicate(timeout=TERM_GRACE)
+    except subprocess.TimeoutExpired:
+        if os.name == 'posix':
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        else:
+            p.kill()
+        return p.communicate()

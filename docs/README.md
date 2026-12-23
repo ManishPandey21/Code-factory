@@ -54,6 +54,7 @@ then follow [Getting started](../GETTING_STARTED.md). Everything below is refere
 | Page | Topic |
 |---|---|
 | [Audit](AUDIT.md) | Production release blockers. Read before any unattended use. |
+| [Architecture review of 23 Dec 2026](ARCHITECTURE_REVIEW_2026_12_23.md) | The architecture and code review: each finding's verdict, the three reliability fixes, and the phased plan for the restructuring it recommends. |
 | [Audit of 22 Dec 2026](AUDIT_2026_12_22.md) | The repository-health audit: what was valid, what was fixed, and what was not adopted, and why. |
 | [Audit of 20 Dec 2026](AUDIT_2026_12_20.md) | The 15 findings of that audit, their validated verdicts, fixes and tests. |
 | [Audit v0.4.0](AUDIT_V040.md), [Reference audit](REFERENCE_AUDIT.md) | Earlier audits. |
