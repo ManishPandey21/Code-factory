@@ -59,6 +59,7 @@ class DeadlineTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('child started', stdout)
 
+    @unittest.skipUnless(os.name == 'posix', 'Windows: a sleeping child runs no SIGBREAK handler; see the next test')
     def test_hanging_child_is_terminated_at_the_deadline(self):
         started = time.monotonic()
         with self.assertRaises(StepTimeout) as caught:
@@ -68,6 +69,15 @@ class DeadlineTests(unittest.TestCase):
         self.assertIn('child started', caught.exception.detail)
         # SIGTERM first, so the controller can record BLOCKED and release its lock.
         self.assertEqual(self.marker.read_text(encoding='utf-8'), 'terminated')
+
+    def test_hanging_child_is_stopped_within_the_grace_on_every_platform(self):
+        # On Windows CTRL_BREAK reaches Python only between bytecodes, so a child blocked in a
+        # wait may not unwind; it is then killed when TERM_GRACE ends (docs/AUTOPILOT.md).
+        started = time.monotonic()
+        with mock.patch.object(autopilot, 'TERM_GRACE', 2), self.assertRaises(StepTimeout) as caught:
+            self.run_child('hang', 1.5)
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertIn('child started', caught.exception.detail)
 
     def test_child_that_ignores_sigterm_is_killed_after_the_grace(self):
         started = time.monotonic()
