@@ -27,7 +27,7 @@ from knowledge import assets_merged, set_asset_status
 # Re-exported: tests and scripts reach these as factory.<name>, and repair.py as f.<name>
 # (tests/test_module_surface.py checks the repair.py names).
 from runtime import assert_committed_scope, overlap, reserved, run_agent  # noqa: F401
-from dispatch import routing_evidence  # noqa: F401
+from dispatch import repair_builder_key, routing_evidence  # noqa: F401
 from evidence import guard_verification_inputs, sha_file  # noqa: F401
 from evidence import candidate_currency, refuse_links, verify_candidate
 
@@ -238,6 +238,9 @@ def main(argv=None):
             p.add_argument('--reason', required=True)
         if name in ('run', 'publish', 'repair', 'intake', 'link-issue', 'autopilot', 'policy-approve', 'reconcile'):
             p.add_argument('--execute', action='store_true')
+        if name == 'run':
+            p.add_argument('--no-auto-repair', action='store_true',
+                           help='do not repair routine findings after the run (see repair_policy.auto)')
         if name == 'autopilot':
             p.add_argument('--publish', action='store_true',
                            help='also publish verified READY candidates as draft PRs (never merges)')
@@ -259,6 +262,8 @@ def main(argv=None):
         if name == 'repair':
             p.add_argument('--source', choices=('review', 'github'), required=True)
             p.add_argument('--run-id', type=int)
+            p.add_argument('--auto', action='store_true',
+                           help='narrow repair of routine review findings only (needs repair_policy.auto)')
         if name == 'events':
             p.add_argument('--after', type=int, default=0)
             p.add_argument('--limit', type=int, default=100)
@@ -774,7 +779,7 @@ def dispatch_command(args, repo, home):
             from repair import repair_candidate
             if args.execute:
                 require_committed_config(repo, c)
-            return repair_candidate(sys.modules[__name__], repo, home, c, args)
+            return repair_candidate(sys.modules[__name__], repo, home, c, args, auto=args.auto)
         if args.action == 'reject':
             reason = args.reason.strip()
             if not reason:
@@ -903,6 +908,9 @@ def dispatch_command(args, repo, home):
             futures = [pool.submit(execute_ticket, repo, home, c, t, base) for t in selected]
             for future in futures:
                 future.result()
+        if not args.no_auto_repair:
+            from repair import auto_repairs
+            auto_repairs(sys.modules[__name__], repo, home, c, [t['id'] for t in selected])
         with connect(home) as con:
             outcomes = {t['id']: con.execute('SELECT state FROM tickets WHERE id=?', (t['id'],)).fetchone()['state'] for t in selected}
         print(json.dumps({'outcomes': outcomes}, indent=2))

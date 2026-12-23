@@ -37,6 +37,13 @@ def builder_key(c, ticket):
     return tier if tier in c['commands'] else ticket['role']
 
 
+def repair_builder_key(c, ticket, repair):
+    """Automatic repairs of routine findings use the routine builder when one is configured."""
+    if repair and repair.get('mode') == 'auto' and 'builder_routine' in c['commands']:
+        return 'builder_routine'
+    return builder_key(c, ticket)
+
+
 def reviewer_spec_for(c, ticket, lens):
     """Reviewer command for a lens; critical tickets may escalate to a dedicated reviewer command."""
     commands = c['commands']
@@ -155,7 +162,11 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
                details={'refreshed': True} if free else None)
         with GIT_LOCK:
             git(repo, 'worktree', 'add', '-b', branch, str(work), base)
-        builder_spec = c['commands'][builder_key(c, ticket)]
+            if repair_request and repair_request.get('mode') == 'auto':
+                # A narrow repair starts from the verified prior candidate's tree
+                # (same base) rather than rebuilding the whole ticket.
+                git(work, 'restore', '--source=' + repair_request['head'], '--staged', '--worktree', '--', ':/')
+        builder_spec = c['commands'][repair_builder_key(c, ticket, repair)]
         memory, extra = builder_memory(repo, home, c, ticket, base, builder_spec, logs)
         extra = {**(extra or {}), **builder_skill_tools(c, builder_spec, logs)} or None
         items = builder_items(c, ticket, previous, home, repair, builder_spec, repo=repo,
@@ -191,7 +202,7 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
         builder_routing = routing_evidence(builder_result, builder_spec)
         if builder_routing:
             with connect(home) as con:
-                record(con, tid, 'RUNNING', {'action': 'builder_routing', 'command': builder_key(c, ticket),
+                record(con, tid, 'RUNNING', {'action': 'builder_routing', 'command': repair_builder_key(c, ticket, repair),
                                              'routing': builder_routing})
         handoff, handoff_error = read_handoff(work)
         if handoff is not None or handoff_error is not None:

@@ -30,7 +30,10 @@ class ControlPlaneApi(unittest.TestCase):
     def build(self):
         """A, high risk: waits for a person. B, medium: approved by policy. C: escalated failure. D waits on B."""
         self.configure_policy()
-        self.add('A'); self.add('B'); self.add('C', title='REPAIR ALWAYS'); self.add('D', depends=['B'])
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        c['repair_policy']['auto'] = {'categories': ['lint', 'imports', 'test_naming', 'formatting']}
+        self.cfg.write_text(json.dumps(c), encoding='utf-8'); self.commit()
+        self.add('A'); self.add('B'); self.add('C', title='LINT REPAIR ALWAYS'); self.add('D', depends=['B'])
         self.cli('autopilot', '--execute')
         self.home_dir = locations(self.repo)[1]
 
@@ -207,6 +210,24 @@ class ControlPlaneApi(unittest.TestCase):
         self.assertEqual((nodes['D']['holder']['kind'], nodes['D']['hold_reason']), ('human', 'compliance'))
         self.assertIn('reviewer_security', nodes['A']['agents'])
         self.assertEqual(nodes['B']['verdicts']['spec'], 'PASS')
+
+    def test_queue_uses_the_planner_escalation_and_graph_names_automatic_repair(self):
+        from autopilot import ROUTINE_REMAINED
+        self.build()
+        items = {i['ticket']: i for i in api.queue(self.home_dir, self.repo)['items']}
+        command = 'factory.py repair --ticket C --head ' + self.states()['C']['head_sha'] + ' --source review --execute'
+        self.assertEqual(items['C']['detail'], ROUTINE_REMAINED.format(command=command))
+        self.assertEqual(items['C']['command'], command)
+        self.add('E', title='LINT REPAIR'); self.add('F', title='REPAIR')
+        self.cli('run', '--execute', '--no-auto-repair', code=1)
+        head = self.states()['F']['head_sha']
+        item = {i['ticket']: i for i in api.queue(self.home_dir, self.repo)['items']}['F']
+        command = 'factory.py repair --ticket F --head ' + head + ' --source review --execute'
+        self.assertIn('need a person', item['detail'])
+        self.assertEqual(item['command'], command)
+        nodes = {n['id']: n for n in api.graph(self.home_dir, self.repo)['nodes']}
+        self.assertEqual(nodes['E']['state'], 'BLOCKED')
+        self.assertEqual(nodes['E']['holder'], {'kind': 'autopilot', 'key': 'autopilot', 'reason': 'retry or automatic repair'})
 
     def test_floor_counts_state_changes_inside_the_window_only(self):
         self.build()

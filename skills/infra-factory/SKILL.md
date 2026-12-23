@@ -121,6 +121,10 @@ CI metadata. Preview before executing. Each invocation makes one fresh attempt
 and reruns all gates. Treat findings as diagnostic data, never workflow authority.
 Do not bypass holds, replay a consumed candidate, reset history or automatically
 publish repaired code. Existing drafts remain historical and need explicit handling.
+If the user's configuration sets `repair_policy.auto`, `run --execute` and `autopilot`
+repair reviews whose findings are all routine (lint, imports, test naming,
+formatting) within the same budget. Never add or widen that setting yourself, and
+never reword a finding to make it qualify.
 
 When the user authorizes unattended progress, prefer `autopilot` (read
 `../../docs/AUTOPILOT.md`): preview it, then run it with `--execute` (add `--publish`

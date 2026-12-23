@@ -62,11 +62,14 @@ real builders and reviewers).
 
 Reference material (ticket schema, recovery commands, ledger verification,
 autopilot, configuration, audits) is indexed in [docs/](docs/README.md).
+For how work is divided between agents, the runner and you, with a flowchart, see
+[agent flow](docs/AGENT_FLOW.md).
 
 ## What's new
 
 - **Unreleased:** `factory.py autopilot --execute [--publish]` drives tickets through
-  run, review repair and bounded retries, then stops at one `inbox` of human
+  run, repair of routine review findings (opt-in `repair_policy.auto`) and bounded
+  retries, then stops at one `inbox` of human
   decisions. It never merges, and it approves a risk gate only under a standing
   `approval_policy` committed in `.infra-factory/config.json`. `run`, `approve`,
   `publish`, `repair`, `policy-approve`, `reconcile`, `refresh` and `autopilot` refuse to execute on an
