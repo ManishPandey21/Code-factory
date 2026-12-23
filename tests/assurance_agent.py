@@ -33,6 +33,8 @@ else:
                    'Fixture correction required')
         fail = ('REPAIR' in ticket['title'] and ('ALWAYS' in ticket['title'] or
                 '# corrected' not in Path(ticket['paths'][0]).read_text(encoding='utf-8')))
+        if 'SPECIALIST' in ticket['title'] and 'Review lens: security;' in prompt:
+            fail, FINDING = True, 'ruff F401: unused import os'
         result = {'reviewed_head': head, 'base': base, 'verdict': 'CHANGES_REQUIRED' if fail else 'PASS',
                   'findings': [{'file': ticket['paths'][0], 'message': FINDING}] if fail else [],
                   'evidence_digest': evidence['digest'], 'tests_confirmed': True, 'covered_files': evidence['files'],

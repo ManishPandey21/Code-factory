@@ -1,4 +1,5 @@
-"""Bounded explicit repairs using controller reviews or allowlisted GitHub CI."""
+"""Bounded repairs using controller reviews or allowlisted GitHub CI."""
+import argparse
 import itertools
 import json
 from pathlib import Path
@@ -375,3 +376,40 @@ def repair_candidate(f, repo, home, c, args, auto=False):
         state = con.execute('SELECT state FROM tickets WHERE id=?', (args.ticket,)).fetchone()[0]
     print(json.dumps({'ticket': args.ticket, 'state': state}))
     return 0 if state in ('READY', 'AWAITING_HUMAN') else 1
+
+
+def auto_repairs(f, repo, home, c, ticket_ids):
+    """After a run, repair its BLOCKED tickets whose findings are all routine.
+
+    Caller holds the coordinator lock and no ticket is in flight. Each ticket loops
+    until it stops being BLOCKED or a repair is refused; every refusal is recorded.
+    """
+    if not (c.get('repair_policy') or {}).get('auto'):
+        return
+    from autopilot import fingerprint  # imported here: autopilot imports this module
+    for tid in ticket_ids:
+        previous = None
+        while True:
+            with f.connect(home) as con:
+                row = con.execute('SELECT * FROM tickets WHERE id=?', (tid,)).fetchone()
+            if row is None or row['state'] != 'BLOCKED' or not row['head_sha'] or not row['review_json']:
+                break
+            try:
+                if row['attempts'] >= f.attempt_limit(c):
+                    raise ValueError('Repair/attempt budget exhausted')
+                lenses = json.loads(row['review_json']).get('lenses', {})
+                current = fingerprint(json.dumps(sorted(
+                    json.dumps(r.get('findings'), sort_keys=True)
+                    for r in lenses.values() if r.get('verdict') == 'CHANGES_REQUIRED')))
+                if current == previous:
+                    raise ValueError('The same findings remained after an automatic repair')
+                previous = current
+                args = argparse.Namespace(ticket=tid, head=row['head_sha'], source='review', run_id=None,
+                                          execute=True)
+                repair_candidate(f, repo, home, c, args, auto=True)
+            except (ValueError, KeyError, TypeError, AttributeError, AssertionError, f.FactoryError) as exc:
+                with f.connect(home) as con:
+                    f.record(con, tid, 'BLOCKED', {'action': 'auto_repair_skipped', 'head': row['head_sha'],
+                                                   'reason': str(exc)})
+                print(json.dumps({'ticket': tid, 'auto_repair': 'skipped', 'reason': str(exc)}), flush=True)
+                break

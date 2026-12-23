@@ -1,13 +1,17 @@
+import contextlib
+import io
 import json
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dispatch
 import factory
 import instructions
 import repair
+import test_approval_policy
 import test_assurance
 
 AUTO = {'categories': ['lint', 'imports', 'test_naming', 'formatting']}
@@ -173,7 +177,7 @@ class AutoRepairTests(test_assurance.AssuranceTests):
     def blocked(self, title):
         self.configure_auto()
         self.add('T', title=title)
-        self.cli('run', '--execute', code=1)
+        self.cli('run', '--execute', '--no-auto-repair', code=1)
         row = self.states()['T']
         self.assertEqual(row['state'], 'BLOCKED')
         return row
@@ -236,7 +240,7 @@ class AutoRepairTests(test_assurance.AssuranceTests):
         path = self.home / 'T.json'
         path.write_text(json.dumps(ticket), encoding='utf-8')
         self.cli('add', '--ticket', str(path))
-        self.cli('run', '--execute', code=1)
+        self.cli('run', '--execute', '--no-auto-repair', code=1)
         out = self.repair_cli(self.states()['T']['head_sha'], code=2)
         self.assertIn('primary_skill path for builder_routine', out.stderr)
         self.assertEqual(self.states()['T']['attempts'], 1)
@@ -287,6 +291,132 @@ class AutoRepairTests(test_assurance.AssuranceTests):
         self.assertEqual(manual['rules:repair'].text, instructions.REPAIR_RULES)
         self.assertNotIn('rules:auto_repair', manual)
 
+
+    def events_for(self, tid, action):
+        with factory.connect(factory.locations(self.repo)[1]) as con:
+            events = [json.loads(r[0]) for r in
+                      con.execute('SELECT details FROM events WHERE ticket_id=? ORDER BY sequence', (tid,))]
+        return [e for e in events if e.get('action') == action]
+
+    def assert_blocked_and_skipped(self, tid, reason, attempts=1):
+        row = self.states()[tid]
+        self.assertEqual((row['state'], row['attempts']), ('BLOCKED', attempts), row['error'])
+        skips = self.events_for(tid, 'auto_repair_skipped')
+        self.assertEqual(len(skips), 1, skips)
+        self.assertEqual(skips[0]['head'], row['head_sha'])
+        self.assertIn(reason, skips[0]['reason'])
+
+    def test_auto_repair_fixes_routine_finding_without_operator(self):
+        self.configure_auto()
+        self.add('T', title='LINT REPAIR')
+        out = self.cli('run', '--execute')
+        self.assertEqual(json.loads(out.stdout[out.stdout.index('{\n'):]), {'outcomes': {'T': 'READY'}})
+        row = self.states()['T']
+        self.assertEqual((row['state'], row['attempts']), ('READY', 2), row['error'])
+        claims, events = self.claims_and_events()
+        self.assertEqual(claims, 1)
+        self.assertEqual([e['mode'] for e in events], ['auto'])
+        self.assertEqual(self.events_for('T', 'auto_repair_skipped'), [])
+        self.cli('ledger-verify')
+
+    def test_auto_repair_stops_when_findings_repeat(self):
+        self.configure_auto()
+        self.add('T', title='LINT REPAIR ALWAYS')
+        self.cli('run', '--execute', code=1)
+        self.assert_blocked_and_skipped('T', 'same findings', attempts=2)
+        listed = self.cli('events').stdout
+        self.assertIn('auto_repair_skipped', listed)
+
+    def test_auto_repair_respects_shared_attempt_budget(self):
+        self.configure_auto()
+        self.add('T', title='LINT REPAIR')
+        with factory.connect(factory.locations(self.repo)[1]) as con:  # two attempts already spent
+            con.execute("UPDATE tickets SET attempts=2 WHERE id='T'")
+        self.cli('run', '--execute', code=1)
+        self.assert_blocked_and_skipped('T', 'budget exhausted', attempts=3)
+        self.assertEqual(self.claims_and_events(), (0, []))
+
+    def test_non_routine_findings_still_block_for_human(self):
+        self.configure_auto()
+        self.add('T', title='HUMAN REPAIR')
+        self.cli('run', '--execute', code=1)
+        self.assert_blocked_and_skipped('T', 'needs human judgement')
+        self.assertEqual(self.claims_and_events(), (0, []))
+
+    def test_specialist_or_high_risk_findings_are_never_automatic(self):
+        def enable(**kwargs):
+            self.configure(**kwargs)
+            c = json.loads(self.cfg.read_text(encoding='utf-8'))
+            c['repair_policy']['auto'] = AUTO
+            self.cfg.write_text(json.dumps(c), encoding='utf-8')
+            self.commit()
+        for tid, title, risk, reason in (
+                ('B', 'LINT REPAIR ASK_HUMAN', True, 'risk assessor asked for a human'),
+                ('A', 'LINT SPECIALIST', False, 'specialist lens security raised findings')):
+            with self.subTest(title):
+                enable(risk=risk)
+                self.add(tid, title=title)
+                self.cli('run', '--execute', code=1)
+                self.assert_blocked_and_skipped(tid, reason)
+
+    def test_malformed_record_is_skipped_not_fatal(self):
+        self.blocked('LINT REPAIR')
+        home = factory.locations(self.repo)[1]
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        for error in (AttributeError('malformed'), factory.FactoryError('refused')):
+            with self.subTest(error=error), patch.object(repair, 'repair_candidate', side_effect=error), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                repair.auto_repairs(factory, self.repo, home, c, ['T'])
+                self.assertEqual(self.events_for('T', 'auto_repair_skipped')[-1]['reason'], str(error))
+
+    def test_without_auto_policy_run_does_not_repair(self):
+        self.configure(risk=False)
+        self.add('T', title='LINT REPAIR')
+        self.cli('run', '--execute', code=1)
+        row = self.states()['T']
+        self.assertEqual((row['state'], row['attempts']), ('BLOCKED', 1))
+        self.assertEqual(self.events_for('T', 'auto_repair_skipped'), [])
+
+    def test_no_auto_repair_flag_skips_the_loop(self):
+        self.blocked('LINT REPAIR')
+        self.assertEqual(self.states()['T']['attempts'], 1)
+        self.assertEqual(self.events_for('T', 'auto_repair_skipped'), [])
+        self.assertEqual(self.claims_and_events(), (0, []))
+
+    def test_only_tickets_built_by_this_run_are_offered(self):
+        self.configure(risk=False)
+        self.add('A', title='LINT REPAIR')
+        self.cli('run', '--execute', code=1)
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        c['repair_policy']['auto'] = AUTO
+        self.cfg.write_text(json.dumps(c), encoding='utf-8')
+        self.commit()
+        self.add('B')
+        self.cli('run', '--execute')
+        states = self.states()
+        self.assertEqual((states['A']['state'], states['A']['attempts']), ('BLOCKED', 1))
+        self.assertEqual(states['B']['state'], 'READY')
+        self.assertEqual(self.events_for('A', 'auto_repair_skipped') + self.events_for('A', 'repair'), [])
+
+    def test_automatic_repair_is_never_policy_approved(self):
+        self.configure()
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        risk = c['review_policy']['risk']
+        risk['human_review_levels'] = ['medium', 'high', 'critical']
+        risk['path_levels'].append({'paths': ['B.py'], 'level': 'medium'})
+        c['approval_policy'] = dict(test_approval_policy.POLICY)
+        c['repair_policy']['auto'] = AUTO
+        self.cfg.write_text(json.dumps(c), encoding='utf-8')
+        self.commit()
+        self.add('B', title='LINT REPAIR')
+        self.cli('run', '--execute')
+        row = self.states()['B']
+        self.assertEqual((row['state'], row['attempts']), ('AWAITING_HUMAN', 2), row['error'])
+        self.assertEqual([e['mode'] for e in self.events_for('B', 'repair')], ['auto'])
+        out = self.cli('policy-approve', '--ticket', 'B', '--head', row['head_sha'],
+                       '--risk-digest', row['review_json']['risk']['digest'], '--execute', code=2)
+        self.assertIn('produced by a repair', out.stderr)
+        self.assertEqual(self.states()['B']['state'], 'AWAITING_HUMAN')
 
 if __name__ == '__main__':
     unittest.main()
