@@ -69,8 +69,32 @@ def unrecorded_merge(ticket):
     return ticket['state'] in ('READY', 'AWAITING_HUMAN') and isinstance(error, str) and error.startswith(UNRECORDED_MERGE)
 
 
-def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_approve=False):
+REVIEW_NEEDS_PERSON = 'review findings need a person ({reason}); read them, then: {command}'
+ROUTINE_REMAINED = 'routine findings remained after an automatic repair; read them, then: {command}'
+REPAIR_LOOP = 'repair loop: review raised the same findings again after a repair'
+
+
+def mark_repairs(con, tickets):
+    """Set each ticket's `repaired` (any repair request) and `auto_repaired` (a repair event with mode auto)."""
+    table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='repair_requests'").fetchone()
+    for t in tickets:
+        t['repaired'] = bool(table and t.get('head_sha') and con.execute(
+            'SELECT 1 FROM repair_requests WHERE ticket_id=?', (t['id'],)).fetchone())
+        t['auto_repaired'] = False
+        if t['repaired']:
+            for (details,) in con.execute("SELECT details FROM events WHERE ticket_id=? AND details LIKE '%repair%'",
+                                          (t['id'],)):
+                event = json.loads(details)
+                if isinstance(event, dict) and event.get('action') == 'repair' and event.get('mode') == 'auto':
+                    t['auto_repaired'] = True
+                    break
+
+
+def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_approve=False, auto_policy=None):
     """Pure decision step. Returns (actions, escalations) without touching anything.
+
+    Review findings are repaired automatically only when repair.classify accepts them under
+    `auto_policy` (repair_policy.auto); every other finding goes to a person with the reason.
 
     actions: list of dicts {action, ticket, args, key, fingerprint?}.
     escalations: {ticket_id: reason a person is needed}.
@@ -120,16 +144,26 @@ def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_ap
                 escalations[tid] = 'needs inspection before any retry: ' + error
                 continue
             findings = review_findings(t)
-            if findings and can_repair and t.get('head_sha'):
-                fp = fingerprint(json.dumps(findings, sort_keys=True))
-                key = 'repair:' + tid + ':' + t['head_sha']
-                if fp in seen.get(tid, []):
-                    escalations[tid] = 'repair loop: review raised the same findings again after a repair'
-                elif key in attempted:
-                    escalations[tid] = 'repair of this candidate already attempted: ' + attempted[key]
-                else:
-                    actions.append({'action': 'repair', 'ticket': tid, 'key': key, 'fingerprint': fp,
-                                    'args': ['--ticket', tid, '--head', t['head_sha'], '--source', 'review', '--execute']})
+            if findings and t.get('head_sha'):
+                from repair import classify  # imported here: repair imports this module
+                spec = t.get('ticket') if isinstance(t.get('ticket'), dict) else {}
+                decision = classify(auto_policy if can_repair else None, t['review_json'], spec)
+                if can_repair and decision['auto']:
+                    fp = fingerprint(json.dumps(findings, sort_keys=True))
+                    key = 'repair:' + tid + ':' + t['head_sha']
+                    if fp in seen.get(tid, []):
+                        escalations[tid] = REPAIR_LOOP
+                    elif key in attempted:
+                        escalations[tid] = 'repair of this candidate already attempted: ' + attempted[key]
+                    else:
+                        actions.append({'action': 'repair', 'ticket': tid, 'key': key, 'fingerprint': fp,
+                                        'args': ['--ticket', tid, '--head', t['head_sha'], '--source', 'review',
+                                                 '--auto', '--execute']})
+                    continue
+                command = (f'factory.py repair --ticket {tid} --head {t["head_sha"]} --source review --execute'
+                           if can_repair else f'factory.py retry --ticket {tid}')
+                escalations[tid] = (ROUTINE_REMAINED.format(command=command) if t.get('auto_repaired') else
+                                    REVIEW_NEEDS_PERSON.format(reason=decision['reason'], command=command))
                 continue
             fp = fingerprint(error)
             if fp in seen.get(tid, []):
@@ -325,6 +359,7 @@ class Autopilot:
         self.max_rounds, self.max_steps, self.max_minutes = max_rounds, max_steps, max_minutes
         self.attempt_limit = attempt_limit(c)
         self.can_repair = c.get('repair_policy') is not None
+        self.auto_policy = (c.get('repair_policy') or {}).get('auto')
         # A standing policy decides only when it is the committed configuration (finding 01).
         self.policy_approve = c.get('approval_policy') is not None and self.config_committed()
         self.state_dir = self.home / 'autopilot'
@@ -377,10 +412,7 @@ class Autopilot:
             t['current_base'] = data.get('base')
         from records import connect
         with connect(self.home) as con:
-            table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='repair_requests'").fetchone()
-            for t in tickets:
-                t['repaired'] = bool(table and t.get('head_sha') and con.execute(
-                    'SELECT 1 FROM repair_requests WHERE ticket_id=?', (t['id'],)).fetchone())
+            mark_repairs(con, tickets)
         return tickets
 
     def planner_actions(self):
@@ -460,7 +492,7 @@ class Autopilot:
                     break
             tickets = self.tickets()
             actions, escalations = plan_round(tickets, memory, attempt_limit=self.attempt_limit,
-                                              can_repair=self.can_repair, publish=self.publish,
+                                              can_repair=self.can_repair, publish=self.publish, auto_policy=self.auto_policy,
                                               policy_approve=self.policy_approve)
             selected, waiting, refused = self.run_preview()
             plan = [a['action'] + ' ' + a['ticket'] for a in actions] + (['run ' + ','.join(selected)] if selected else [])
@@ -492,7 +524,8 @@ class Autopilot:
                     stop = reason
                     break
                 code = self.step(rnd, memory, {'action': 'run', 'ticket': ','.join(selected), 'key': 'run',
-                                               'args': ['--execute', '--limit', str(self.c['max_parallel'])]})
+                                               'args': ['--execute', '--no-auto-repair', '--limit',
+                                                        str(self.c['max_parallel'])]})
                 acted = True
                 # Exit 1 means a ticket failed (handled next round); anything else is a
                 # controller refusal that repeating cannot fix.
@@ -518,7 +551,7 @@ class Autopilot:
                 stop = 'quiescent: nothing more can proceed without a person'
         final = self.tickets()
         _, escalations = plan_round(final, json.loads(json.dumps(memory)), attempt_limit=self.attempt_limit,
-                                    can_repair=self.can_repair, publish=self.publish,
+                                    can_repair=self.can_repair, publish=self.publish, auto_policy=self.auto_policy,
                                               policy_approve=self.policy_approve)
         memory['escalations'] = escalations
         if self.execute:
@@ -562,7 +595,7 @@ def show_inbox(repo, home, c, out=print):
     memory = pilot.load_memory()
     tickets = pilot.tickets()
     _, escalations = plan_round(tickets, memory, attempt_limit=pilot.attempt_limit,
-                                can_repair=pilot.can_repair, publish=False)
+                                can_repair=pilot.can_repair, publish=False, auto_policy=pilot.auto_policy)
     _, waiting, _ = pilot.run_preview()
     items = inbox(tickets, escalations, waiting, policy_notes(tickets, memory), pilot.planning(), pilot.context()) + memory_inbox(repo, home, c)
     out(json.dumps({'inbox': items}, indent=2))

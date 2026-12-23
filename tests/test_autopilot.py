@@ -6,6 +6,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from autopilot import fingerprint, inbox, plan_round
 import test_assurance
+from test_auto_repair import AUTO
 import test_factory
 
 
@@ -56,16 +57,34 @@ class PlanTests(unittest.TestCase):
         for i in items.values():
             self.assertNotIn('--expect-head HEAD', i['detail'] + i['command'])
 
-    def test_review_findings_prefer_repair_once_per_candidate(self):
-        review = {'verdict': 'CHANGES_REQUIRED', 'lenses': {'spec': {'verdict': 'CHANGES_REQUIRED', 'findings': ['missing test']}}}
-        t = ticket('A', 'BLOCKED', error='review', head_sha='c' * 40, review_json=review)
-        actions, _ = self.plan([t], can_repair=True)
+    def test_routine_findings_repair_once_per_candidate(self):
+        review = {'verdict': 'CHANGES_REQUIRED',
+                  'lenses': {'spec': {'verdict': 'CHANGES_REQUIRED', 'findings': ['ruff F401: unused import os']}}}
+        t = ticket('A', 'BLOCKED', error='review', head_sha='c' * 40, review_json=review, ticket={'role': 'backend'})
+        actions, _ = self.plan([t], can_repair=True, auto_policy=AUTO)
         self.assertEqual(actions[0]['action'], 'repair')
         self.assertIn('c' * 40, actions[0]['args'])
+        self.assertIn('--auto', actions[0]['args'])
         memory = {'attempted': {actions[0]['key']: 'ok'}}
-        actions, esc = self.plan([t], memory, can_repair=True)
+        actions, esc = self.plan([t], memory, can_repair=True, auto_policy=AUTO)
         self.assertEqual(actions, [])
         self.assertIn('already attempted', esc['A'])
+
+    def test_non_routine_findings_go_to_the_inbox(self):
+        review = {'verdict': 'CHANGES_REQUIRED', 'lenses': {'spec': {'verdict': 'CHANGES_REQUIRED', 'findings': ['missing test']}}}
+        t = ticket('A', 'BLOCKED', error='review', head_sha='c' * 40, review_json=review, ticket={'role': 'backend'})
+        actions, esc = self.plan([t], can_repair=True, auto_policy=AUTO)
+        self.assertEqual(actions, [])
+        self.assertIn('need a person', esc['A'])
+        self.assertIn('repair --ticket A', esc['A'])
+
+    def test_without_auto_policy_findings_go_to_the_inbox(self):
+        review = {'verdict': 'CHANGES_REQUIRED', 'lenses': {'spec': {'verdict': 'CHANGES_REQUIRED', 'findings': ['missing test']}}}
+        t = ticket('A', 'BLOCKED', error='review', head_sha='c' * 40, review_json=review, ticket={'role': 'backend'})
+        actions, esc = self.plan([t], can_repair=True, auto_policy=None)
+        self.assertEqual(actions, [])
+        self.assertIn('need a person', esc['A'])
+        self.assertIn('repair --ticket A', esc['A'])
 
     def test_publish_is_opt_in_and_precedes_agent_work(self):
         tickets = [ticket('A', 'BLOCKED', error='e'), ticket('B', 'READY', head_sha='d' * 40, verification_current=True)]
@@ -413,8 +432,15 @@ class AutopilotIntegration(unittest.TestCase):
         self.assertIn('agent-step budget', stop['reason'])
         self.assertEqual(self.states()['A']['attempts'], 1)
 
+    def configure_auto(self, risk=False):
+        self.configure(risk=risk)
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        c['repair_policy']['auto'] = AUTO
+        self.cfg.write_text(json.dumps(c), encoding='utf-8')
+        self.commit()
+
     def test_review_findings_are_repaired_without_a_person(self):
-        self.configure(risk=False); self.add('B', title='REPAIR')
+        self.configure_auto(); self.add('B', title='LINT REPAIR')
         events = self.pilot('--execute')
         self.assertIn('repair', [e.get('action') for e in events])
         row = self.states()['B']
@@ -424,16 +450,38 @@ class AutopilotIntegration(unittest.TestCase):
         self.assertEqual(stop['inbox'][0]['need'], 'review repaired candidate, then publish')
 
     def test_repair_that_does_not_help_escalates(self):
-        self.configure(risk=False); self.add('B', title='REPAIR ALWAYS')
+        self.configure_auto(); self.add('B', title='LINT REPAIR ALWAYS')
         stop = self.pilot('--execute')[-1]
         row = self.states()['B']
         self.assertEqual((row['state'], row['attempts']), ('BLOCKED', 2))
         self.assertIn('repair loop', stop['inbox'][0]['detail'])
+        self.assertEqual(stop['inbox'][0]['detail'], 'repair loop: review raised the same findings again after a repair')
+
+    def test_automatic_repair_is_a_counted_step(self):
+        self.configure_auto(); self.add('B', title='LINT REPAIR')
+        stop = self.pilot('--execute', '--max-steps', '1', code=3)[-1]
+        self.assertIn('agent-step budget', stop['reason'])
+        row = self.states()['B']
+        self.assertEqual((row['state'], row['attempts']), ('BLOCKED', 1))
+
+    def test_auto_repaired_candidate_is_not_published(self):
+        self.configure_auto(); self.add('B', title='LINT REPAIR')
+        stop = self.pilot('--execute', '--publish')[-1]
+        self.assertIsNone(self.states()['B']['pr_url'])
+        self.assertEqual(stop['inbox'][0]['need'], 'review repaired candidate, then publish')
 
     def test_risk_gate_still_waits_for_a_human(self):
-        self.configure(); self.add('A', title='REPAIR')
-        stop = self.pilot('--execute', '--publish')[-1]
-        self.assertEqual(self.states()['A']['state'], 'AWAITING_HUMAN')
+        # A.py is pinned at level high, which is never repaired automatically. B's assessed level (low)
+        # waits at the gate only because the project lists it, so the repaired candidate still waits there.
+        self.configure_auto(risk=True)
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        c['review_policy']['risk']['human_review_levels'] = ['low', 'medium', 'high', 'critical']
+        self.cfg.write_text(json.dumps(c), encoding='utf-8'); self.commit()
+        self.add('B', title='LINT REPAIR')
+        events = self.pilot('--execute', '--publish')
+        stop = events[-1]
+        self.assertIn('repair', [e.get('action') for e in events])
+        self.assertEqual(self.states()['B']['state'], 'AWAITING_HUMAN')
         self.assertEqual(stop['inbox'][0]['need'], 'human risk review')
 
     def test_held_ticket_is_left_alone(self):

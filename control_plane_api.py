@@ -226,23 +226,21 @@ PRIORITY = {'Escalated failure': 'critical', 'Risk approval': 'high', 'Repaired 
 
 def queue(home, repo=None):
     """The human gate: the same items `inbox` lists, with category and priority."""
-    from autopilot import inbox, plan_round, planning_items, policy_notes
+    from autopilot import inbox, mark_repairs, plan_round, planning_items, policy_notes
     from context_window import inbox_items
     from runtime import attempt_limit
     c = _config(repo) or {}
     with _ledger(home) as con:
         rows = _rows(con)
-        table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='repair_requests'").fetchone()
-        for row in rows:
-            row['repaired'] = bool(table and row['head_sha'] and con.execute(
-                'SELECT 1 FROM repair_requests WHERE ticket_id=?', (row['id'],)).fetchone())
+        mark_repairs(con, rows)
         planning = planning_items(con, _config(repo))
         context = inbox_items(con, c)
     if repo is not None:
         currency(repo, c, rows)
     memory = _memory(home)
     _, escalations = plan_round(rows, json.loads(json.dumps(memory)), attempt_limit=attempt_limit(c),
-                                can_repair=c.get('repair_policy') is not None, publish=False)
+                                can_repair=c.get('repair_policy') is not None, publish=False,
+                                auto_policy=(c.get('repair_policy') or {}).get('auto'))
     if _in_flight_owned(home):
         # plan_round assumes no live step; while one owns the lock, in-flight tickets are being worked on.
         for row in rows:
@@ -595,7 +593,7 @@ def graph(home, repo=None):
             holder = {'kind': 'controller', 'key': 'controller',
                       'reason': 'waits for merge of ' + ', '.join(unmet) if unmet else 'ready to dispatch'}
         elif state in ('BLOCKED', 'READY'):
-            holder = {'kind': 'autopilot', 'key': 'autopilot', 'reason': 'retry or repair' if state == 'BLOCKED' else 'publish'}
+            holder = {'kind': 'autopilot', 'key': 'autopilot', 'reason': 'retry or automatic repair' if state == 'BLOCKED' else 'publish'}
         else:
             holder = None
         verdicts = {lens: v.get('verdict') for lens, v in (review.get('lenses') or {}).items()}
