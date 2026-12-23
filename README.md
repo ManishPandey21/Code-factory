@@ -144,7 +144,7 @@ The factory is a set of standard-library modules at the top level, run as
 | Ledger and records | `records.py`, `ticket_states.py` (the allowed state transitions), `ledger_chain.py`, `ledger_view.py` (the `dashboard` API), `control_plane_api.py`, `ticket_controls.py`, `knowledge.py` |
 | Planning and intake | `planner.py`, `goals.py`, `issue_intake.py`, `egm.py` |
 | Project memory | `project_memory.py`, `memory_mcp.py` |
-| Shared runtime | `runtime.py` (configuration, Git boundaries, process lifecycle) |
+| Shared runtime | `core/` (exceptions, configuration and its committed-config gates), `workspace/` (Git commands, worktree paths, locks, path scope, owned processes); `runtime.py` re-exports every name for existing imports |
 | Folders | `control-plane/` (Next.js console), `web/` (built-in dashboard page), `skills/`, `.claude/skills/` and `.agents/skills/` (agent role skills), `scripts/` (checksums and pilots), `examples/` (quickstart and the sample app), `tests/`, `docs/` |
 
 Configuration and environment variables: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).

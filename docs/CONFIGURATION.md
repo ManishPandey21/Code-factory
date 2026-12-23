@@ -17,7 +17,7 @@ variable the code no longer mentions.
 
 | Variable | Read by | Purpose | Default |
 |---|---|---|---|
-| `INFRA_FACTORY_WORKTREES` | `runtime.py`, `planner.py` | Directory for builder worktrees and planner clones. When it is set, planner cleanup only sweeps clones tagged with this factory home (see [AUTOPILOT.md](AUTOPILOT.md), [RECOVERY.md](RECOVERY.md)). | `<factory home>/worktrees`, or `<repo>.factory-worktrees` beside the repository when the home is inside `.git` |
+| `INFRA_FACTORY_WORKTREES` | `workspace/paths.py`, `planner.py` | Directory for builder worktrees and planner clones. When it is set, planner cleanup only sweeps clones tagged with this factory home (see [AUTOPILOT.md](AUTOPILOT.md), [RECOVERY.md](RECOVERY.md)). | `<factory home>/worktrees`, or `<repo>.factory-worktrees` beside the repository when the home is inside `.git` |
 | `FACTORY_API_URL` | console (`control-plane/app/api/factory`) | Where the console's server-side proxy reaches `factory.py dashboard` ([CONTROL_PLANE.md](CONTROL_PLANE.md)). | `http://127.0.0.1:8765` |
 
 ### Agent logins forwarded to fresh reviewer profiles

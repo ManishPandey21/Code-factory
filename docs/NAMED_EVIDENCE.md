@@ -103,7 +103,7 @@ to the wrong behavior; review the mutation and criterion-to-test mappings.
 - `dispatch.py`: route selection, scheduling, builder/reviewer orchestration.
 - `evidence.py`: cold checks, negative controls, evidence and publication validation.
 - `instructions.py`: builder/reviewer/risk prompt construction without execution.
-- `runtime.py`: configuration, shared process controls and Git/path boundaries.
+- `runtime.py`: configuration, shared process controls and Git/path boundaries (now in `core/` and `workspace/`, re-exported by `runtime.py`).
 
 The dependency direction is CLI → dispatch → records/evidence → runtime.
 Instruction construction depends only on JSON, paths and skill prompt helpers.
