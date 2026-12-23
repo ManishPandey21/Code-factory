@@ -265,5 +265,28 @@ class AutoRepairTests(test_assurance.AssuranceTests):
         self.assertIn(finding, items['repair:current'].text)
 
 
+    def test_auto_repair_prompt_has_no_fresh_checkout_rule(self):
+        previous = self.blocked('LINT REPAIR')  # one prior attempt in the ledger
+        spec = {'argv': ['agent'], 'primary_skill': str(self.skill)}
+        ticket = {'id': 'T', 'role': 'backend', 'title': 'x', 'paths': ['T.py'], 'depends_on': []}
+
+        def build(repair_evidence):
+            return {i.id: i for i in instructions.builder_items(
+                {'commands': {'backend': spec}}, ticket, previous, factory.locations(self.repo)[1],
+                repair_evidence, spec)}
+
+        evidence = {'source': 'review', 'head': previous['head_sha'], 'findings': ['ruff F401: unused import os']}
+        auto = build({**evidence, 'mode': 'auto', 'categories': ['imports']})
+        self.assertIn('attempt:1', auto)
+        self.assertNotIn('rules:prior', auto)
+        self.assertNotIn('fresh checkout', '\n'.join(i.text for i in auto.values()))
+        self.assertIn('do not modify the old worktrees', auto['rules:auto_repair'].text)
+
+        manual = build(evidence)
+        self.assertEqual(manual['rules:prior'].text, instructions.PRIOR_RULES)
+        self.assertEqual(manual['rules:repair'].text, instructions.REPAIR_RULES)
+        self.assertNotIn('rules:auto_repair', manual)
+
+
 if __name__ == '__main__':
     unittest.main()
