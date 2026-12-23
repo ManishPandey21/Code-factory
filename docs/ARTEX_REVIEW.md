@@ -141,12 +141,12 @@ risk gates, bounded repair and guarded draft-PR publication. What it lacks is th
 
 | ARTEX mechanism | Code-factory today | Candidate adoption |
 |---|---|---|
-| Event-driven planner/worker loop | Human runs `run`, diagnoses, then `retry` / `repair` / `publish` | **Adopted:** `autopilot` supervisor: publish → repair → retry → run, until quiescent, budget or escalation ([AUTOPILOT.md](AUTOPILOT.md)) |
+| Event-driven planner/worker loop | Human runs `run`, diagnoses, then `retry` / `repair` / `publish` | **Adopted:** `autopilot` supervisor: publish → repair (routine review findings only; others go to a person) → retry → run, until quiescent, budget or escalation ([AUTOPILOT.md](AUTOPILOT.md)) |
 | Goal + `prove_goal` | Tickets only; "done" is per-ticket READY | **Adopted:** goal record with acceptance, paths and budgets (`factory.py goal`); tickets link to it; the planner may propose completion, only a person closes it (`goal close --reviewer --note`) |
 | Worker results written back to the two graphs | A commit plus review JSON | **Adopted:** builder handoffs (`.factory-handoff.json`, recorded and labelled as the builder's own statement) and controller-written **asset** (what exists) and **exploration** (what was tried) records, both from evidence, never from agent claims |
 | Lateral transfer through the planner | Each builder saw only its own ticket | **Adopted, with owner approval:** a finished ticket changes the goal's records, autopilot wakes the planner, the planner proposes the next ticket with `derived_from` links, and the owner approves or rejects it in the Human Gate; the new ticket's builder gets its dependencies' handoffs, files and tests as fenced upstream context. Proposals are never auto-approved |
 | Budgets with wrap-up reserve | Attempt cap (3), `max_repairs` | **Adopted:** agent-step, round and wall-clock budgets; a step starts only if one full timeout still fits |
-| Fail-loop detector | Human decides on retry | **Adopted:** error/finding fingerprints; one automatic retry or repair per distinct failure, repeat ⇒ escalate |
+| Fail-loop detector | Human decides on retry | **Adopted:** error/finding fingerprints; one automatic retry (or, for routine review findings, repair) per distinct failure, repeat ⇒ escalate |
 | Turbo + `decided_by` | Every AWAITING_HUMAN needs `approve` | **Adopted (owner chose it):** committed `approval_policy`; controller signs off low/medium gates as `decided_by: policy`; high/critical, assessor-requested, critical-role, repaired, protected and excluded work always human |
 | `ask_operator` handoff | State + error per ticket | **Adopted:** `inbox` lists exactly what needs a human, why, and the next command |
 | Evidence-gated lessons | None | Next: lessons from repaired review findings; `shadow` default, `inject` opt-in, framed as data |

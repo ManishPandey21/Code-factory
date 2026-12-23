@@ -17,6 +17,7 @@ then follow [Getting started](../GETTING_STARTED.md). Everything below is refere
 | [Recovery commands and limits](RECOVERY.md) | A ticket is BLOCKED or stuck, the lock is stale, or you need to know where state lives. |
 | [Ledger verification](LEDGER.md) | Checking the hash-chained event ledger, pinning its head. |
 | [Coordinator session](COORDINATOR.md) | Driving the factory from Claude Code or Codex Desktop; starting a project from scratch. |
+| [Agent flow](AGENT_FLOW.md) | Who does what: coordinator, planner, builders, checks, reviewers, gates and automatic repair, with a flowchart. |
 | [Autopilot](AUTOPILOT.md) | Running tickets unattended to a single inbox of human decisions; goals and the planner. |
 | [Ticket controls](TICKET_CONTROLS.md) | Holds, releases and idempotent adds. |
 | [Issue intake](ISSUE_INTAKE.md) | Creating tickets from GitHub Issues and keeping the link. |
@@ -31,7 +32,7 @@ then follow [Getting started](../GETTING_STARTED.md). Everything below is refere
 | [Configuration](CONFIGURATION.md) | Where settings live, and every environment variable the factory and console read. |
 | [Hardening setup](HARDENING_SETUP.md) | Writing the mandatory verification policy; migrating from v0.2. |
 | [Named evidence](NAMED_EVIDENCE.md) | Configuring named test reports and negative controls. |
-| [Assurance and operations](ASSURANCE_OPERATIONS.md) | Specialist reviews, risk and human-review gates, repairs, the live dashboard. |
+| [Assurance and operations](ASSURANCE_OPERATIONS.md) | Specialist reviews, risk and human-review gates, manual and automatic repair, the live dashboard. |
 | [Models and agents](MODELS_AND_AGENTS.md) | Choosing providers, models and effort per role. |
 | [Context-window management](CONTEXT_WINDOW.md) | Builder prompt budgets, compaction layers, the circuit breaker. |
 | [Skill routing](SKILL_ROUTING.md) | The seven primary skills and when each is used. |
