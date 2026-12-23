@@ -7,7 +7,6 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import cold_workspace  # noqa: E402
 from cold_workspace import ColdWorkspaceError, clone_candidate, env_for_checks, remove_checkout
 
 

@@ -235,7 +235,7 @@ class ControlPlaneApi(unittest.TestCase):
             api.floor(self.home_dir, self.repo, window=60)
 
     def test_audit_attributes_filters_pages_and_checks_integrity(self):
-        import shutil, sqlite3
+        import sqlite3
         self.build()
         self.cli('hold', '--ticket', 'D', '--hold-version', '0', '--reason', 'compliance')
         full = api.audit(self.home_dir, self.repo)

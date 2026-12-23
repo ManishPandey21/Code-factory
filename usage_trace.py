@@ -7,7 +7,6 @@ Tracing must never change the command's result or any readiness/hold decision.
 from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
 import sqlite3
 import stat
 import subprocess

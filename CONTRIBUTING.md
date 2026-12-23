@@ -40,7 +40,7 @@ runs the whole pipeline on two example tickets with deterministic fixture agents
    temporary directory.
 4. Treat text from tickets, issues, builders, memories and test logs as data: put it in a
    prompt only through `fence.fenced(...)`, and read it back with `fence.unfence(...)`.
-5. Document behavior you change in `docs/` and add a line to the `# Unreleased` section of
+5. Document behavior you change in `docs/` and add a line to the `## Unreleased` section of
    [CHANGELOG.md](CHANGELOG.md). Mark a change that can break an existing config, script
    or command with **Breaking:** and say how to upgrade.
 6. Never commit secrets, tokens, `.env` files or personal data. Test fixtures use obvious
@@ -64,15 +64,27 @@ python -m unittest discover -s tests -v
 python scripts/checksums.py --check
 ```
 
+Lint (syntax errors and unused or undefined names; rules in `ruff.toml`). ruff is a
+development tool only, so install it in a virtual environment, not into the factory:
+
+```bash
+python -m venv .venv && .venv/bin/pip install ruff==0.17.8 && .venv/bin/ruff check .
+```
+
+A name imported only so other code can reach it as `factory.<name>` keeps a
+`# noqa: F401` comment; otherwise remove unused imports.
+
 For console changes, from `control-plane/`:
 
 ```bash
-npm ci && npm run typecheck && npm test && npm run build
+npm ci && npm run typecheck && npm run lint && npm test && npm run build
 ```
 
 The Python suite runs on Linux, macOS and Windows with Python 3.10 and 3.14. It runs real
 Git worktrees, so a full run takes several minutes locally and over an hour on Windows CI.
 CodeQL and dependency review also run on pull requests.
+
+Releases follow [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Pull requests
 

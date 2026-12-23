@@ -19,11 +19,16 @@ from skill_inventory import helper_prompt
 from egm import validate_handoff
 from verification_policy import validate_policy
 
-from runtime import ACTIVE, CLI_SLOTS, COMPLEXITIES, UNRECORDED_MERGE, FactoryError, GIT_LOCK, MAX_ATTEMPTS, STOP, TransientError, VERIFY_LOCK, alive, assert_committed_scope, attempt_limit, changed_entries, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, kill_tree, locations, lock, overlap, protected, require_clean_base, require_committed_config, reserved, run_agent, scoped, within
-from records import add_ticket, connect, inherited_attempts, initialize_db, record, refreshed, reject_dependency_cycle, update, validate_ticket
-from dispatch import builder_key, execute_ticket, reviewer_spec_for, routing_evidence, select_tickets, strict_routing
+from runtime import UNRECORDED_MERGE, FactoryError, TransientError, alive, attempt_limit, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, locations, lock, protected, require_clean_base, require_committed_config, within
+from records import add_ticket, connect, initialize_db, record, refreshed, update, validate_ticket
+from dispatch import builder_key, execute_ticket, reviewer_spec_for, select_tickets
 from knowledge import assets_merged, set_asset_status
-from evidence import MANIFESTS, TEST_DIRS, acceptance_items, candidate_currency, check_evidence_files, cold_checks, guard_verification_inputs, refuse_links, sha_file, toolchain_identity, validate_review_evidence, verification_sensitive, verify_candidate
+# Re-exported: tests and scripts reach these as factory.<name>, and repair.py as f.<name>
+# (tests/test_module_surface.py checks the repair.py names).
+from runtime import assert_committed_scope, overlap, reserved, run_agent  # noqa: F401
+from dispatch import routing_evidence  # noqa: F401
+from evidence import guard_verification_inputs, sha_file  # noqa: F401
+from evidence import candidate_currency, refuse_links, verify_candidate
 
 
 def publish(repo, home, c, ticket_id, execute):
@@ -38,7 +43,7 @@ def publish(repo, home, c, ticket_id, execute):
             raise FactoryError('Linked issue repository no longer matches origin')
     if not row or row['state'] != 'READY':
         raise FactoryError('Only READY tickets may be published')
-    review = verify_candidate(repo, c, row)
+    verify_candidate(repo, c, row)  # refuses a stale candidate
     checks = json.loads(row['checks_json'])
     head, base, branch = row['head_sha'], row['base_sha'], row['branch']
     work = Path(row['worktree'])

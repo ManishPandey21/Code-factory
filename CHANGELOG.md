@@ -1,5 +1,15 @@
-# Unreleased
+# Changelog
 
+## Unreleased
+
+- Record the 22 Dec 2026 repository audit: `docs/AUDIT_2026_12_22.md` lists each finding's verdict, its fix and proof (including `repair.py`'s use of `factory.overlap`/`factory.reserved`, now pinned by `tests/test_module_surface.py`), and the items not adopted, not applicable or deferred, with reasons.
+- CI: move every action to its Node 24 major (`actions/checkout@v7`, `actions/setup-python@v7`, `actions/setup-node@v7`, `github/codeql-action@v4`, `actions/dependency-review-action@v5`); GitHub retires the Node 20 runtime the old majors used. `docs/REPOSITORY_SETTINGS.md` adds `lint` to the required checks for `main`.
+- Reshape `CHANGELOG.md` into one layout: `# Changelog`, then `## Unreleased`, then one `## X.Y.Z — title` section per release, newest first. Entry text is unchanged. The 0.5.0 section and an older "Local pilot audit hardening" block had been inserted between the `0.4.2` heading and its entries; 0.5.0 now comes before 0.4.2, and that block, written after 0.5.0 and never released, is now `### Local pilot audit hardening` under `## Unreleased`. Add `docs/RELEASING.md` (version rules, how a release is cut, tagged and published) and `tests/test_versioning.py`, which fails when a version heading is not a level-2 heading, versions do not descend, or the README title differs from the latest released version.
+- Add `docs/CONFIGURATION.md`: where settings live (`.infra-factory/config.json`; there is no `.env`), and a table of every environment variable the factory and console read: `INFRA_FACTORY_WORKTREES`, `FACTORY_API_URL`, the logins and proxy/CA settings forwarded to fresh reviewer profiles, and the model overrides strict routing removes. `tests/test_docs_env.py` fails when code starts reading a variable the table lacks (direct lookups in any form, plus the key sets `agent_bridge.py` and `cold_workspace.py` forward, now module constants), or the table lists one the code no longer names.
+- README: add Requirements and a Repository layout table that places every top-level module and folder in a group.
+- Ignore local and secret files: `.pytest_cache/`, `.superpowers/`, `.venv/`, `venv/`, `.env`, `.env.*`, `*.pem`, `*.key`, `.coverage` and `htmlcov/` (before, only `__pycache__/` and `*.pyc`). Add `.github/CODEOWNERS` with the maintainer as default reviewer; code-owner review is not required by the ruleset.
+- Lint the console: `npm run lint` (ESLint 9 with `eslint-config-next` 16.5.3, core-web-vitals and TypeScript rules, `control-plane/eslint.config.mjs`) now runs in the `console` CI job between typecheck and tests. Four React Compiler rules (`set-state-in-effect`, `purity`, `static-components`, `preserve-manual-memoization`) warn instead of failing, because they flag the console's established effect pattern and rewriting those effects needs UI tests first; every other rule is an error. Human Gate now declares its action state before the effect that resets it.
+- Add a `lint` CI job: ruff 0.17.8 with only syntax-error (E9) and pyflakes (F) rules (`ruff.toml`), so unused or undefined names fail the build; no style or formatting rules. Remove 33 unused imports and one unused variable (`factory.py` publish kept the `verify_candidate` call, which refuses a stale candidate, and dropped only the assignment). `factory.py` keeps `assert_committed_scope`, `run_agent`, `routing_evidence`, `guard_verification_inputs` and `sha_file` as marked re-exports, because tests call them as `factory.<name>`. ruff is a development tool; the factory still has no pip dependencies.
 - Add on-demand skills ([docs/ON_DEMAND_SKILLS.md](docs/ON_DEMAND_SKILLS.md)). `skill_inventory.manifest()` reads the full SKILL.md frontmatter (`name`, `description`, `license`, `compatibility`, `mcps`, `disable-model-invocation`; `allowed-tools`/`metadata` tolerated). New config keys `on_demand_skills` and `skill_mcps` (checked when the config loads), and `configure.py --on-demand-skill`. Builders get `Skill` and `SkillTool` from `skill_mcp.py`. A skill's declared MCP tools are refused until that skill is invoked. Invoked skills are recorded (`skills_invoked`) and pinned into the ticket's later prompts. Routing evidence gains `skill_server` and `tool_grants.skill_tools`.
 - Add coordinator fan-out ([docs/COORDINATOR.md](docs/COORDINATOR.md#agent-tool-and-parallel-workers)): `coordinator.run_parallel` / `factory.py fan-out` runs isolated, read-only workers in parallel. `coordinator_mcp.py` gives a coordinator session the `Agent` tool, and `factory.py coordinator` writes its MCP config and system segment. Recursion is bounded by `coordinator.max_depth` through `FACTORY_AGENT_DEPTH`. New optional config key `coordinator`.
 - Fence the cold test evidence and the changed-file list as data in reviewer and risk prompts. The reviewer prompt's `COLD_TEST_EVIDENCE` and the risk prompt's `CHANGED_FILES` now sit in nonce-fenced blocks with those labels, each announced by a sentence ("The cold test evidence is in the COLD_TEST_EVIDENCE data block below.", "The changed paths are in the CHANGED_FILES data block below."); before, they followed a bare heading line, so a builder-influenced test log or file name could pose as prompt text after them. Add `fence.unfence(label, text)`, which returns a top-level block's text and never a block forged inside another one. A custom reviewer or risk command that parsed the text after the `COLD_TEST_EVIDENCE` or `CHANGED_FILES` line must read the fenced block instead; the test fixtures and the sample app's scripted agent do.
@@ -64,9 +74,7 @@
 - Add the MIT licence and Linux/macOS/Windows CI for Python 3.10 and 3.14.
 - Breaking: count-only evidence and policies without negative controls require migration; see docs/NAMED_EVIDENCE.md.
 
-# 0.4.2 — durable ticket controls and skill navigation
-
-## Unreleased — Local pilot audit hardening
+### Local pilot audit hardening
 
 - Add builder context-window management: typed prompt items under a token budget, Snip, MicroCompact, Context Collapse and AutoCompact layers, non-destructive `compact_boundary` ledger events, verbatim skill re-injection, a compactor circuit breaker (`context reset-breaker`), and one reactive retry on prompt-too-long. Add `context show [--expand N]`, a `context` field on `/api/ticket`, optional `context` config and `commands.compactor`. See `docs/CONTEXT_WINDOW.md`.
 - Auto-protect repository paths referenced by checks/verification argv, including base-only deleted inputs.
@@ -75,7 +83,6 @@
 - Reject malformed GitHub API shapes with controlled errors before repair allocation.
 - Accept legacy pinned Claude model IDs, allowlist ledger update columns, and display the configured attempt budget.
 - Keep AUDIT.md production blockers explicit; native macOS/Windows pilots and external trust infrastructure remain outstanding.
-
 
 ## 0.5.0 — Candidate assurance and live operations
 
@@ -86,6 +93,7 @@
 - Configure specialist/risk routes for either Claude or Codex through the existing fresh-profile bridge.
 - Revalidate raw review/risk/routing artifacts at publication; preserve legacy configurations.
 
+## 0.4.2 — durable ticket controls and skill navigation
 
 - Add a table of contents matching all eight headings in the shared skill.
 - Adapt Machinist's durable private holds with version-checked hold/release,
@@ -95,7 +103,7 @@
 - Keep status and hold management usable when execution configuration is broken.
 - Record the source comparison, upgrade limits and behavioral tests.
 
-# 0.4.1 — Matt Pocock and Superpowers integration
+## 0.4.1 — Matt Pocock and Superpowers integration
 
 - Add a selected installed-skill inventory with availability, invocation flags,
   and hashes of skill directories and bundled references.
@@ -108,7 +116,7 @@
 - Document task-specific use of Matt and Superpowers alongside EGM, without
   competing design loops or recursive agent allocation.
 
-# 0.4.0 — EGM integration candidate
+## 0.4.0 — EGM integration candidate
 
 - Add official EGM workflow instructions and matching Claude/Codex skill entries.
 - Add `egm.py` to bind approved designs, five review-stage reports and ticket scope.
@@ -120,8 +128,6 @@
   preserve served-model verification limits in controller evidence.
 - Add regression and real-Git handoff tests. No paid model run, GitHub publication,
   merge, deployment or external plugin installation performed in this audit.
-
-# Changelog
 
 ## 0.3.4 — model/effort routing and attempt history (11 November 2026)
 

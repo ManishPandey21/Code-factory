@@ -10,6 +10,7 @@ then follow [Getting started](../GETTING_STARTED.md). Everything below is refere
 | [Getting started](../GETTING_STARTED.md) | Setting up a project: install → configure → first ticket → publish. |
 | [Ticket schema](TICKET_SCHEMA.md) | Writing or validating a ticket JSON file. |
 | [Repository settings](REPOSITORY_SETTINGS.md) | Applying branch protection to `main`, the required CI checks and the security settings (owner). |
+| [Releasing](RELEASING.md) | Version numbers, the CHANGELOG layout and how a release is cut and tagged. |
 | [Contributing](../CONTRIBUTING.md) | Set-up, what a change must include, the checks to run, and how pull requests are reviewed. |
 | [Security policy](../SECURITY.md) | Supported versions, how to report a vulnerability privately, what is in scope. |
 | [Code of conduct](../CODE_OF_CONDUCT.md) | Contributor Covenant 2.1 and how to report a conduct problem. |
@@ -27,6 +28,7 @@ then follow [Getting started](../GETTING_STARTED.md). Everything below is refere
 
 | Page | Read it when |
 |---|---|
+| [Configuration](CONFIGURATION.md) | Where settings live, and every environment variable the factory and console read. |
 | [Hardening setup](HARDENING_SETUP.md) | Writing the mandatory verification policy; migrating from v0.2. |
 | [Named evidence](NAMED_EVIDENCE.md) | Configuring named test reports and negative controls. |
 | [Assurance and operations](ASSURANCE_OPERATIONS.md) | Specialist reviews, risk and human-review gates, repairs, the live dashboard. |
@@ -51,6 +53,7 @@ then follow [Getting started](../GETTING_STARTED.md). Everything below is refere
 | Page | Topic |
 |---|---|
 | [Audit](AUDIT.md) | Production release blockers. Read before any unattended use. |
+| [Audit of 22 Dec 2026](AUDIT_2026_12_22.md) | The repository-health audit: what was valid, what was fixed, and what was not adopted, and why. |
 | [Audit of 20 Dec 2026](AUDIT_2026_12_20.md) | The 15 findings of that audit, their validated verdicts, fixes and tests. |
 | [Audit v0.4.0](AUDIT_V040.md), [Reference audit](REFERENCE_AUDIT.md) | Earlier audits. |
 | [ARTEX review](ARTEX_REVIEW.md), [Machinist review](MACHINIST_REVIEW.md) | Comparisons that shaped autopilot and ticket controls. |

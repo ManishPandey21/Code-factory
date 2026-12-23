@@ -27,13 +27,14 @@ class ColdWorkspaceError(RuntimeError):
     """A fresh, pinned verification checkout could not be established."""
 
 
+# The only host variables a cold check inherits. In particular, omit GIT_*, token/API
+# variables, SSH_AUTH_SOCK, PYTHONPATH, npm config and inherited provider/session state.
+# PATH is a trusted host input; operators must not populate it from candidate-controlled locations.
+MINIMAL_ENV_KEYS = ("PATH", "SystemRoot", "SYSTEMROOT", "WINDIR", "COMSPEC", "ComSpec", "PATHEXT")
+
+
 def _minimal_env():
-    # In particular, omit GIT_*, token/API variables, SSH_AUTH_SOCK, PYTHONPATH,
-    # npm config and inherited provider/session state. PATH is a trusted host
-    # input; operators must not populate it from candidate-controlled locations.
-    allowed = ("PATH", "SystemRoot", "SYSTEMROOT", "WINDIR", "COMSPEC",
-               "ComSpec", "PATHEXT")
-    env = {key: os.environ[key] for key in allowed if key in os.environ}
+    env = {key: os.environ[key] for key in MINIMAL_ENV_KEYS if key in os.environ}
     env.setdefault("PATH", os.defpath)
     env.update({"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "PYTHONUTF8": "1"})
     return env
