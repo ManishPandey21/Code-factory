@@ -141,7 +141,7 @@ The factory is a set of standard-library modules at the top level, run as
 | Entry points | `factory.py` (the CLI), `configure.py` (writes `.infra-factory/config.json`), `autopilot.py` (the supervised loop) |
 | Agents and prompts | `agent_bridge.py` (runs Claude/Codex with strict routing), `dispatch.py`, `instructions.py`, `context_window.py`, `fence.py`, `handoff.py`, `agent_skills.py`, `skill_inventory.py`, `usage_trace.py` |
 | Checks, evidence and gates | `evidence.py`, `cold_workspace.py`, `check_paths.py`, `path_safety.py`, `test_report.py`, `verification_policy.py`, `review_policy.py`, `approval_policy.py`, `repair.py`, `runtime_requirements.py` |
-| Ledger and records | `records.py`, `ledger_chain.py`, `ledger_view.py` (the `dashboard` API), `control_plane_api.py`, `ticket_controls.py`, `knowledge.py` |
+| Ledger and records | `records.py`, `ticket_states.py` (the allowed state transitions), `ledger_chain.py`, `ledger_view.py` (the `dashboard` API), `control_plane_api.py`, `ticket_controls.py`, `knowledge.py` |
 | Planning and intake | `planner.py`, `goals.py`, `issue_intake.py`, `egm.py` |
 | Project memory | `project_memory.py`, `memory_mcp.py` |
 | Shared runtime | `runtime.py` (configuration, Git boundaries, process lifecycle) |

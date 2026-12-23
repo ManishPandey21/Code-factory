@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import review_policy
+import ticket_states
 from runtime_requirements import require_git_version
 from ticket_controls import control, require_unheld, change_control
 from skill_inventory import helper_prompt
@@ -478,6 +479,7 @@ def reconcile_ancestry(con, repo: Path, base: str, rows: list, execute: bool) ->
             previous, row['state'] = row['state'], 'MERGED'
             changes.append({'ticket': row['id'], 'from': previous, 'to': 'MERGED', 'previous': previous})
             if execute:
+                ticket_states.check(row['id'], previous, 'MERGED')
                 con.execute('UPDATE tickets SET state=?,updated=? WHERE id=?', ('MERGED', time.time(), row['id']))
                 record(con, row['id'], 'MERGED', {'action': 'ancestry', 'base': base, 'previous': previous})
                 assets_merged(con, repo, row)
@@ -488,6 +490,7 @@ def reconcile_ancestry(con, repo: Path, base: str, rows: list, execute: bool) ->
             changes.append({'ticket': row['id'], 'from': 'MERGED', 'to': restored, 'previous': previous})
             if not execute:
                 continue
+            ticket_states.check(row['id'], 'MERGED', restored)
             details = {'action': 'ancestry', 'base': base, 'from': 'MERGED'}
             if previous is None:
                 # Review, checks and head stay as they were; only the error says why it stopped.
@@ -737,6 +740,7 @@ def dispatch_command(args, repo, home):
                 target.unlink()
             with lock(home), connect(home) as con:
                 initialize_db(home)
+                ticket_states.check(args.ticket, row['state'], 'BLOCKED')
                 con.execute("UPDATE tickets SET state='BLOCKED', error=?, updated=? WHERE id=? AND state IN ('RUNNING','REVIEWING')", ('Recovered stale task; inspect retained worktree and logs manually. No process was killed.', time.time(), args.ticket))
                 record(con, args.ticket, 'BLOCKED', {'action': 'recover', 'from': row['state']})
         print('Recovered to BLOCKED; retained files and processes were not altered.')
@@ -808,6 +812,7 @@ def dispatch_command(args, repo, home):
                     raise FactoryError('Only BLOCKED tickets may be explicitly retried')
                 if row['attempts'] >= attempt_limit(c):
                     raise FactoryError('Maximum attempt budget reached; a replacement inherits this history')
+                ticket_states.check(args.ticket, row['state'], 'PENDING')
                 con.execute("UPDATE tickets SET state='PENDING',updated=? WHERE id=?", (time.time(), args.ticket))
                 record(con, args.ticket, 'PENDING', {'action': 'retry', 'attempts_used': row['attempts']})
             print(json.dumps({'id': args.ticket, 'state': 'PENDING', 'attempts_used': row['attempts'], 'maximum_attempts': attempt_limit(c)}))
@@ -905,8 +910,10 @@ def dispatch_command(args, repo, home):
 
 
 if __name__ == '__main__':
-    for _signal in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(_signal, interrupt)
+    # SIGBREAK is how the autopilot asks a Windows child to stop at the run deadline.
+    for _signal in (signal.SIGINT, signal.SIGTERM, getattr(signal, 'SIGBREAK', None)):
+        if _signal is not None:
+            signal.signal(_signal, interrupt)
     try:
         sys.exit(main())
     except KeyboardInterrupt:

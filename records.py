@@ -8,6 +8,7 @@ import sqlite3
 import time
 from ledger_chain import SCHEMA as CHAIN_SCHEMA, seal
 from ticket_controls import require_unheld
+import ticket_states
 from verification_policy import validate_spec
 
 from runtime import COMPLEXITIES, FactoryError, MAX_ATTEMPTS, attempt_limit, config_hash, protected
@@ -169,6 +170,9 @@ def update(home, ticket_id, state, repair_request=None, details=None, guard=None
     with connect(home) as con:
         if guard is not None:
             guard(con)
+        current = con.execute('SELECT state FROM tickets WHERE id=?', (ticket_id,)).fetchone()
+        if current is not None:
+            ticket_states.check(ticket_id, current['state'], state)
         if repair_request is not None:
             con.execute('''CREATE TABLE IF NOT EXISTS repair_requests (
                 ticket_id TEXT NOT NULL, head TEXT NOT NULL, receipt TEXT NOT NULL,
@@ -246,6 +250,8 @@ def add_ticket(con, c, t, idempotent=False, reservation=None, override=None, lim
         details['override'] = {'reviewer': override['reviewer'], 'note': override['note']}
     record(con, t['id'], 'PENDING', details)
     for old in t.get('supersedes', []):
+        ticket_states.check(old, con.execute('SELECT state FROM tickets WHERE id=?', (old,)).fetchone()['state'],
+                            'REJECTED')
         con.execute("UPDATE tickets SET state='REJECTED',error=?,updated=? WHERE id=?",
                     ('Superseded by ' + t['id'] + '; history kept', time.time(), old))
         record(con, old, 'REJECTED', {'action': 'superseded', 'by': t['id']})
