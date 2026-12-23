@@ -6,21 +6,58 @@ import subprocess
 import time
 
 
-# Routine, mechanical categories. A finding is auto-repairable only if it matches
-# a mechanical phrase of an enabled category and no HUMAN_REQUIRED pattern. Tool
-# names and rule codes may accompany a phrase but never qualify a finding on their
-# own: a finding can name a tool or code and still be about behaviour. Patterns
-# are matched case-insensitively against the finding's text, never interpreted otherwise.
+# Routine, mechanical categories. A finding is auto-repairable only if its whole
+# text is one mechanical form of an enabled category (see mechanical_template) and
+# no HUMAN_REQUIRED pattern matches. Containing a phrase is not enough: any further
+# prose may say what the code does, and no word list can enumerate that.
 AUTO_CATEGORIES = {
     'lint': (r'\bunused (?:variable|argument|parameter|local)\b', r'\bline too long\b'),
     'imports': (r'\bunused imports?\b', r'\bunsorted imports?\b', r'\bimport (?:order|ordering|sorting)\b'),
-    'test_naming': (r'\brename (?:the )?test\b',
+    'test_naming': (r'\brename (?:the )?test\b(?: [\w.]*test[\w.]*)?(?: to test_\w+)?',
                     r"\btest (?:function |file )?name (?:does not|doesn't) (?:follow|match) "
                     r'(?:the )?(?:(?:test_|naming) )?convention\b'),
-    'formatting': (r'\bwould reformat\b', r'\btrailing whitespace\b', r'\bnewline at end of file\b',
+    'formatting': (r'\bwould reformat\b', r'\btrailing whitespace\b', r'\b(?:(?:missing|no) )?newline at end of file\b',
                    r'\bindentation \(expected \d+ spaces?\)', r'\binconsistent indentation\b',
                    r'\bmixed tabs and spaces\b'),
 }
+# The parts allowed around a mechanical phrase. None of them can hold a clause.
+_PATH = r'(?=[\w./-]*(?:/|\.[a-z]))[\w./-]+'
+_END = r'(?::\s*|\s+)'
+_PREFIX = (rf'(?:{_PATH}(?: line \d+|:\d+(?::\d+)?)?{_END})?'
+           r'(?:(?:ruff|flake8|pylint|eslint|stylelint|isort|black|prettier|gofmt|rustfmt|clang-format|clippy|'
+           rf'golangci-lint){_END})?'
+           rf'(?:(?-i:[A-Z]+\d+){_END})?')
+_QUOTED = r'''[`'"][\w./-]+[`'"]'''
+_WHERE = rf'(?: in {_PATH}| on line \d+)'
+_MEASUREMENT = (r'(?: (?=\([^()]{0,40}\))\((?:[\d\s<>=,./:+-]|'
+                r'\b(?:spaces?|tabs?|chars?|columns?|expected|got|found)\b)*\))?')
+
+
+def mechanical_template(phrase):
+    # Only the "unused ..." phrases take a bare name; elsewhere one loose word
+    # could be a verb ("trailing whitespace corrupts").
+    names = [_PATH, _QUOTED] + ([r'[\w.]+'] if phrase.startswith(r'\bunused') else [])
+    return rf'{_PREFIX}{phrase}(?::? (?:{"|".join(names)}))?{_WHERE}?{_MEASUREMENT}'
+
+
+def mechanical_message(finding):
+    # The prose to hold to a template: a string finding, or a dict's message. Any
+    # other string in the dict must be a path or a single token, never prose.
+    if isinstance(finding, str):
+        message = finding
+    elif isinstance(finding, dict) and isinstance(finding.get('message'), str):
+        for key, value in finding.items():
+            if key == 'message' or type(value) is int or value is None:
+                continue
+            if (key not in ('file', 'path', 'line', 'column', 'rule', 'code', 'tool', 'severity') or
+                    not isinstance(value, str) or not re.fullmatch(r'[\w./:-]*', value)):
+                return ''
+        message = finding['message']
+    else:
+        return ''
+    return message.strip().removesuffix('.').rstrip()
+
+
 # Any of these sends the whole review to a human, whatever else matches.
 HUMAN_REQUIRED = (
     r'\bsecur', r'\bvulnerab', r'\binject', r'\bxss\b', r'\bcsrf\b', r'\bssrf\b', r'\bauth', r'\bsecret',
@@ -113,10 +150,11 @@ def classify(auto, review, ticket):
             return human('finding text is empty or too long to classify')
         if any(re.search(p, text, re.IGNORECASE) for p in HUMAN_REQUIRED):
             return human('a finding needs human judgement')
+        message = mechanical_message(finding)
         hits = [name for name in auto['categories']
-                if any(re.search(p, text, re.IGNORECASE) for p in AUTO_CATEGORIES[name])]
+                if any(re.fullmatch(mechanical_template(p), message, re.IGNORECASE) for p in AUTO_CATEGORIES[name])]
         if not hits:
-            return human('a finding matches no enabled routine category')
+            return human('a finding is not a recognised mechanical form of an enabled category')
         matched.update(hits)
     return {'auto': True, 'reason': 'every finding is routine', 'categories': sorted(matched)}
 

@@ -29,7 +29,7 @@ class AutoClassifierTests(unittest.TestCase):
                 ('trailing whitespace on line 3', ['formatting']),
                 ('black would reformat app.py', ['formatting']),
                 ('missing newline at end of file', ['formatting']),
-                ('rename test to test_parses_header (test name does not match convention)', ['test_naming'])):
+                ('rename test to test_parses_header', ['test_naming'])):
             with self.subTest(text=text):
                 decision = self.decide(text)
                 self.assertIs(decision['auto'], True, decision)
@@ -55,7 +55,17 @@ class AutoClassifierTests(unittest.TestCase):
                      'ruff config ignores F821 so undefined names pass',
                      'D200 docstring says it returns a list but it returns None',
                      'the C100 sensor reading is dropped',
-                     'isort moved the plugin import after registration so plugins never load'):
+                     'isort moved the plugin import after registration so plugins never load',
+                     'unused variable: is_admin check is computed but not enforced',
+                     'indentation (expected 4 spaces) moves the return out of the loop',
+                     'line too long; also logs the request body',
+                     'trailing whitespace and the header is skipped',
+                     'unused import os means deletions are not logged',
+                     'rename test to hide that the parser is not covered',
+                     'would reformat the config value from 0755 to 755',
+                     'trailing whitespace corrupts',
+                     'keep unused import os',
+                     'line too long (drops rows)'):
             with self.subTest(text=text):
                 self.assert_human(self.decide(text))
 
@@ -71,6 +81,24 @@ class AutoClassifierTests(unittest.TestCase):
                      'test name does not follow the test_ convention'):
             with self.subTest(text=text):
                 self.assertIs(self.decide(text)['auto'], True)
+
+    def test_templated_forms_are_automatic(self):
+        for finding in ('app.py:3: trailing whitespace.', 'src/a.py line 3: E501 line too long (101 > 100 chars)',
+                        'src/a.py:3:80: flake8: E501: line too long', 'unused import `os.path` in src/a.py',
+                        'rename the test testParse to test_parse',
+                        {'file': 'a.py', 'line': 3, 'message': 'unused import os', 'severity': 'low'}):
+            with self.subTest(finding=finding):
+                decision = self.decide(finding)
+                self.assertIs(decision['auto'], True, decision)
+
+    def test_anything_outside_the_template_needs_a_person(self):
+        for finding in ('ruff f401: unused import os', ['unused import os'], {'file': 'a.py'},
+                        {'message': 'unused import os', 'detail': 'the audit trail is lost'},
+                        {'message': 'unused import os', 'file': 'a.py so deletions are not logged'}):
+            with self.subTest(finding=finding):
+                decision = self.decide(finding)
+                self.assert_human(decision)
+                self.assertIn('not a recognised mechanical form', decision['reason'])
 
     def test_any_judgement_word_requires_human(self):
         for text in ('unused import; also SQL injection in query()',
