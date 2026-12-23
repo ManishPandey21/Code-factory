@@ -125,6 +125,38 @@ class PlanTests(unittest.TestCase):
         self.assertNotIn('routine findings remained', esc['A'])
         self.assertEqual(inbox([t], esc)[0]['command'], command)
 
+    def test_malformed_review_structure_escalates_instead_of_raising(self):
+        routine = 'ruff F401: unused import os'
+        good = {'verdict': 'CHANGES_REQUIRED', 'findings': [routine]}
+        for name, review in (
+                ('risk string', {'verdict': 'CHANGES_REQUIRED', 'lenses': {'spec': good}, 'risk': 'high'}),
+                ('lens string', {'verdict': 'CHANGES_REQUIRED', 'lenses': {'spec': good, 'standards': 'bad'}}),
+                ('lens list', {'verdict': 'CHANGES_REQUIRED', 'lenses': {'spec': good, 'standards': [routine]}}),
+                ('lenses list', {'verdict': 'CHANGES_REQUIRED', 'lenses': [good]})):
+            with self.subTest(name):
+                t = ticket('A', 'BLOCKED', error='review', head_sha='c' * 40, review_json=review,
+                           ticket={'role': 'backend'})
+                ok = ticket('B', 'BLOCKED', error='review', head_sha='b' * 40, ticket={'role': 'backend'},
+                            review_json={'verdict': 'CHANGES_REQUIRED', 'lenses': {'spec': good}})
+                actions, esc = self.plan([t, ok], can_repair=True, auto_policy=AUTO)
+                planned = sorted((a['action'], a['ticket']) for a in actions)
+                if name == 'lenses list':
+                    # No findings can be read: an ordinary failure, retried once like an INCONCLUSIVE-only review.
+                    self.assertEqual(planned, [('repair', 'B'), ('retry', 'A')])
+                    self.assertNotIn('A', esc)
+                else:
+                    self.assertEqual(planned, [('repair', 'B')])
+                    self.assertIn('need a person', esc['A'])
+                    self.assertIn('malformed', esc['A'])
+                inbox([t, ok], esc)
+
+    def test_repaired_candidate_wording_names_the_kind_of_repair(self):
+        auto = ticket('A', 'READY', head_sha='e' * 40, repaired=True, auto_repaired=True)
+        manual = ticket('B', 'READY', head_sha='f' * 40, repaired=True, auto_repaired=False)
+        items = {i['ticket']: i for i in inbox([auto, manual], {})}
+        self.assertEqual(items['A']['detail'], 'produced by an automatic repair; verified candidate ' + 'e' * 40)
+        self.assertEqual(items['B']['detail'], 'produced by a repair; verified candidate ' + 'f' * 40)
+
     def test_without_repair_policy_findings_name_retry(self):
         review = {'verdict': 'CHANGES_REQUIRED', 'lenses': {'spec': {'verdict': 'CHANGES_REQUIRED', 'findings': ['missing test']}}}
         t = ticket('A', 'BLOCKED', error='review', head_sha='c' * 40, review_json=review, ticket={'role': 'backend'})

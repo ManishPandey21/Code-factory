@@ -29,8 +29,11 @@ def review_findings(ticket):
     review = ticket.get('review_json')
     if not isinstance(review, dict) or review.get('verdict') != 'CHANGES_REQUIRED':
         return None
+    lenses = review.get('lenses') or {}
+    if not isinstance(lenses, dict):
+        return None
     findings = [{'lens': name, 'findings': lens.get('findings')}
-                for name, lens in sorted((review.get('lenses') or {}).items())
+                for name, lens in sorted(lenses.items())
                 if isinstance(lens, dict) and lens.get('verdict') == 'CHANGES_REQUIRED' and lens.get('findings')]
     return findings or None
 
@@ -381,7 +384,8 @@ def inbox(tickets, escalations, waiting=None, notes=None, planning=(), context=(
                               'detail': t['pr_url'], 'command': 'merge through your normal protected review'}))
         elif state == 'READY' and t.get('repaired'):
             items.append((2, {'ticket': tid, 'state': state, 'need': 'review repaired candidate, then publish',
-                              'detail': 'produced by an automatic repair; verified candidate ' + str(t.get('head_sha')),
+                              'detail': ('produced by an automatic repair' if t.get('auto_repaired') else
+                                         'produced by a repair') + '; verified candidate ' + str(t.get('head_sha')),
                               'command': f'factory.py publish --ticket {tid} --execute'}))
         elif state == 'READY':
             items.append((2, {'ticket': tid, 'state': state, 'need': 'publish or merge',

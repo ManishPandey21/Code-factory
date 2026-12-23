@@ -74,6 +74,25 @@ HUMAN_REQUIRED = (
     # "does not follow/match the convention" is the mechanical test-naming phrase.
     r"\b(?:does not|doesn't)\b(?! (?:follow|match) (?:the )?(?:(?:test_|naming) )?convention\b)",
 )
+
+
+def identifier_words(text):
+    r'''The text with identifiers and paths split into words, for the HUMAN_REQUIRED search only.
+
+    `\b` treats `_` as a word character and a camelCase name is one token, so
+    `user_password`, `isAuthenticated` or `api/user_permissions.py` would hide a
+    judgement word. A run of `_`, `-`, `/` or `.` before a letter or digit becomes a
+    space (a trailing `test_` stays as written), and camelCase boundaries are split.
+    '''
+    text = re.sub(r'[_./-]+(?=[^\W_])', ' ', text)
+    text = re.sub(r'([A-Z]+)([A-Z][a-z])', r'\1 \2', text)
+    return re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', text)
+
+
+def needs_judgement(text):
+    return any(re.search(p, t, re.IGNORECASE) for t in (text, identifier_words(text)) for p in HUMAN_REQUIRED)
+
+
 AUTO_LENSES = frozenset({'standards', 'spec'})
 MAX_AUTO_FINDINGS = 20
 MAX_FINDING_TEXT = 1000
@@ -119,9 +138,13 @@ def classify(auto, review, ticket):
         return human('automatic repair is not configured')
     if ticket.get('role') == 'critical':
         return human('critical tickets always need a human')
+    if not isinstance(review, dict):
+        return human('the review record is malformed')
     if review.get('verdict') != 'CHANGES_REQUIRED':
         return human('review verdict is ' + str(review.get('verdict')))
     risk = review.get('risk')
+    if risk is not None and not isinstance(risk, dict):
+        return human('the review risk is malformed')
     if risk is not None:
         # The assessor's own request, not the project's human_review_levels: a
         # repaired candidate at such a level still waits at the human risk gate.
@@ -131,12 +154,19 @@ def classify(auto, review, ticket):
         if asks or risk.get('level') in ('high', 'critical'):
             return human('risk is high or the risk assessor asked for a human')
     findings = []
-    for name, result in review.get('lenses', {}).items():
+    lenses = review.get('lenses', {})
+    if not isinstance(lenses, dict):
+        return human('the review lenses are malformed')
+    for name, result in lenses.items():
+        if not isinstance(result, dict):
+            return human('lens ' + str(name) + ' result is malformed')
         if result.get('verdict') == 'INCONCLUSIVE':
             return human('lens ' + name + ' is inconclusive')
         if result.get('verdict') == 'CHANGES_REQUIRED':
             if name not in AUTO_LENSES:
                 return human('specialist lens ' + name + ' raised findings')
+            if not isinstance(result.get('findings') or [], list):
+                return human('lens ' + str(name) + ' findings are malformed')
             findings.extend(result.get('findings') or [])
     if not findings:
         return human('no recorded findings')
@@ -150,7 +180,7 @@ def classify(auto, review, ticket):
         text = finding_text(finding)
         if not text.strip() or len(text) > MAX_FINDING_TEXT:
             return human('finding text is empty or too long to classify')
-        if any(re.search(p, text, re.IGNORECASE) for p in HUMAN_REQUIRED):
+        if needs_judgement(text):
             return human('a finding needs human judgement')
         message = mechanical_message(finding)
         hits = [name for name in auto['categories']

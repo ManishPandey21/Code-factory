@@ -160,6 +160,7 @@ Refused:
 | `unused import os, which changes behaviour` | Added prose, and `behaviour` and `changes` are judgement words. |
 | `date formatting drops the timezone` | It mentions formatting but is not a mechanical form; it describes a behaviour. |
 | `line too long in auth/login.py` | `auth` is a judgement word, even inside a path. |
+| `unused variable csrf_token` | `csrf` and `token` are judgement words, even inside a name. |
 | `Please remove the unused import os` | A sentence around the phrase. This is deliberately strict. |
 
 ### When a person is required
@@ -179,7 +180,9 @@ Any one of these is enough:
 - a finding matches a judgement pattern (`HUMAN_REQUIRED`: security, auth, secrets,
   tokens, permissions, spec, acceptance, requirements, design, architecture, drift,
   migration, schema, behaviour, bugs, crashes, compatibility, coverage, missing
-  tests, negations, effect words and similar);
+  tests, negations, effect words and similar). The words are also looked for inside
+  names and paths: `_`, `-`, `/`, `.` and camelCase boundaries split them, so
+  `user_password`, `isAuthenticated` and `api/user_permissions.py` go to a person;
 - a finding is not a recognised mechanical form of an enabled category.
 
 This list governs repair. A blocked review with no CHANGES_REQUIRED findings (for
@@ -213,11 +216,12 @@ event record `mode: auto` and the categories. Three things differ:
 left BLOCKED with a recorded review is repaired until it passes, a repair is
 refused, the same findings remain (compared after removing hashes, paths and
 numbers) or the attempt budget is spent. Tickets blocked by earlier runs are not
-touched. Each time it stops on a still-blocked candidate it records an
-`auto_repair_skipped` event with the reason: the classifier's, or a guard such as a
-hold, an overlapping reserved path or an exhausted budget. `run`'s outcomes and exit
-code reflect the state after repairs. `run --execute --no-auto-repair` skips this
-step.
+touched. Each time it refuses a repair it records an `auto_repair_skipped` event
+with the reason: the classifier's, or a guard such as a hold, an overlapping
+reserved path, the same findings remaining or an exhausted budget. When a repaired
+candidate fails a check instead, the loop stops without that event; the ticket's
+error says why. `run`'s outcomes and exit code reflect the state after repairs.
+`run --execute --no-auto-repair` skips this step.
 
 [Autopilot](AUTOPILOT.md) passes `--no-auto-repair` and schedules each
 `repair --auto` as its own counted step. Unlike `run`, it also considers tickets

@@ -78,6 +78,50 @@ class AutoClassifierTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assert_human(self.decide(text))
 
+    def test_judgement_words_inside_identifiers_and_paths_need_a_person(self):
+        for text in ('line too long in api/user_permissions.py',
+                     'unused variable user_password', 'unused variable api_token',
+                     'unused variable access_token_secret', 'unused variable csrf_token',
+                     'unused variable require_csrf', 'unused variable is_authorized',
+                     'unused variable isAuthenticated', 'unused variable _password',
+                     'unused variable CSRFToken', 'unused import verify_token', 'unused import my_secrets',
+                     'trailing whitespace in src/user-permissions.md'):
+            with self.subTest(text=text):
+                decision = self.decide(text)
+                self.assert_human(decision)
+                self.assertEqual(decision['reason'], 'a finding needs human judgement')
+
+    def test_routine_identifiers_and_paths_stay_automatic(self):
+        for text in ('ruff F401: unused import os', 'app.py:3: E501 line too long (101 > 100)',
+                     'black would reformat app.py', 'trailing whitespace on line 3',
+                     'unused variable user_name', 'unused import `os.path` in src/my_module.py',
+                     'test name does not follow the test_ convention', 'rename the test testParse to test_parse'):
+            with self.subTest(text=text):
+                self.assertIs(self.decide(text)['auto'], True)
+
+    def test_malformed_review_structure_needs_a_person_without_raising(self):
+        routine = 'ruff F401: unused import os'
+        good = {'verdict': 'CHANGES_REQUIRED', 'findings': [routine]}
+        cases = {
+            'risk string': (review_of(routine, risk='high'), 'risk'),
+            'risk list': (review_of(routine, risk=['high']), 'risk'),
+            'lens string': ({'verdict': 'CHANGES_REQUIRED', 'lenses': {'standards': good, 'spec': 'CHANGES_REQUIRED'}},
+                            'lens spec'),
+            'lens list': ({'verdict': 'CHANGES_REQUIRED', 'lenses': {'spec': [routine]}}, 'lens spec'),
+            'lenses list': ({'verdict': 'CHANGES_REQUIRED', 'lenses': [good]}, 'lenses'),
+            'findings string': ({'verdict': 'CHANGES_REQUIRED',
+                                 'lenses': {'spec': {'verdict': 'CHANGES_REQUIRED', 'findings': routine}}}, 'findings'),
+            'findings dict': ({'verdict': 'CHANGES_REQUIRED',
+                               'lenses': {'spec': {'verdict': 'CHANGES_REQUIRED', 'findings': {routine: 1}}}}, 'findings'),
+            'review string': ('CHANGES_REQUIRED', 'review'),
+        }
+        for name, (review, field) in cases.items():
+            with self.subTest(name):
+                decision = repair.classify(AUTO, review, {'role': 'builder'})
+                self.assert_human(decision)
+                self.assertIn(field, decision['reason'])
+                self.assertIn('malformed', decision['reason'])
+
     def test_tool_names_and_codes_are_not_routine_on_their_own(self):
         for text in ('ruff', 'eslint no-undef in app.js', 'isort configuration', 'prettier config', 'E501', 'F401 in app.py',
                      'check the indentation', 'the test name is misleading'):
