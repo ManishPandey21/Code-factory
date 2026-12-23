@@ -1,16 +1,129 @@
 """Bounded explicit repairs using controller reviews or allowlisted GitHub CI."""
+import itertools
 import json
 import re
 import subprocess
 import time
 
 
+# Routine, mechanical categories. A finding is auto-repairable only if it matches
+# an enabled category and no HUMAN_REQUIRED pattern. Every pattern is anchored on
+# a tool name, a rule code or a mechanical phrase, so a behaviour finding that
+# merely says "format" or "whitespace" is not routine. Patterns are matched
+# case-insensitively against the finding's text, never interpreted otherwise.
+AUTO_CATEGORIES = {
+    'lint': (r'\b(?:ruff|flake8|pylint|eslint|stylelint|clippy|golangci-lint)\b', r'\b[EFWCDN]\d{3}\b',
+             r'\bunused variable\b', r'\bline too long\b'),
+    'imports': (r'\bisort\b', r'\bunused imports?\b', r'\bimport (?:order|ordering)\b'),
+    'test_naming': (r'\btest (?:function |file )?nam(?:e|es|ing)\b', r'\brename (?:the )?test\b'),
+    # "black" is also a colour, so it counts only next to a formatting word.
+    'formatting': (r'\b(?:prettier|gofmt|rustfmt|clang-format)\b',
+                   r'\bblack\b(?= (?:would )?(?:re)?format| --check)', r'\btrailing whitespace\b',
+                   r'\bnewline at end of file\b', r'\bindentation\b'),
+}
+# Any of these sends the whole review to a human, whatever else matches.
+HUMAN_REQUIRED = (
+    r'\bsecur', r'\bvulnerab', r'\binject', r'\bxss\b', r'\bcsrf\b', r'\bssrf\b', r'\bauth', r'\bsecret',
+    r'\bcredential', r'\bpassword', r'\btoken', r'\bpermission', r'\bprivilege', r'\bsanitiz', r'\bescap',
+    r'\bspec\b', r'\bspecification', r'\bacceptance', r'\brequirement', r'\barchitect', r'\bdesign',
+    r'\bdrift', r'\bmigration', r'\bschema', r'\bdata loss', r'\brace condition', r'\bdeadlock',
+    r'\bbehaviou?r', r'\bincorrect', r'\bwrong\b', r'\bbug\b', r'\bregression', r'\bcrash', r'\bbreak',
+    r'\bcompatib', r'\bmissing tests?\b', r'\bcoverage', r'\buntested',
+)
+AUTO_LENSES = frozenset({'standards', 'spec'})
+MAX_AUTO_FINDINGS = 20
+MAX_FINDING_TEXT = 1000
+MAX_FINDING_PARTS = 50
+
+
+def validate_auto(auto):
+    categories = auto.get('categories') if isinstance(auto, dict) and set(auto) == {'categories'} else None
+    if (not isinstance(categories, list) or not categories or
+            any(not isinstance(c, str) or c not in AUTO_CATEGORIES for c in categories) or
+            len(set(categories)) != len(categories)):
+        raise ValueError('repair_policy.auto requires a nonempty, duplicate-free categories list from: ' +
+                         ', '.join(sorted(AUTO_CATEGORIES)))
+
+
+def finding_parts(finding):
+    # Iterative, so reviewer-controlled nesting depth cannot exhaust the stack.
+    stack = [finding]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict):
+            stack.extend(reversed(list(value.values())))
+        elif isinstance(value, list):
+            stack.extend(reversed(value))
+
+
+def finding_text(finding):
+    # The string values of one finding, bounded; structure is never trusted.
+    return ' '.join(itertools.islice(finding_parts(finding), MAX_FINDING_PARTS))
+
+
+def classify(auto, review, ticket):
+    '''Decide deterministically whether a CHANGES_REQUIRED review may be repaired without a human.
+
+    Returns {'auto': bool, 'reason': str, 'categories': [...]}. Conservative by
+    construction: any doubt is a human decision.
+    '''
+    def human(reason):
+        return {'auto': False, 'reason': reason, 'categories': []}
+    if not auto:
+        return human('automatic repair is not configured')
+    if ticket.get('role') == 'critical':
+        return human('critical tickets always need a human')
+    if review.get('verdict') != 'CHANGES_REQUIRED':
+        return human('review verdict is ' + str(review.get('verdict')))
+    risk = review.get('risk')
+    if risk is not None:
+        # The assessor's own request, not the project's human_review_levels: a
+        # repaired candidate at such a level still waits at the human risk gate.
+        # The record's top-level requires_human includes those levels.
+        assessment = risk.get('assessment')
+        asks = (assessment if isinstance(assessment, dict) else risk).get('requires_human')
+        if asks or risk.get('level') in ('high', 'critical'):
+            return human('risk is high or the risk assessor asked for a human')
+    findings = []
+    for name, result in review.get('lenses', {}).items():
+        if result.get('verdict') == 'INCONCLUSIVE':
+            return human('lens ' + name + ' is inconclusive')
+        if result.get('verdict') == 'CHANGES_REQUIRED':
+            if name not in AUTO_LENSES:
+                return human('specialist lens ' + name + ' raised findings')
+            findings.extend(result.get('findings') or [])
+    if not findings:
+        return human('no recorded findings')
+    if len(findings) > MAX_AUTO_FINDINGS:
+        return human('too many findings for a narrow repair')
+    matched = set()
+    for finding in findings:
+        # Text that would be cut off cannot be checked for judgement words.
+        if len(list(itertools.islice(finding_parts(finding), MAX_FINDING_PARTS + 1))) > MAX_FINDING_PARTS:
+            return human('finding has too many parts to classify')
+        text = finding_text(finding)
+        if not text.strip() or len(text) > MAX_FINDING_TEXT:
+            return human('finding text is empty or too long to classify')
+        if any(re.search(p, text, re.IGNORECASE) for p in HUMAN_REQUIRED):
+            return human('a finding needs human judgement')
+        hits = [name for name in auto['categories']
+                if any(re.search(p, text, re.IGNORECASE) for p in AUTO_CATEGORIES[name])]
+        if not hits:
+            return human('a finding matches no enabled routine category')
+        matched.update(hits)
+    return {'auto': True, 'reason': 'every finding is routine', 'categories': sorted(matched)}
+
+
 def validate_policy(policy):
     if policy is None:
         return
-    if (not isinstance(policy, dict) or set(policy) - {'max_repairs', 'github'} or
+    if (not isinstance(policy, dict) or set(policy) - {'max_repairs', 'github', 'auto'} or
             type(policy.get('max_repairs')) is not int or not 1 <= policy['max_repairs'] <= 2):
         raise ValueError('repair_policy requires max_repairs between 1 and 2')
+    if 'auto' in policy:
+        validate_auto(policy['auto'])
     github = policy.get('github')
     if github is not None:
         if (not isinstance(github, dict) or set(github) != {'repository', 'workflow_ids'} or
