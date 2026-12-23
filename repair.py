@@ -7,19 +7,19 @@ import time
 
 
 # Routine, mechanical categories. A finding is auto-repairable only if it matches
-# an enabled category and no HUMAN_REQUIRED pattern. Every pattern is anchored on
-# a tool name, a rule code or a mechanical phrase, so a behaviour finding that
-# merely says "format" or "whitespace" is not routine. Patterns are matched
-# case-insensitively against the finding's text, never interpreted otherwise.
+# a mechanical phrase of an enabled category and no HUMAN_REQUIRED pattern. Tool
+# names and rule codes may accompany a phrase but never qualify a finding on their
+# own: a finding can name a tool or code and still be about behaviour. Patterns
+# are matched case-insensitively against the finding's text, never interpreted otherwise.
 AUTO_CATEGORIES = {
-    'lint': (r'\b(?:ruff|flake8|pylint|eslint|stylelint|clippy|golangci-lint)\b', r'\b[EFWCDN]\d{3}\b',
-             r'\bunused variable\b', r'\bline too long\b'),
-    'imports': (r'\bisort\b', r'\bunused imports?\b', r'\bimport (?:order|ordering)\b'),
-    'test_naming': (r'\btest (?:function |file )?nam(?:e|es|ing)\b', r'\brename (?:the )?test\b'),
-    # "black" is also a colour, so it counts only next to a formatting word.
-    'formatting': (r'\b(?:prettier|gofmt|rustfmt|clang-format)\b',
-                   r'\bblack\b(?= (?:would )?(?:re)?format| --check)', r'\btrailing whitespace\b',
-                   r'\bnewline at end of file\b', r'\bindentation\b'),
+    'lint': (r'\bunused (?:variable|argument|parameter|local)\b', r'\bline too long\b'),
+    'imports': (r'\bunused imports?\b', r'\bunsorted imports?\b', r'\bimport (?:order|ordering|sorting)\b'),
+    'test_naming': (r'\brename (?:the )?test\b',
+                    r"\btest (?:function |file )?name (?:does not|doesn't) (?:follow|match) "
+                    r'(?:the )?(?:(?:test_|naming) )?convention\b'),
+    'formatting': (r'\bwould reformat\b', r'\btrailing whitespace\b', r'\bnewline at end of file\b',
+                   r'\bindentation \(expected \d+ spaces?\)', r'\binconsistent indentation\b',
+                   r'\bmixed tabs and spaces\b'),
 }
 # Any of these sends the whole review to a human, whatever else matches.
 HUMAN_REQUIRED = (
@@ -29,6 +29,11 @@ HUMAN_REQUIRED = (
     r'\bdrift', r'\bmigration', r'\bschema', r'\bdata loss', r'\brace condition', r'\bdeadlock',
     r'\bbehaviou?r', r'\bincorrect', r'\bwrong\b', r'\bbug\b', r'\bregression', r'\bcrash', r'\bbreak',
     r'\bcompatib', r'\bmissing tests?\b', r'\bcoverage', r'\buntested',
+    # Negation and effect words: the finding describes what the code does.
+    r'\binstead\b', r'\bnever\b', r'\bchange[sd]\b', r'\bdisabled\b', r'\bignore[sd]?\b', r'\beval\b',
+    r'\breturns\b', r'\bnested\b', r'\bfail(?:s|ed)?\b', r'\boutputs?\b', r'\bresults?\b', r'\buser input\b',
+    # "does not follow/match the convention" is the mechanical test-naming phrase.
+    r"\b(?:does not|doesn't)\b(?! (?:follow|match) (?:the )?(?:(?:test_|naming) )?convention\b)",
 )
 AUTO_LENSES = frozenset({'standards', 'spec'})
 MAX_AUTO_FINDINGS = 20

@@ -24,7 +24,7 @@ class AutoClassifierTests(unittest.TestCase):
 
     def test_routine_categories_are_automatic(self):
         for text, categories in (
-                ('ruff F401: unused import os', ['imports', 'lint']),
+                ('ruff F401: unused import os', ['imports']),
                 ('flake8 E501 line too long (101 > 100)', ['lint']),
                 ('trailing whitespace on line 3', ['formatting']),
                 ('black would reformat app.py', ['formatting']),
@@ -46,6 +46,31 @@ class AutoClassifierTests(unittest.TestCase):
                      'the button text renders black on a black background'):
             with self.subTest(text=text):
                 self.assert_human(self.decide(text))
+
+    def test_reviewer_counterexamples_need_a_person(self):
+        for text in ('YAML indentation changes which key is nested',
+                     'the test name says it checks expiry but it never does',
+                     'eslint no-eval was disabled so user input reaches eval()',
+                     'API returns E404 instead of 200',
+                     'ruff config ignores F821 so undefined names pass',
+                     'D200 docstring says it returns a list but it returns None',
+                     'the C100 sensor reading is dropped',
+                     'isort moved the plugin import after registration so plugins never load'):
+            with self.subTest(text=text):
+                self.assert_human(self.decide(text))
+
+    def test_tool_names_and_codes_are_not_routine_on_their_own(self):
+        for text in ('ruff', 'eslint no-undef in app.js', 'isort configuration', 'prettier config', 'E501', 'F401 in app.py',
+                     'check the indentation', 'the test name is misleading'):
+            with self.subTest(text=text):
+                self.assert_human(self.decide(text))
+
+    def test_mechanical_forms_are_automatic(self):
+        for text in ('unsorted imports', 'eslint: unused variable x', 'indentation (expected 4 spaces)',
+                     'inconsistent indentation', 'mixed tabs and spaces',
+                     'test name does not follow the test_ convention'):
+            with self.subTest(text=text):
+                self.assertIs(self.decide(text)['auto'], True)
 
     def test_any_judgement_word_requires_human(self):
         for text in ('unused import; also SQL injection in query()',
