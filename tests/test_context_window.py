@@ -904,14 +904,22 @@ class AutoCompactTests(LedgerFixture):
             for _ in range(3):
                 records.record(con, 'T', 'RUNNING', {'action': 'autocompact_failed', 'error': 'x'})
             self.assertEqual([i[1]['ticket'] for i in cw.inbox_items(con, self.c)], ['T'])
-        for state in ('READY', 'MERGED', 'REJECTED'):
+        # Each terminal state is entered from a state that legally precedes it (ticket_states).
+        for before, state in (('REVIEWING', 'READY'), ('READY', 'MERGED'), ('PENDING', 'REJECTED')):
             with self.subTest(state=state):
+                self.set_state('T', before)
                 records.update(self.home, 'T', state)
                 with records.connect(self.home) as con:
                     self.assertEqual(cw.inbox_items(con, self.c), [])
+        self.set_state('T', 'RUNNING')
         records.update(self.home, 'T', 'BLOCKED')
         with records.connect(self.home) as con:
             self.assertEqual([i[1]['state'] for i in cw.inbox_items(con, self.c)], ['BLOCKED'])
+
+    def set_state(self, tid, state):
+        import records
+        with records.connect(self.home) as con:
+            con.execute('UPDATE tickets SET state=? WHERE id=?', (state, tid))
 
     def test_compactor_stopped_by_signal_records_no_failure(self):
         self.history(3)

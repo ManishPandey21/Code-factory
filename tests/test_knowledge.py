@@ -241,7 +241,7 @@ class KnowledgeUnit(unittest.TestCase):
         import autopilot
         self.assertIs(autopilot.fingerprint, knowledge.fingerprint)
         # Review findings are the input when present; else the error; else the outcome.
-        self.ticket('C', ['c.py'])
+        self.ticket('C', ['c.py'], state='REVIEWING')  # reviews finish from REVIEWING (ticket_states)
         review = {'verdict': 'CHANGES_REQUIRED', 'lenses': {
             'spec': {'verdict': 'CHANGES_REQUIRED', 'findings': [{'summary': 'missing test'}, 'plain finding']}}}
         records.update(self.home, 'C', 'AWAITING_HUMAN', review_json=json.dumps(review))
@@ -254,6 +254,7 @@ class KnowledgeUnit(unittest.TestCase):
         # Non-outcome states write nothing.
         records.update(self.home, 'C', 'READY', pr_url='https://example.invalid/pr/1')  # same outcome again: no row
         records.update(self.home, 'C', 'RUNNING', review_json=None, attempts=1)
+        records.update(self.home, 'C', 'REVIEWING')
         records.update(self.home, 'C', 'READY')
         with ledger(self.home) as con:
             outcomes = [(r[0], r[1]) for r in con.execute("SELECT outcome, attempt FROM exploration WHERE ticket_id='C' ORDER BY id")]
@@ -327,6 +328,8 @@ class KnowledgeUnit(unittest.TestCase):
         self.ticket('ELSEWHERE', ['pkgx/mod.py'])
         for tid in ('SAMEGOAL', 'PARENT', 'CHILD', 'ELSEWHERE', 'T'):
             records.update(self.home, tid, 'BLOCKED', error='failed ' + tid)
+        records.update(self.home, 'PARENT', 'RUNNING')  # a later attempt succeeds:
+        records.update(self.home, 'PARENT', 'REVIEWING')
         records.update(self.home, 'PARENT', 'READY')  # successes are not failed approaches
         records.update(self.home, 'PARENT', 'REJECTED', error='rejected PARENT')
         with records.connect(self.home) as con:
