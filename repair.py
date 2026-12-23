@@ -1,6 +1,7 @@
 """Bounded explicit repairs using controller reviews or allowlisted GitHub CI."""
 import itertools
 import json
+from pathlib import Path
 import re
 import subprocess
 import time
@@ -283,8 +284,11 @@ def github_findings(policy, run_id, head, fetch=api):
             'run_attempt': run['run_attempt'], 'workflow_id': run['workflow_id'], 'findings': jobs}, {'run': run, 'pages': pages}
 
 
-def repair_candidate(f, repo, home, c, args):
-    """Caller holds coordinator lock. One fresh attempt per explicit invocation."""
+def repair_candidate(f, repo, home, c, args, auto=False):
+    """Caller holds coordinator lock. One fresh attempt per invocation.
+
+    With auto=True the source must be a recorded review that classify() accepts.
+    """
     policy = c.get('repair_policy')
     validate_policy(policy)
     if policy is None:
@@ -325,18 +329,32 @@ def repair_candidate(f, repo, home, c, args):
             raise ValueError('No actionable recorded review findings')
         evidence = {'source': 'review', 'head': args.head, 'findings': findings,
                     'review_digest': f.config_hash(review)}
+        if auto:
+            decision = classify(policy.get('auto'), review, ticket)
+            if not decision['auto']:
+                raise ValueError('Not automatically repairable: ' + decision['reason'])
+            evidence.update(mode='auto', categories=decision['categories'])
+    elif auto:
+        raise ValueError('Automatic repair accepts only recorded review findings')
     else:
         if not policy.get('github'):
             raise ValueError('GitHub repair requires an explicit workflow allowlist')
         evidence, raw = github_findings(policy['github'], args.run_id, args.head)
     f.validate_policy(c, ticket)
     f.validate_handoff(repo, ticket, required=c.get('workflow') == 'egm')
-    for spec in [c['commands'][f.builder_key(c, ticket)], f.reviewer_spec_for(c, ticket, 'standards'),
+    builder = f.repair_builder_key(c, ticket, {'mode': 'auto'} if auto else None)
+    for spec in [c['commands'][builder], f.reviewer_spec_for(c, ticket, 'standards'),
                  f.reviewer_spec_for(c, ticket, 'spec')] + [c['commands'][r] for r in
                  f.review_policy.required_commands(c.get('review_policy', {}))]:
         f.command(spec, {})
+    # The automatic path can pick builder_routine, which run's preflight never checked for this
+    # ticket; refuse here, before the claim spends an attempt.
+    skill = Path(c['commands'][builder].get('primary_skill', ''))
+    if not skill.is_absolute() or not skill.is_file():
+        raise ValueError('Configure an existing absolute primary_skill path for ' + builder)
     print(json.dumps({'dry_run': not args.execute, 'ticket': args.ticket, 'candidate': args.head,
-                      'source': args.source, 'attempts_used': row['attempts'], 'findings': evidence['findings']}), flush=True)
+                      'source': args.source, 'automatic': auto, 'attempts_used': row['attempts'],
+                      'findings': evidence['findings']}), flush=True)
     if not args.execute:
         return 0
     # Recheck immediately before consuming a repair; fetching remote CI can take time.
@@ -347,6 +365,8 @@ def repair_candidate(f, repo, home, c, args):
     receipt.parent.mkdir(exist_ok=True)
     receipt.write_text(json.dumps({'evidence': evidence, 'github': raw}, indent=2), encoding='utf-8')
     request = {'head': args.head, 'source': args.source, 'receipt': str(receipt), 'sha256': f.sha_file(receipt)}
+    if auto:
+        request.update(mode='auto', categories=evidence['categories'])
     # Claim, event and attempt transition commit atomically inside execute_ticket.
     # A crash before that transition leaves no consumed candidate; after it the
     # existing RUNNING recovery path applies and the attempt remains counted.
