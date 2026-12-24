@@ -31,8 +31,6 @@ def change_control(con, ticket_id, expected_version, reason, release=False):
         raise ValueError('Hold version changed; read current status before changing the hold')
     if release and current['hold_reason'] is None:
         raise ValueError('Ticket is not held')
-    con.execute('''CREATE TABLE IF NOT EXISTS ticket_controls (
-        ticket_id TEXT PRIMARY KEY, reason TEXT, version INTEGER NOT NULL)''')
     updated = {'hold_reason': None if release else reason.strip(), 'hold_version': expected_version + 1}
     con.execute('''INSERT INTO ticket_controls(ticket_id,reason,version) VALUES(?,?,?)
         ON CONFLICT(ticket_id) DO UPDATE SET reason=excluded.reason,version=excluded.version''',

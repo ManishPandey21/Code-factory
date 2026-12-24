@@ -16,6 +16,7 @@ then follow [Getting started](../GETTING_STARTED.md). Everything below is refere
 | [Code of conduct](../CODE_OF_CONDUCT.md) | Contributor Covenant 2.1 and how to report a conduct problem. |
 | [Recovery commands and limits](RECOVERY.md) | A ticket is BLOCKED or stuck, the lock is stale, or you need to know where state lives. |
 | [Ledger verification](LEDGER.md) | Checking the hash-chained event ledger, pinning its head. |
+| [Ledger migrations](LEDGER_MIGRATIONS.md) | Upgrading the ledger schema, the refusals, backups and how to restore one. |
 | [Coordinator session](COORDINATOR.md) | Driving the factory from Claude Code or Codex Desktop; starting a project from scratch. |
 | [Agent flow](AGENT_FLOW.md) | Who does what: coordinator, planner, builders, checks, reviewers, gates and automatic repair, with a flowchart. |
 | [Autopilot](AUTOPILOT.md) | Running tickets unattended to a single inbox of human decisions; goals and the planner. |

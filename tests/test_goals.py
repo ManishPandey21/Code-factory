@@ -122,9 +122,12 @@ class GoalTests(unittest.TestCase):
         self.cli('ledger-verify')
 
     def make_old_ledger(self):
+        # A ledger from before goals, handoffs and versioned migrations (user_version 0).
         with self.db() as con:
             con.execute('DROP TABLE goals')
             con.execute('ALTER TABLE tickets DROP COLUMN handoff_json')
+            con.execute('DROP TABLE schema_migrations')
+            con.execute('PRAGMA user_version=0')
 
     def columns(self):
         return {r[1] for r in self.one('PRAGMA table_info(tickets)')}

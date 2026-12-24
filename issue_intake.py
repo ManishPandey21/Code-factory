@@ -92,9 +92,6 @@ def link_issue(con, ticket_id, snapshot):
     row = con.execute('SELECT state,pr_url FROM tickets WHERE id=?', (ticket_id,)).fetchone()
     if not row or row['state'] not in ('PENDING', 'BLOCKED', 'READY', 'AWAITING_HUMAN') or row['pr_url']:
         raise FactoryError('Link issues only to inactive, unpublished tickets')
-    con.execute('''CREATE TABLE IF NOT EXISTS issue_links (
-        ticket_id TEXT PRIMARY KEY, issue_url TEXT NOT NULL UNIQUE,
-        github_id INTEGER NOT NULL UNIQUE, snapshot TEXT NOT NULL)''')
     if con.execute('SELECT 1 FROM issue_links WHERE issue_url=? OR github_id=?',
                    (snapshot['url'], snapshot['github_id'])).fetchone():
         raise FactoryError('Issue is already linked to another ticket; reuse its existing ID')
