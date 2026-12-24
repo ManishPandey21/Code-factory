@@ -20,7 +20,14 @@ def memory_command(args, repo, home, c):
         raise FactoryError('memory add needs --file')
     try:
         if args.op == 'list':
-            print(json.dumps({'memories': pm.listing(home, args.status)}, indent=2))
+            memories = pm.listing(home, args.status)
+            redacted = [{'name': m.get('name'),
+                         'status': m.get('status'),
+                         'type': m.get('type'),
+                         'description': m.get('description'),
+                         'updated': m.get('updated'),
+                         'source': m.get('source')} for m in memories]
+            print(json.dumps({'memories': redacted}, indent=2))
             return 0
         if args.op == 'show':
             print(json.dumps(pm.show(repo, home, c, args.name, base), indent=2))
