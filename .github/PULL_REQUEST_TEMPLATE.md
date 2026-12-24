@@ -21,7 +21,7 @@ None.
 
 ## Checklist
 
-- [ ] `CHANGELOG.md` has a line under `# Unreleased`
+- [ ] `CHANGELOG.md` has a line under `## Unreleased`
 - [ ] Docs in `docs/` describe the new behavior
 - [ ] Untrusted text reaches prompts only through `fence.fenced(...)`
 - [ ] No secrets, tokens or personal data in code, fixtures or logs

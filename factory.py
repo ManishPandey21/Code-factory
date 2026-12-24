@@ -13,17 +13,23 @@ import subprocess
 import sys
 import time
 import review_policy
+import ticket_states
 from runtime_requirements import require_git_version
 from ticket_controls import control, require_unheld, change_control
 from skill_inventory import helper_prompt
 from egm import validate_handoff
 from verification_policy import validate_policy
 
-from runtime import ACTIVE, CLI_SLOTS, COMPLEXITIES, UNRECORDED_MERGE, FactoryError, GIT_LOCK, MAX_ATTEMPTS, STOP, TransientError, VERIFY_LOCK, alive, assert_committed_scope, attempt_limit, changed_entries, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, kill_tree, locations, lock, overlap, protected, require_clean_base, require_committed_config, reserved, run_agent, scoped, within
-from records import add_ticket, connect, inherited_attempts, initialize_db, record, refreshed, reject_dependency_cycle, update, validate_ticket
-from dispatch import builder_key, execute_ticket, reviewer_spec_for, routing_evidence, select_tickets, strict_routing
+from runtime import UNRECORDED_MERGE, FactoryError, TransientError, alive, attempt_limit, command, config, config_hash, default_config, diff_paths, dirty, git, interrupt, invoke, locations, lock, protected, require_clean_base, require_committed_config, within
+from records import add_ticket, connect, initialize_db, record, refreshed, update, validate_ticket
+from dispatch import builder_key, execute_ticket, reviewer_spec_for, select_tickets
 from knowledge import assets_merged, set_asset_status
-from evidence import MANIFESTS, TEST_DIRS, acceptance_items, candidate_currency, check_evidence_files, cold_checks, guard_verification_inputs, refuse_links, sha_file, toolchain_identity, validate_review_evidence, verification_sensitive, verify_candidate
+# Re-exported: tests and scripts reach these as factory.<name>, and repair.py as f.<name>
+# (tests/test_module_surface.py checks the repair.py names).
+from runtime import assert_committed_scope, overlap, reserved, run_agent  # noqa: F401
+from dispatch import repair_builder_key, routing_evidence  # noqa: F401
+from evidence import guard_verification_inputs, sha_file  # noqa: F401
+from evidence import candidate_currency, refuse_links, verify_candidate
 
 
 def publish(repo, home, c, ticket_id, execute):
@@ -38,7 +44,7 @@ def publish(repo, home, c, ticket_id, execute):
             raise FactoryError('Linked issue repository no longer matches origin')
     if not row or row['state'] != 'READY':
         raise FactoryError('Only READY tickets may be published')
-    review = verify_candidate(repo, c, row)
+    verify_candidate(repo, c, row)  # refuses a stale candidate
     checks = json.loads(row['checks_json'])
     head, base, branch = row['head_sha'], row['base_sha'], row['branch']
     work = Path(row['worktree'])
@@ -232,6 +238,9 @@ def main(argv=None):
             p.add_argument('--reason', required=True)
         if name in ('run', 'publish', 'repair', 'intake', 'link-issue', 'autopilot', 'policy-approve', 'reconcile'):
             p.add_argument('--execute', action='store_true')
+        if name == 'run':
+            p.add_argument('--no-auto-repair', action='store_true',
+                           help='do not repair routine findings after the run (see repair_policy.auto)')
         if name == 'autopilot':
             p.add_argument('--publish', action='store_true',
                            help='also publish verified READY candidates as draft PRs (never merges)')
@@ -253,6 +262,8 @@ def main(argv=None):
         if name == 'repair':
             p.add_argument('--source', choices=('review', 'github'), required=True)
             p.add_argument('--run-id', type=int)
+            p.add_argument('--auto', action='store_true',
+                           help='narrow repair of routine review findings only (needs repair_policy.auto)')
         if name == 'events':
             p.add_argument('--after', type=int, default=0)
             p.add_argument('--limit', type=int, default=100)
@@ -293,6 +304,13 @@ def main(argv=None):
     p.add_argument('--ticket', required=True)
     p.add_argument('--reviewer', help='reset-breaker: who resets it')
     p.add_argument('--expand', type=int, help='show: print the items boundary SEQUENCE replaced')
+    p = subs.add_parser('fan-out', help='run isolated read-only worker agents in parallel (RunParallel)')
+    p.add_argument('--repo', required=True)
+    p.add_argument('--tasks', required=True, type=Path,
+                   help='JSON list of {id, prompt, mode: research|review, description}')
+    p.add_argument('--limit', type=int, help='workers at once (default coordinator.max_workers)')
+    p = subs.add_parser('coordinator', help='write the coordinator session\'s Agent tool config and system segment')
+    p.add_argument('--repo', required=True)
     p = subs.add_parser('plan', help='preview or run the planner for one goal; proposals wait for a person')
     p.add_argument('--repo', required=True)
     p.add_argument('--goal', required=True)
@@ -302,6 +320,28 @@ def main(argv=None):
     repo, home = locations(args.repo)
     from usage_trace import traced
     return traced(home, args, lambda: dispatch_command(args, repo, home))
+
+
+def coordinator_command(repo, home, c):
+    """Write the coordinator session's MCP config (the Agent tool) and system segment; print how to start it."""
+    import coordinator
+    coordinator.validate_settings(c)
+    coordinator.worker_spec(c)
+    folder = home / 'coordinator'
+    folder.mkdir(parents=True, exist_ok=True)
+    server = Path(__file__).resolve().with_name('coordinator_mcp.py')
+    mcp = {'mcpServers': {'factory_coordinator': {'type': 'stdio', 'command': sys.executable,
+                                                  'args': [str(server), '--repo', str(repo)],
+                                                  'env': {coordinator.DEPTH_ENV: '0'}}}}
+    (folder / 'mcp.json').write_text(json.dumps(mcp, indent=2), encoding='utf-8')
+    (folder / 'system-segment.md').write_text(coordinator.coordinator_segment(c), encoding='utf-8')
+    print(json.dumps({'mcp_config': str(folder / 'mcp.json'), 'system_segment': str(folder / 'system-segment.md'),
+                      'start': f'claude --mcp-config "{folder / "mcp.json"}" --append-system-prompt '
+                               f'"$(cat "{folder / "system-segment.md"}")" '
+                               '--allowedTools mcp__factory_coordinator__Agent',
+                      'note': 'Agent calls can take minutes; set MCP_TOOL_TIMEOUT (ms) above your timeout_seconds.'},
+                     indent=2))
+    return 0
 
 
 def goal_command(args, home):
@@ -444,6 +484,7 @@ def reconcile_ancestry(con, repo: Path, base: str, rows: list, execute: bool) ->
             previous, row['state'] = row['state'], 'MERGED'
             changes.append({'ticket': row['id'], 'from': previous, 'to': 'MERGED', 'previous': previous})
             if execute:
+                ticket_states.check(row['id'], previous, 'MERGED')
                 con.execute('UPDATE tickets SET state=?,updated=? WHERE id=?', ('MERGED', time.time(), row['id']))
                 record(con, row['id'], 'MERGED', {'action': 'ancestry', 'base': base, 'previous': previous})
                 assets_merged(con, repo, row)
@@ -454,6 +495,7 @@ def reconcile_ancestry(con, repo: Path, base: str, rows: list, execute: bool) ->
             changes.append({'ticket': row['id'], 'from': 'MERGED', 'to': restored, 'previous': previous})
             if not execute:
                 continue
+            ticket_states.check(row['id'], 'MERGED', restored)
             details = {'action': 'ancestry', 'base': base, 'from': 'MERGED'}
             if previous is None:
                 # Review, checks and head stay as they were; only the error says why it stopped.
@@ -653,6 +695,17 @@ def dispatch_command(args, repo, home):
                              max_minutes=args.max_minutes).loop()
     if args.action == 'memory':
         return memory_command(args, repo, home, c)
+    if args.action == 'fan-out':
+        import coordinator
+        try:
+            tasks = json.loads(args.tasks.read_text(encoding='utf-8'))
+        except (OSError, ValueError) as exc:
+            raise FactoryError(f'cannot read --tasks: {exc}') from None
+        summary = coordinator.run_parallel(repo, home, c, tasks, limit=args.limit)
+        print(json.dumps(summary, indent=2))
+        return 0 if all(r['ok'] for r in summary['results']) else 1
+    if args.action == 'coordinator':
+        return coordinator_command(repo, home, c)
     if args.action == 'unlock':
         # A killed controller can leave coordinator.lock behind with no RUNNING ticket
         # (for example during add/retry/publish); recover cannot clear that case.
@@ -692,6 +745,7 @@ def dispatch_command(args, repo, home):
                 target.unlink()
             with lock(home), connect(home) as con:
                 initialize_db(home)
+                ticket_states.check(args.ticket, row['state'], 'BLOCKED')
                 con.execute("UPDATE tickets SET state='BLOCKED', error=?, updated=? WHERE id=? AND state IN ('RUNNING','REVIEWING')", ('Recovered stale task; inspect retained worktree and logs manually. No process was killed.', time.time(), args.ticket))
                 record(con, args.ticket, 'BLOCKED', {'action': 'recover', 'from': row['state']})
         print('Recovered to BLOCKED; retained files and processes were not altered.')
@@ -725,7 +779,7 @@ def dispatch_command(args, repo, home):
             from repair import repair_candidate
             if args.execute:
                 require_committed_config(repo, c)
-            return repair_candidate(sys.modules[__name__], repo, home, c, args)
+            return repair_candidate(sys.modules[__name__], repo, home, c, args, auto=args.auto)
         if args.action == 'reject':
             reason = args.reason.strip()
             if not reason:
@@ -763,6 +817,7 @@ def dispatch_command(args, repo, home):
                     raise FactoryError('Only BLOCKED tickets may be explicitly retried')
                 if row['attempts'] >= attempt_limit(c):
                     raise FactoryError('Maximum attempt budget reached; a replacement inherits this history')
+                ticket_states.check(args.ticket, row['state'], 'PENDING')
                 con.execute("UPDATE tickets SET state='PENDING',updated=? WHERE id=?", (time.time(), args.ticket))
                 record(con, args.ticket, 'PENDING', {'action': 'retry', 'attempts_used': row['attempts']})
             print(json.dumps({'id': args.ticket, 'state': 'PENDING', 'attempts_used': row['attempts'], 'maximum_attempts': attempt_limit(c)}))
@@ -853,6 +908,9 @@ def dispatch_command(args, repo, home):
             futures = [pool.submit(execute_ticket, repo, home, c, t, base) for t in selected]
             for future in futures:
                 future.result()
+        if not args.no_auto_repair:
+            from repair import auto_repairs
+            auto_repairs(sys.modules[__name__], repo, home, c, [t['id'] for t in selected])
         with connect(home) as con:
             outcomes = {t['id']: con.execute('SELECT state FROM tickets WHERE id=?', (t['id'],)).fetchone()['state'] for t in selected}
         print(json.dumps({'outcomes': outcomes}, indent=2))
@@ -860,8 +918,10 @@ def dispatch_command(args, repo, home):
 
 
 if __name__ == '__main__':
-    for _signal in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(_signal, interrupt)
+    # SIGBREAK is how the autopilot asks a Windows child to stop at the run deadline.
+    for _signal in (signal.SIGINT, signal.SIGTERM, getattr(signal, 'SIGBREAK', None)):
+        if _signal is not None:
+            signal.signal(_signal, interrupt)
     try:
         sys.exit(main())
     except KeyboardInterrupt:

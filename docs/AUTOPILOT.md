@@ -42,11 +42,15 @@ python factory.py inbox --repo /path/to/project                 # what needs a p
 4. **Publishes** READY candidates without a PR whose evidence is current (only with
    `--publish`; draft only). A stale candidate is never published or signed off by
    `policy-approve`; it is refreshed instead.
-5. **Repairs** a BLOCKED candidate whose recorded review says `CHANGES_REQUIRED`,
-   when `repair_policy` is configured. One repair per exact candidate head.
+5. **Repairs** a BLOCKED candidate whose recorded review says `CHANGES_REQUIRED`
+   only when `repair_policy.auto` is set and every finding is
+   [routine](ASSURANCE_OPERATIONS.md#automatic-repair-of-routine-findings): it runs
+   `repair --auto` as a counted step, once per exact candidate head. Every other
+   review finding goes to the inbox (see [Review findings](#review-findings)).
 6. **Retries** any other BLOCKED ticket once per distinct failure.
 7. **Runs** whatever `run` would select (dependencies merged, no path overlap,
-   at most `max_parallel`).
+   at most `max_parallel`), with `--no-auto-repair`, so a run and a repair are never
+   one step.
 8. **Plans**: runs the planner once for each OPEN goal whose records changed since
    its last run (see [Goals and the planner](#goals-and-the-planner)).
 9. Repeats until a round changes nothing (`quiescent`), or a budget stops it.
@@ -54,6 +58,27 @@ python factory.py inbox --repo /path/to/project                 # what needs a p
 Every step is an ordinary `factory.py` subcommand in a child process, so the
 coordinator lock, attempt budget, holds, evidence revalidation and ledger events
 apply exactly as if you had typed it. The autopilot holds only `autopilot.lock`.
+
+## Review findings
+
+Autopilot never repairs a finding the classifier refuses. The inbox item reads
+`review findings need a person (REASON); read them, then: COMMAND`, and its
+`command` is that command:
+
+| Configuration | Command |
+|---|---|
+| `repair_policy` set | `factory.py repair --ticket T --head H --source review --execute` |
+| no `repair_policy` | `factory.py retry --ticket T` |
+
+So without `repair_policy`, autopilot no longer retries a review-blocked ticket.
+When routine findings remain after an automatic repair of the same findings, it
+schedules no further repair and the item reads `routine findings remained after an
+automatic repair; read them, then: COMMAND`. Findings it has already seen for the
+ticket are reported as a repair loop.
+
+**Upgrading:** autopilot used to repair any finding when `repair_policy` was set. To
+keep unattended repair of lint, import, test-naming or formatting findings, add
+`"auto": {"categories": [...]}` to `repair_policy` and commit the configuration.
 
 ## What it never does
 
@@ -64,6 +89,8 @@ apply exactly as if you had typed it. The autopilot holds only `autopilot.lock`.
 - Edit configuration, checks, review/risk policy, or its own budgets.
 - Retry a failure it has already retried: identical failures (after removing
   SHAs, paths and numbers) are escalated, like ARTEX's fail-loop detector.
+- Repair a review finding the classifier refuses, or retry a ticket blocked by
+  review findings.
 - Retry errors that say to inspect first (partial publication, recovered stale work,
   lost merge ancestry).
 - Spend beyond the attempt budget shared by `retry`/`repair` (at most three attempts).
@@ -246,7 +273,7 @@ meanwhile; only the summarising step is paused. Inspect boundaries with
 | Option | Default | Meaning |
 |---|---|---|
 | `--max-steps` | 6 | `run`/`repair`/`plan` invocations (the steps that start agents) |
-| `--max-minutes` | 240 | wall clock; a step starts only if one full `timeout_seconds` still fits |
+| `--max-minutes` | 240 | wall clock, a hard limit: an agent step starts only if one full `timeout_seconds` still fits, and no step outlives the deadline. A step still running at the deadline gets SIGTERM (CTRL_BREAK on Windows), so the controller kills its agents, records the ticket BLOCKED and releases the lock; after 30 s its process group is killed. On Windows the stop signal reaches the controller only between Python steps, so a controller blocked waiting may be killed without unwinding: its ticket then stays RUNNING with a dead owner, and `factory.py recover --ticket ID` (see [RECOVERY.md](RECOVERY.md)) moves it to BLOCKED and removes the dead owner's lock. The journal gets a `timeout` event and the run stops with `time budget expired during <step>` |
 | `--max-rounds` | 12 | planning rounds |
 
 Exit code 0 means quiescent or preview; 3 means a budget stopped it (rerun later
@@ -267,8 +294,9 @@ Under the Git common directory's `infra-factory/autopilot/`:
 
 1. Coordinator session writes tickets and `add`s them, or you add a goal and approve
    the planner's proposals.
-2. `autopilot --execute --publish` builds, verifies, repairs and opens draft PRs for
-   every independent ticket.
+2. `autopilot --execute --publish` builds, verifies, repairs routine findings (with
+   `repair_policy.auto`) and opens draft PRs for every independent ticket that was
+   not repaired; you publish repaired candidates yourself.
 3. You read the inbox: merge the drafts you accept, answer risk gates with
    `approve`, approve or reject proposals, diagnose escalations.
 4. `autopilot --execute --publish` again: dependents of what you merged now run.

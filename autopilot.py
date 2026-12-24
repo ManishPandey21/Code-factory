@@ -10,7 +10,9 @@ configuration, releases holds or changes its own budget.
 """
 from __future__ import annotations
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
@@ -21,6 +23,12 @@ from knowledge import fingerprint  # lives in knowledge; autopilot.fingerprint s
 FACTORY = Path(__file__).resolve().with_name('factory.py')
 # Steps that start agents (builders, reviewers, the planner). They draw on the agent-step budget.
 AGENT_STEPS = ('run', 'repair', 'plan')
+# Read-only child commands (status, the run preview) are bounded on their own, so the final
+# inbox can still be read after the run's deadline has passed.
+READ_TIMEOUT = 300
+# After the deadline the controller gets SIGTERM and this long to kill its agents, record
+# BLOCKED and release its lock (runtime.interrupt) before its process group is killed.
+TERM_GRACE = 30
 # BLOCKED errors that describe a situation a person must look at, not a retryable failure.
 INSPECT_FIRST = ('publication', 'recovered stale task', 'merge ancestry lost')
 
@@ -29,10 +37,18 @@ def review_findings(ticket):
     review = ticket.get('review_json')
     if not isinstance(review, dict) or review.get('verdict') != 'CHANGES_REQUIRED':
         return None
+    lenses = review.get('lenses') or {}
+    if not isinstance(lenses, dict):
+        return None
     findings = [{'lens': name, 'findings': lens.get('findings')}
-                for name, lens in sorted((review.get('lenses') or {}).items())
+                for name, lens in sorted(lenses.items())
                 if isinstance(lens, dict) and lens.get('verdict') == 'CHANGES_REQUIRED' and lens.get('findings')]
     return findings or None
+
+
+def findings_fingerprint(findings):
+    """Fingerprint of [{lens, findings}] entries, whatever order the lenses come in (the receipt keeps the review's)."""
+    return fingerprint(json.dumps(sorted(findings, key=lambda f: str(f.get('lens'))), sort_keys=True))
 
 
 def stale(ticket):
@@ -69,8 +85,64 @@ def unrecorded_merge(ticket):
     return ticket['state'] in ('READY', 'AWAITING_HUMAN') and isinstance(error, str) and error.startswith(UNRECORDED_MERGE)
 
 
-def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_approve=False):
+REVIEW_NEEDS_PERSON = 'review findings need a person ({reason}); read them, then: {command}'
+ROUTINE_REMAINED = 'routine findings remained after an automatic repair; read them, then: {command}'
+REPAIR_LOOP = 'repair loop: review raised the same findings again after a repair'
+
+
+class Escalation(str):
+    """An escalation reason that also carries the exact command it names, for the inbox's command field."""
+    def __new__(cls, text, command):
+        obj = super().__new__(cls, text)
+        obj.command = command
+        return obj
+
+
+def _auto_repair_findings(con, ticket):
+    """Fingerprint of the findings the automatic repair that produced the ticket's current head was for, else None.
+
+    The current head came from that repair when the ticket's last repair event is an automatic one for an
+    earlier head and no retry or refresh (both record PENDING) followed it."""
+    last = None
+    for row in con.execute('SELECT state, details FROM events WHERE ticket_id=? ORDER BY sequence', (ticket['id'],)):
+        event = json.loads(row['details'])
+        if isinstance(event, dict) and event.get('action') == 'repair':
+            last = event
+        elif row['state'] == 'PENDING':
+            last = None
+    if not last or last.get('mode') != 'auto' or last.get('head') == ticket.get('head_sha'):
+        return None
+    try:
+        findings = json.loads(Path(last['receipt']).read_text(encoding='utf-8'))['evidence']['findings']
+        return findings_fingerprint(findings)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None  # an unreadable receipt proves nothing; the planner's own loop guards still apply
+
+
+def mark_repairs(con, tickets):
+    """Set each ticket's `repaired` (any repair request), `auto_repaired` (a repair event with mode auto) and
+    `auto_repair_findings` (see _auto_repair_findings)."""
+    table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='repair_requests'").fetchone()
+    for t in tickets:
+        t['repaired'] = bool(table and t.get('head_sha') and con.execute(
+            'SELECT 1 FROM repair_requests WHERE ticket_id=?', (t['id'],)).fetchone())
+        t['auto_repaired'], t['auto_repair_findings'] = False, None
+        if t['repaired']:
+            for (details,) in con.execute("SELECT details FROM events WHERE ticket_id=? AND details LIKE '%repair%'",
+                                          (t['id'],)):
+                event = json.loads(details)
+                if isinstance(event, dict) and event.get('action') == 'repair' and event.get('mode') == 'auto':
+                    t['auto_repaired'] = True
+                    break
+            if t['auto_repaired']:
+                t['auto_repair_findings'] = _auto_repair_findings(con, t)
+
+
+def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_approve=False, auto_policy=None):
     """Pure decision step. Returns (actions, escalations) without touching anything.
+
+    Review findings are repaired automatically only when repair.classify accepts them under
+    `auto_policy` (repair_policy.auto); every other finding goes to a person with the reason.
 
     actions: list of dicts {action, ticket, args, key, fingerprint?}.
     escalations: {ticket_id: reason a person is needed}.
@@ -120,16 +192,29 @@ def plan_round(tickets, memory, *, attempt_limit, can_repair, publish, policy_ap
                 escalations[tid] = 'needs inspection before any retry: ' + error
                 continue
             findings = review_findings(t)
-            if findings and can_repair and t.get('head_sha'):
-                fp = fingerprint(json.dumps(findings, sort_keys=True))
+            if findings and t.get('head_sha'):
+                from repair import classify  # imported here: repair imports this module
+                spec = t.get('ticket') if isinstance(t.get('ticket'), dict) else {}
+                decision = classify(auto_policy if can_repair else None, t['review_json'], spec)
+                command = (f'factory.py repair --ticket {tid} --head {t["head_sha"]} --source review --execute'
+                           if can_repair else f'factory.py retry --ticket {tid}')
+                if not (can_repair and decision['auto']):
+                    escalations[tid] = Escalation(
+                        REVIEW_NEEDS_PERSON.format(reason=decision['reason'], command=command), command)
+                    continue
+                fp = findings_fingerprint(findings)
                 key = 'repair:' + tid + ':' + t['head_sha']
-                if fp in seen.get(tid, []):
-                    escalations[tid] = 'repair loop: review raised the same findings again after a repair'
+                if t.get('auto_repair_findings') == fp:
+                    # This head came from an automatic repair of these very findings: another would not help.
+                    escalations[tid] = Escalation(ROUTINE_REMAINED.format(command=command), command)
+                elif fp in seen.get(tid, []):
+                    escalations[tid] = REPAIR_LOOP
                 elif key in attempted:
                     escalations[tid] = 'repair of this candidate already attempted: ' + attempted[key]
                 else:
                     actions.append({'action': 'repair', 'ticket': tid, 'key': key, 'fingerprint': fp,
-                                    'args': ['--ticket', tid, '--head', t['head_sha'], '--source', 'review', '--execute']})
+                                    'args': ['--ticket', tid, '--head', t['head_sha'], '--source', 'review',
+                                             '--auto', '--execute']})
                 continue
             fp = fingerprint(error)
             if fp in seen.get(tid, []):
@@ -272,6 +357,8 @@ def inbox(tickets, escalations, waiting=None, notes=None, planning=(), context=(
                            f'or factory.py reject --ticket {tid} --expect-head {head} --reason "..."')
             elif state in ('RUNNING', 'REVIEWING'):
                 command = f'factory.py recover --ticket {tid} (after confirming its owner exited)'
+            elif getattr(escalations[tid], 'command', None):
+                command = escalations[tid].command  # review findings: the exact command the reason names
             else:
                 command = (f'factory.py status (inspect {tid}), then retry, reject (--expect-head {head} '
                            f'--reason "...") or add a superseding ticket')
@@ -305,7 +392,8 @@ def inbox(tickets, escalations, waiting=None, notes=None, planning=(), context=(
                               'detail': t['pr_url'], 'command': 'merge through your normal protected review'}))
         elif state == 'READY' and t.get('repaired'):
             items.append((2, {'ticket': tid, 'state': state, 'need': 'review repaired candidate, then publish',
-                              'detail': 'produced by an automatic repair; verified candidate ' + str(t.get('head_sha')),
+                              'detail': ('produced by an automatic repair' if t.get('auto_repaired') else
+                                         'produced by a repair') + '; verified candidate ' + str(t.get('head_sha')),
                               'command': f'factory.py publish --ticket {tid} --execute'}))
         elif state == 'READY':
             items.append((2, {'ticket': tid, 'state': state, 'need': 'publish or merge',
@@ -325,11 +413,14 @@ class Autopilot:
         self.max_rounds, self.max_steps, self.max_minutes = max_rounds, max_steps, max_minutes
         self.attempt_limit = attempt_limit(c)
         self.can_repair = c.get('repair_policy') is not None
+        self.auto_policy = (c.get('repair_policy') or {}).get('auto')
         # A standing policy decides only when it is the committed configuration (finding 01).
         self.policy_approve = c.get('approval_policy') is not None and self.config_committed()
         self.state_dir = self.home / 'autopilot'
         self.out = out
         self.started = time.monotonic()
+        # One monotonic deadline for the whole run: no child command outlives it (review 4.4).
+        self.deadline = self.started + max_minutes * 60
         self.steps = 0
 
     def config_committed(self):
@@ -362,10 +453,30 @@ class Autopilot:
             f.write(json.dumps(event, sort_keys=True) + '\n')
         self.out(json.dumps(event, sort_keys=True))
 
-    def factory(self, action, *args):
+    def factory(self, action, *args, timeout=READ_TIMEOUT):
+        """Run one factory subcommand, bounded by `timeout` seconds.
+
+        On expiry the child gets SIGTERM first: its interrupt handler kills the agents it owns,
+        records the ticket BLOCKED and releases the lock. After TERM_GRACE its whole process
+        group is killed. Raises StepTimeout with whatever output the child wrote.
+        """
         argv = [sys.executable, str(FACTORY), action, '--repo', str(self.repo), *args]
-        p = subprocess.run(argv, capture_output=True, text=True, encoding='utf-8', errors='replace')
-        return p.returncode, p.stdout, p.stderr
+        posix = os.name == 'posix'
+        p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                             text=True, encoding='utf-8', errors='replace', start_new_session=posix,
+                             creationflags=0 if posix else subprocess.CREATE_NEW_PROCESS_GROUP)
+        try:
+            stdout, stderr = p.communicate(timeout=max(0.0, timeout))
+        except subprocess.TimeoutExpired:
+            stdout, stderr = _stop(p)
+            raise StepTimeout(action, timeout, (stderr or stdout or '').strip()[-1500:]) from None
+        except BaseException:
+            _stop(p)
+            raise
+        return p.returncode, stdout, stderr
+
+    def remaining(self):
+        return self.deadline - time.monotonic()
 
     def tickets(self):
         code, stdout, stderr = self.factory('status')
@@ -377,10 +488,7 @@ class Autopilot:
             t['current_base'] = data.get('base')
         from records import connect
         with connect(self.home) as con:
-            table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='repair_requests'").fetchone()
-            for t in tickets:
-                t['repaired'] = bool(table and t.get('head_sha') and con.execute(
-                    'SELECT 1 FROM repair_requests WHERE ticket_id=?', (t['id'],)).fetchone())
+            mark_repairs(con, tickets)
         return tickets
 
     def planner_actions(self):
@@ -422,7 +530,7 @@ class Autopilot:
         """
         if self.steps >= self.max_steps:
             return f'agent-step budget used ({self.steps}/{self.max_steps})'
-        remaining = self.max_minutes * 60 - (time.monotonic() - self.started)
+        remaining = self.remaining()
         if remaining < self.c['timeout_seconds']:
             return f'time budget cannot cover another step ({int(remaining)}s left, step timeout {self.c["timeout_seconds"]}s)'
         return None
@@ -430,7 +538,18 @@ class Autopilot:
     def step(self, rnd, memory, action):
         if action['action'] in AGENT_STEPS:
             self.steps += 1
-        code, stdout, stderr = self.factory(action['action'], *action['args'])
+        remaining = self.remaining()
+        if remaining <= 0:
+            raise StepTimeout(action['action'], 0, 'the run deadline passed before the step started')
+        try:
+            code, stdout, stderr = self.factory(action['action'], *action['args'], timeout=remaining)
+        except StepTimeout as exc:
+            if action['action'] != 'retry':
+                memory['attempted'][action['key']] = 'interrupted at the run deadline'
+            self.save_memory(memory)
+            self.journal({'event': 'timeout', 'round': rnd, 'action': action['action'], 'ticket': action.get('ticket'),
+                          'after_seconds': round(exc.timeout, 1), 'detail': exc.detail or None})
+            raise
         tail = (stderr or stdout).strip()[-1500:]
         if 'fingerprint' in action:
             memory['fingerprints'].setdefault(action['ticket'], []).append(action['fingerprint'])
@@ -443,10 +562,19 @@ class Autopilot:
 
     def loop(self):
         memory = self.load_memory()
-        stop, waiting, escalations = None, {}, {}
+        self.rnd, self.waiting = 0, {}
+        try:
+            stop = self.rounds(memory)
+        except StepTimeout as exc:
+            stop = f'time budget expired during {exc.action}; the step was interrupted (see journal)'
+        return self.finish(memory, stop)
+
+    def rounds(self, memory):
+        stop, escalations = None, {}
         rnd = 0
         while stop is None:
             rnd += 1
+            self.rnd = rnd
             if rnd > self.max_rounds:
                 stop = f'round budget used ({self.max_rounds})'
                 break
@@ -460,9 +588,10 @@ class Autopilot:
                     break
             tickets = self.tickets()
             actions, escalations = plan_round(tickets, memory, attempt_limit=self.attempt_limit,
-                                              can_repair=self.can_repair, publish=self.publish,
+                                              can_repair=self.can_repair, publish=self.publish, auto_policy=self.auto_policy,
                                               policy_approve=self.policy_approve)
             selected, waiting, refused = self.run_preview()
+            self.waiting = waiting
             plan = [a['action'] + ' ' + a['ticket'] for a in actions] + (['run ' + ','.join(selected)] if selected else [])
             plan += [a['action'] + ' ' + a['ticket'] for a in self.planner_actions()]
             self.journal({'event': 'plan', 'round': rnd, 'actions': plan, 'escalations': escalations,
@@ -483,6 +612,7 @@ class Autopilot:
                 break
             # Retries and repairs change which tickets are runnable, so ask again.
             selected, waiting, refused = self.run_preview() if acted else (selected, waiting, refused)
+            self.waiting = waiting
             if refused:
                 stop = 'run refused: ' + refused
                 break
@@ -492,7 +622,8 @@ class Autopilot:
                     stop = reason
                     break
                 code = self.step(rnd, memory, {'action': 'run', 'ticket': ','.join(selected), 'key': 'run',
-                                               'args': ['--execute', '--limit', str(self.c['max_parallel'])]})
+                                               'args': ['--execute', '--no-auto-repair', '--limit',
+                                                        str(self.c['max_parallel'])]})
                 acted = True
                 # Exit 1 means a ticket failed (handled next round); anything else is a
                 # controller refusal that repeating cannot fix.
@@ -516,9 +647,13 @@ class Autopilot:
                 break
             if not acted:
                 stop = 'quiescent: nothing more can proceed without a person'
+        return stop
+
+    def finish(self, memory, stop):
+        rnd, waiting = self.rnd, self.waiting
         final = self.tickets()
         _, escalations = plan_round(final, json.loads(json.dumps(memory)), attempt_limit=self.attempt_limit,
-                                    can_repair=self.can_repair, publish=self.publish,
+                                    can_repair=self.can_repair, publish=self.publish, auto_policy=self.auto_policy,
                                               policy_approve=self.policy_approve)
         memory['escalations'] = escalations
         if self.execute:
@@ -562,8 +697,39 @@ def show_inbox(repo, home, c, out=print):
     memory = pilot.load_memory()
     tickets = pilot.tickets()
     _, escalations = plan_round(tickets, memory, attempt_limit=pilot.attempt_limit,
-                                can_repair=pilot.can_repair, publish=False)
+                                can_repair=pilot.can_repair, publish=False, auto_policy=pilot.auto_policy)
     _, waiting, _ = pilot.run_preview()
     items = inbox(tickets, escalations, waiting, policy_notes(tickets, memory), pilot.planning(), pilot.context()) + memory_inbox(repo, home, c)
     out(json.dumps({'inbox': items}, indent=2))
     return 0
+
+
+class StepTimeout(Exception):
+    """A child factory command outlived the time it was given and was stopped."""
+
+    def __init__(self, action, timeout, detail):
+        super().__init__(f'{action} exceeded {timeout:.0f}s')
+        self.action, self.timeout, self.detail = action, timeout, detail
+
+
+def _stop(p):
+    """Stop a child started in its own process group: SIGTERM, TERM_GRACE seconds, then kill the group."""
+    if p.poll() is None:
+        try:
+            if os.name == 'posix':
+                os.killpg(p.pid, signal.SIGTERM)
+            else:
+                p.send_signal(signal.CTRL_BREAK_EVENT)
+        except (ProcessLookupError, OSError):
+            pass
+    try:
+        return p.communicate(timeout=TERM_GRACE)
+    except subprocess.TimeoutExpired:
+        if os.name == 'posix':
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        else:
+            p.kill()
+        return p.communicate()

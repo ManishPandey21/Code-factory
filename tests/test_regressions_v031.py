@@ -198,7 +198,6 @@ class AuditRegressions(_base.FactoryTests):
 
     def test_mixed_lens_verdict_is_not_mislabelled(self):
         sys.path.insert(0, str(ROOT))
-        import factory
         self.assertIn("'INCONCLUSIVE'", (ROOT / 'dispatch.py').read_text(encoding='utf-8').split('verdicts = {')[1][:260])
 
     def test_sigterm_kills_agents_releases_lock_and_blocks_ticket(self):
@@ -227,6 +226,33 @@ class AuditRegressions(_base.FactoryTests):
         row = self.states()['A']
         self.assertEqual(row['state'], 'BLOCKED'); self.assertIn('Interrupted', row['error'])
         self.cli('retry', '--ticket', 'A')
+
+    @unittest.skipUnless(os.name == 'posix', 'the Windows stop path (CTRL_BREAK) is covered by test_autopilot_deadline')
+    def test_autopilot_deadline_interrupts_a_run_and_the_ticket_is_blocked(self):
+        # Review 4.4: a step that outlives the run deadline is stopped, and the controller still
+        # unwinds (agents killed, lock released, ticket BLOCKED) so nothing is left RUNNING.
+        import autopilot
+        from runtime import config as load_config
+        pid_file = self.home / 'builder.pid'; slow = self.home / 'slow.py'
+        slow.write_text(f'import os,time,pathlib\npathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()))\ntime.sleep(60)\n', encoding='utf-8')
+        c = json.loads(self.cfg.read_text(encoding='utf-8')); c['commands']['backend']['argv'] = [sys.executable, str(slow)]; c['timeout_seconds'] = 120
+        self.cfg.write_text(json.dumps(c), encoding='utf-8'); self.commit(); self.add('A')
+        pilot = autopilot.Autopilot(self.repo, self.home, load_config(self.repo), execute=True, publish=False,
+                                    max_rounds=1, max_steps=5, max_minutes=1, out=lambda _: None)
+        with self.assertRaises(autopilot.StepTimeout):
+            pilot.factory('run', '--execute', timeout=4)
+        builder = int(pid_file.read_text(encoding='utf-8'))
+        for _ in range(40):
+            try:
+                os.kill(builder, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(.05)
+        else:
+            os.kill(builder, signal.SIGKILL); self.fail('builder outlived the interrupted controller')
+        self.assertFalse((self.repo / '.git/infra-factory/coordinator.lock').exists())
+        row = self.states()['A']
+        self.assertEqual(row['state'], 'BLOCKED'); self.assertIn('Interrupted', row['error'])
 
     def test_repository_hooks_cannot_smuggle_paths_into_the_candidate(self):
         hooks = self.repo / '.git/hooks'

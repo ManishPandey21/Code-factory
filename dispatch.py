@@ -12,6 +12,7 @@ from context_window import assemble, compactor_for, settings
 
 import review_policy
 import project_memory
+import skill_catalog
 from egm import validate_handoff
 from verification_policy import validate_policy, validate_spec
 from cold_workspace import clone_candidate
@@ -34,6 +35,13 @@ def builder_key(c, ticket):
     else:
         tier = 'builder_' + ticket.get('complexity', 'routine')
     return tier if tier in c['commands'] else ticket['role']
+
+
+def repair_builder_key(c, ticket, repair):
+    """Automatic repairs of routine findings use the routine builder when one is configured."""
+    if repair and repair.get('mode') == 'auto' and 'builder_routine' in c['commands']:
+        return 'builder_routine'
+    return builder_key(c, ticket)
 
 
 def reviewer_spec_for(c, ticket, lens):
@@ -71,6 +79,30 @@ def builder_memory(repo, home, c, ticket, base, builder_spec, logs):
     outbox.mkdir()
     project_memory.write_snapshot(snapshot, selection)
     return selection, {'memory_snapshot': snapshot, 'memory_outbox': outbox}
+
+
+def builder_skill_tools(c, builder_spec, logs):
+    """Write this run's on-demand skill catalog and outbox when the builder command offers the Skill tool."""
+    if not skill_catalog.offered(builder_spec):
+        return {}
+    catalog, outbox = (logs / 'skill-catalog.json').resolve(), (logs / 'skill-outbox').resolve()
+    outbox.mkdir()
+    skill_catalog.write(catalog, skill_catalog.catalog(c))
+    return {'skill_catalog': catalog, 'skill_outbox': outbox}
+
+
+def ingest_skills(home, tid, outbox):
+    """Record which on-demand skills the run invoked, so later prompts for the ticket pin them."""
+    try:
+        result = skill_catalog.read_outbox(outbox)
+        if result['invoked'] or result['calls']:
+            with connect(home) as con:
+                record(con, tid, 'RUNNING', {'action': 'skills_invoked', **result})
+    except Exception as exc:  # noqa: BLE001 - recorded on the ticket instead
+        with contextlib.suppress(Exception):
+            with connect(home) as con:
+                record(con, tid, 'RUNNING', {'action': 'skills_invoked_error', 'outbox': str(outbox),
+                                             'error': f'{type(exc).__name__}: {exc}'[:300]})
 
 
 MEMORY_LOCK_WAIT_SECONDS = 30
@@ -130,8 +162,13 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
                details={'refreshed': True} if free else None)
         with GIT_LOCK:
             git(repo, 'worktree', 'add', '-b', branch, str(work), base)
-        builder_spec = c['commands'][builder_key(c, ticket)]
+            if repair_request and repair_request.get('mode') == 'auto':
+                # A narrow repair starts from the verified prior candidate's tree
+                # (same base) rather than rebuilding the whole ticket.
+                git(work, 'restore', '--source=' + repair_request['head'], '--staged', '--worktree', '--', ':/')
+        builder_spec = c['commands'][repair_builder_key(c, ticket, repair)]
         memory, extra = builder_memory(repo, home, c, ticket, base, builder_spec, logs)
+        extra = {**(extra or {}), **builder_skill_tools(c, builder_spec, logs)} or None
         items = builder_items(c, ticket, previous, home, repair, builder_spec, repo=repo,
                               memory=project_memory.prompt_block(memory))
         assembled = assemble(home, c, tid, items, builder_spec, logs, tools_before, trigger='budget',
@@ -158,12 +195,14 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
                 except PromptTooLong:
                     raise FactoryError('prompt too long after reactive compaction') from None
         finally:
-            if extra:
+            if extra and 'memory_outbox' in extra:
                 ingest_memory(home, tid, base, extra['memory_outbox'])
+            if extra and 'skill_outbox' in extra:
+                ingest_skills(home, tid, extra['skill_outbox'])
         builder_routing = routing_evidence(builder_result, builder_spec)
         if builder_routing:
             with connect(home) as con:
-                record(con, tid, 'RUNNING', {'action': 'builder_routing', 'command': builder_key(c, ticket),
+                record(con, tid, 'RUNNING', {'action': 'builder_routing', 'command': repair_builder_key(c, ticket, repair),
                                              'routing': builder_routing})
         handoff, handoff_error = read_handoff(work)
         if handoff is not None or handoff_error is not None:

@@ -54,4 +54,6 @@ Therefore the requested absolute guarantee—no code can become mergeable withou
 
 The remediation of the 20 Dec 2026 audit (15 findings, validated verdicts, tests and the owner decisions) is recorded in [AUDIT_2026_12_20.md](AUDIT_2026_12_20.md). It does not remove the blockers above.
 
+The repository-health audit of 22 Dec 2026 (linting, configuration docs, releases, CI runtime) is recorded in [AUDIT_2026_12_22.md](AUDIT_2026_12_22.md). It does not remove them either.
+
 These are engineering/deployment blockers, not a request for permission to complete reversible local work. No external target repository or protected runner was configured in this session.

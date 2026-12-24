@@ -1,9 +1,30 @@
-# Unreleased
+# Changelog
 
+## Unreleased
+
+- Split `runtime.py` into `core/` (`errors.py`, `config.py`) and `workspace/` (`git.py`, `paths.py`, `locks.py`, `scope.py`, `process.py`), phase 1 of the plan in `docs/ARCHITECTURE_REVIEW_2026_12_23.md`. Code moved without changes; `runtime.py` re-exports every name it defined, so `from runtime import ...` and `runtime.<name>` keep working and shared state (`STOP`, `ACTIVE`, the locks) is one object. `tests/test_module_surface.py` pins the re-exports; the encoding scan in `tests/test_hardening.py` now covers the two packages.
+- **Breaking:** autopilot repairs only findings `repair.classify` accepts, each as a counted step. For a BLOCKED ticket with review findings, autopilot schedules `repair --ticket T --head H --source review --auto --execute` only when `repair_policy.auto` is set and every finding is routine (still once per candidate, and a repeat of the same findings escalates as a repair loop); each such repair draws on `--max-steps` like a run. Its `run` step now passes `--no-auto-repair`, so a run and a repair are never one step. Every other review finding, and every one without `repair_policy.auto`, goes to the inbox as "review findings need a person (reason); read them, then: " followed by `factory.py repair --ticket T --head H --source review --execute` (with `repair_policy`) or `factory.py retry --ticket T` (without); before, autopilot repaired any finding when `repair_policy` was set and retried it otherwise. When the current candidate came from an automatic repair of the same findings (including one `run --execute` made before it stopped on them), autopilot schedules no further repair: the text reads "routine findings remained after an automatic repair; read them, then: " with the same command. The inbox item's `command` is that exact command. Autopilot marks a ticket `auto_repaired` when one of its `repair` events has `mode: auto`, and reads the findings that repair was for from its receipt; the console queue uses the same texts and commands, and its graph names a BLOCKED holder's reason "retry or automatic repair". **Upgrade:** to keep unattended repair of lint, import, test-naming or formatting findings, add `"auto": {"categories": [...]}` to `repair_policy` and commit the configuration; review-blocked tickets otherwise wait in the inbox for the command it names.
+- `run --execute` now repairs routine findings when `repair_policy.auto` is set: after the run, each ticket it built that is BLOCKED goes through the `repair --auto` path until it passes, a repair is refused, the same findings remain, or the attempt budget is spent. Each refused repair records an `auto_repair_skipped` event with its reason (a repaired candidate that fails a check stops the loop with no such event; the ticket's error says why), and `run`'s outcomes and exit code reflect the state after repairs. `run --no-auto-repair` skips this. Tickets blocked by earlier runs are not touched; without `repair_policy.auto`, `run` is unchanged.
+- Add `repair --auto` (review source only): a narrow repair of a candidate whose findings `repair.classify` all finds routine. The builder starts from the prior candidate's tree, gets rules that forbid behaviour and test-assertion changes, and uses `builder_routine` when configured. It shares the attempt budget, receipt and one-repair-per-candidate claim; the repair event and receipt record `mode: auto` and the categories. Any other finding is refused before an attempt is used. `repair` now also refuses a builder without an existing absolute `primary_skill` before it claims the candidate.
+- Add a deterministic classifier for routine review findings (`repair.classify`) and the optional `repair_policy.auto` key, `{"categories": [...]}` drawn from `lint`, `imports`, `test_naming` and `formatting`. A finding counts as routine only when its whole text is a recognised mechanical form; any added prose sends it to a person. Judgement words are also found inside names and paths (split at `_`, `-`, `/`, `.` and camelCase). A malformed review, risk or lens record goes to a person rather than raising. The key is validated.
+- Document automatic repair of routine findings (`docs/ASSURANCE_OPERATIONS.md`, `docs/AUTOPILOT.md`, the control plane, ARTEX and README pages and the factory skills) and add `docs/AGENT_FLOW.md`, how work is divided between agents, the runner and people, with a flowchart.
+- Make `--max-minutes` a hard limit on the autopilot (architecture review 4.4). The run has one monotonic deadline; each child `factory.py` step is given only the time left, and a step still running at the deadline is sent SIGTERM (CTRL_BREAK on Windows, now handled by `factory.py` as well), so the controller kills its agents, records the ticket BLOCKED and releases the lock, and after 30 s its process group is killed. A step is never started after the deadline. The journal records a `timeout` event and the run stops with `time budget expired during <step>`, still listing the inbox. On Windows a controller blocked in a wait may not see CTRL_BREAK before the grace ends; it is then killed and its ticket needs `recover`. Read-only calls (`status`, the run preview) have their own 300 s bound. Before, child steps ran with no timeout, so one step that ran several builders, tests and reviews could overrun the budget.
+- Check every ticket state change against one transition table, `ticket_states.py` (review 4.7). `records.update()` and the direct state writes in reconcile, recover, retry and supersede refuse a move the factory never makes (for example `MERGED -> PENDING` or `REJECTED -> READY`) inside the same transaction, before anything is written. The table lists only the paths existing commands take.
+- Read the ticket-detail log tails from the end of the file (review 4.8): `control_plane_api._tail` reads at most 4 x 6,000 bytes instead of the whole log. Its output is unchanged.
+- Record the 23 Dec 2026 architecture review in `docs/ARCHITECTURE_REVIEW_2026_12_23.md`: each finding's verdict against `main`, the fixes above, and a phased plan for the restructuring it recommends.
+- Record the 22 Dec 2026 repository audit: `docs/AUDIT_2026_12_22.md` lists each finding's verdict, its fix and proof (including `repair.py`'s use of `factory.overlap`/`factory.reserved`, now pinned by `tests/test_module_surface.py`), and the items not adopted, not applicable or deferred, with reasons.
+- CI: move every action to its Node 24 major (`actions/checkout@v7`, `actions/setup-python@v7`, `actions/setup-node@v7`, `github/codeql-action@v4`, `actions/dependency-review-action@v5`); GitHub retires the Node 20 runtime the old majors used. `docs/REPOSITORY_SETTINGS.md` adds `lint` to the required checks for `main`.
+- Reshape `CHANGELOG.md` into one layout: `# Changelog`, then `## Unreleased`, then one `## X.Y.Z — title` section per release, newest first. Entry text is unchanged. The 0.5.0 section and an older "Local pilot audit hardening" block had been inserted between the `0.4.2` heading and its entries; 0.5.0 now comes before 0.4.2, and that block, written after 0.5.0 and never released, is now `### Local pilot audit hardening` under `## Unreleased`. Add `docs/RELEASING.md` (version rules, how a release is cut, tagged and published) and `tests/test_versioning.py`, which fails when a version heading is not a level-2 heading, versions do not descend, or the README title differs from the latest released version.
+- Add `docs/CONFIGURATION.md`: where settings live (`.infra-factory/config.json`; there is no `.env`), and a table of every environment variable the factory and console read: `INFRA_FACTORY_WORKTREES`, `FACTORY_API_URL`, the logins and proxy/CA settings forwarded to fresh reviewer profiles, and the model overrides strict routing removes. `tests/test_docs_env.py` fails when code starts reading a variable the table lacks (direct lookups in any form, plus the key sets `agent_bridge.py` and `cold_workspace.py` forward, now module constants), or the table lists one the code no longer names.
+- README: add Requirements and a Repository layout table that places every top-level module and folder in a group.
+- Ignore local and secret files: `.pytest_cache/`, `.superpowers/`, `.venv/`, `venv/`, `.env`, `.env.*`, `*.pem`, `*.key`, `.coverage` and `htmlcov/` (before, only `__pycache__/` and `*.pyc`). Add `.github/CODEOWNERS` with the maintainer as default reviewer; code-owner review is not required by the ruleset.
+- Lint the console: `npm run lint` (ESLint 9 with `eslint-config-next` 16.5.3, core-web-vitals and TypeScript rules, `control-plane/eslint.config.mjs`) now runs in the `console` CI job between typecheck and tests. Four React Compiler rules (`set-state-in-effect`, `purity`, `static-components`, `preserve-manual-memoization`) warn instead of failing, because they flag the console's established effect pattern and rewriting those effects needs UI tests first; every other rule is an error. Human Gate now declares its action state before the effect that resets it.
+- Add a `lint` CI job: ruff 0.17.8 with only syntax-error (E9) and pyflakes (F) rules (`ruff.toml`), so unused or undefined names fail the build; no style or formatting rules. Remove 33 unused imports and one unused variable (`factory.py` publish kept the `verify_candidate` call, which refuses a stale candidate, and dropped only the assignment). `factory.py` keeps `assert_committed_scope`, `run_agent`, `routing_evidence`, `guard_verification_inputs` and `sha_file` as marked re-exports, because tests call them as `factory.<name>`. ruff is a development tool; the factory still has no pip dependencies.
+- Add on-demand skills ([docs/ON_DEMAND_SKILLS.md](docs/ON_DEMAND_SKILLS.md)). `skill_inventory.manifest()` reads the full SKILL.md frontmatter (`name`, `description`, `license`, `compatibility`, `mcps`, `disable-model-invocation`; `allowed-tools`/`metadata` tolerated). New config keys `on_demand_skills` and `skill_mcps` (checked when the config loads), and `configure.py --on-demand-skill`. Builders get `Skill` and `SkillTool` from `skill_mcp.py`. A skill's declared MCP tools are refused until that skill is invoked. Invoked skills are recorded (`skills_invoked`) and pinned into the ticket's later prompts. Routing evidence gains `skill_server` and `tool_grants.skill_tools`.
+- Add coordinator fan-out ([docs/COORDINATOR.md](docs/COORDINATOR.md#agent-tool-and-parallel-workers)): `coordinator.run_parallel` / `factory.py fan-out` runs isolated, read-only workers in parallel. `coordinator_mcp.py` gives a coordinator session the `Agent` tool, and `factory.py coordinator` writes its MCP config and system segment. Recursion is bounded by `coordinator.max_depth` through `FACTORY_AGENT_DEPTH`. New optional config key `coordinator`.
 - Fence the cold test evidence and the changed-file list as data in reviewer and risk prompts. The reviewer prompt's `COLD_TEST_EVIDENCE` and the risk prompt's `CHANGED_FILES` now sit in nonce-fenced blocks with those labels, each announced by a sentence ("The cold test evidence is in the COLD_TEST_EVIDENCE data block below.", "The changed paths are in the CHANGED_FILES data block below."); before, they followed a bare heading line, so a builder-influenced test log or file name could pose as prompt text after them. Add `fence.unfence(label, text)`, which returns a top-level block's text and never a block forged inside another one. A custom reviewer or risk command that parsed the text after the `COLD_TEST_EVIDENCE` or `CHANGED_FILES` line must read the fenced block instead; the test fixtures and the sample app's scripted agent do.
 - Add `SECURITY.md` (private vulnerability reporting, supported versions, scope and known limits), `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), issue forms for bugs and features (blank issues off; security reports pointed to the Security tab) and a pull request template.
 - Add security automation: a CodeQL workflow (Python and JavaScript/TypeScript, `security-extended` queries, on pushes to `main`, pull requests and weekly), a dependency review workflow on pull requests (fails on new high or critical vulnerabilities), and Dependabot version updates for GitHub Actions and the console's npm packages. `docs/REPOSITORY_SETTINGS.md` lists the security settings: secret scanning and push protection are already on; the dependency graph (which the `dependency-review` check needs: it fails until it is on), private vulnerability reporting, Dependabot alerts and Dependabot security updates are for the owner to turn on, with the `gh api` calls.
-
 - The remediation of the 20 Dec 2026 audit (findings 01 to 15) is recorded in [docs/AUDIT_2026_12_20.md](docs/AUDIT_2026_12_20.md).
 - **Breaking:** a strict planner must leave a routing receipt (finding 06). A planner whose argv contains `--strict-routing` must now write a routing receipt matching its configured provider/model/effort; a run without one fails, records `planner_failed`, records no proposals and uses one of the goal's planner runs (before, it produced proposals). Planner commands written by `configure.py` run through `agent_bridge.py`, which already writes the receipt; only hand-written strict planner commands are affected. `planner_result` gains an optional `routing` field.
 - Count the history budget as sent (finding 09). Each unpinned item is counted with its fence lines, so the same `max_history_tokens` compacts earlier. `compact_boundary` `before_tokens`/`after_tokens` and `context_budget.unpinned_tokens` now include fence lines, so new rows are not comparable with older ones; `context_budget` gains `rendered_unpinned_tokens`. The counted cost is never below the rendered size, so the final render fits whenever the counted history does; a history still over budget after every item is snipped is sent as is and recorded.
@@ -63,9 +84,7 @@
 - Add the MIT licence and Linux/macOS/Windows CI for Python 3.10 and 3.14.
 - Breaking: count-only evidence and policies without negative controls require migration; see docs/NAMED_EVIDENCE.md.
 
-# 0.4.2 — durable ticket controls and skill navigation
-
-## Unreleased — Local pilot audit hardening
+### Local pilot audit hardening
 
 - Add builder context-window management: typed prompt items under a token budget, Snip, MicroCompact, Context Collapse and AutoCompact layers, non-destructive `compact_boundary` ledger events, verbatim skill re-injection, a compactor circuit breaker (`context reset-breaker`), and one reactive retry on prompt-too-long. Add `context show [--expand N]`, a `context` field on `/api/ticket`, optional `context` config and `commands.compactor`. See `docs/CONTEXT_WINDOW.md`.
 - Auto-protect repository paths referenced by checks/verification argv, including base-only deleted inputs.
@@ -74,7 +93,6 @@
 - Reject malformed GitHub API shapes with controlled errors before repair allocation.
 - Accept legacy pinned Claude model IDs, allowlist ledger update columns, and display the configured attempt budget.
 - Keep AUDIT.md production blockers explicit; native macOS/Windows pilots and external trust infrastructure remain outstanding.
-
 
 ## 0.5.0 — Candidate assurance and live operations
 
@@ -85,6 +103,7 @@
 - Configure specialist/risk routes for either Claude or Codex through the existing fresh-profile bridge.
 - Revalidate raw review/risk/routing artifacts at publication; preserve legacy configurations.
 
+## 0.4.2 — durable ticket controls and skill navigation
 
 - Add a table of contents matching all eight headings in the shared skill.
 - Adapt Machinist's durable private holds with version-checked hold/release,
@@ -94,7 +113,7 @@
 - Keep status and hold management usable when execution configuration is broken.
 - Record the source comparison, upgrade limits and behavioral tests.
 
-# 0.4.1 — Matt Pocock and Superpowers integration
+## 0.4.1 — Matt Pocock and Superpowers integration
 
 - Add a selected installed-skill inventory with availability, invocation flags,
   and hashes of skill directories and bundled references.
@@ -107,7 +126,7 @@
 - Document task-specific use of Matt and Superpowers alongside EGM, without
   competing design loops or recursive agent allocation.
 
-# 0.4.0 — EGM integration candidate
+## 0.4.0 — EGM integration candidate
 
 - Add official EGM workflow instructions and matching Claude/Codex skill entries.
 - Add `egm.py` to bind approved designs, five review-stage reports and ticket scope.
@@ -119,8 +138,6 @@
   preserve served-model verification limits in controller evidence.
 - Add regression and real-Git handoff tests. No paid model run, GitHub publication,
   merge, deployment or external plugin installation performed in this audit.
-
-# Changelog
 
 ## 0.3.4 — model/effort routing and attempt history (11 November 2026)
 

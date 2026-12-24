@@ -17,7 +17,6 @@ Exit code 0 means every check passed. Costs one short agent run.
 """
 import argparse
 import json
-import os
 from pathlib import Path
 import secrets
 import subprocess

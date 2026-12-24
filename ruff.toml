@@ -1,0 +1,6 @@
+# Lint for defects only: syntax errors (E9) and pyflakes (F). No style or formatting rules.
+# ruff is a CI/development tool; the factory itself stays standard-library Python.
+extend-exclude = ["control-plane", ".superpowers"]
+
+[lint]
+select = ["E9", "F"]

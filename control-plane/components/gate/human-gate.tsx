@@ -83,6 +83,9 @@ export function HumanGate() {
   // The selected item's key (ticket and need): one ticket can need several decisions at once.
   const [selected, setSelected] = useState<string | null>(null);
 
+  const [action, setAction] = useState<GateAction | null>(null);
+  const openAction = useCallback((a: GateAction) => setAction(a), []);
+
   useEffect(() => { setAction(null); }, [selected]);
 
   // Keep a valid selection as the queue changes under us.
@@ -94,8 +97,6 @@ export function HumanGate() {
     setSelected((wanted ?? items[0]).key);
   }, [data, items, selected, requested]);
 
-  const [action, setAction] = useState<GateAction | null>(null);
-  const openAction = useCallback((a: GateAction) => setAction(a), []);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {

@@ -30,7 +30,10 @@ class ControlPlaneApi(unittest.TestCase):
     def build(self):
         """A, high risk: waits for a person. B, medium: approved by policy. C: escalated failure. D waits on B."""
         self.configure_policy()
-        self.add('A'); self.add('B'); self.add('C', title='REPAIR ALWAYS'); self.add('D', depends=['B'])
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        c['repair_policy']['auto'] = {'categories': ['lint', 'imports', 'test_naming', 'formatting']}
+        self.cfg.write_text(json.dumps(c), encoding='utf-8'); self.commit()
+        self.add('A'); self.add('B'); self.add('C', title='LINT REPAIR ALWAYS'); self.add('D', depends=['B'])
         self.cli('autopilot', '--execute')
         self.home_dir = locations(self.repo)[1]
 
@@ -208,6 +211,24 @@ class ControlPlaneApi(unittest.TestCase):
         self.assertIn('reviewer_security', nodes['A']['agents'])
         self.assertEqual(nodes['B']['verdicts']['spec'], 'PASS')
 
+    def test_queue_uses_the_planner_escalation_and_graph_names_automatic_repair(self):
+        from autopilot import ROUTINE_REMAINED
+        self.build()
+        items = {i['ticket']: i for i in api.queue(self.home_dir, self.repo)['items']}
+        command = 'factory.py repair --ticket C --head ' + self.states()['C']['head_sha'] + ' --source review --execute'
+        self.assertEqual(items['C']['detail'], ROUTINE_REMAINED.format(command=command))
+        self.assertEqual(items['C']['command'], command)
+        self.add('E', title='LINT REPAIR'); self.add('F', title='REPAIR')
+        self.cli('run', '--execute', '--no-auto-repair', code=1)
+        head = self.states()['F']['head_sha']
+        item = {i['ticket']: i for i in api.queue(self.home_dir, self.repo)['items']}['F']
+        command = 'factory.py repair --ticket F --head ' + head + ' --source review --execute'
+        self.assertIn('need a person', item['detail'])
+        self.assertEqual(item['command'], command)
+        nodes = {n['id']: n for n in api.graph(self.home_dir, self.repo)['nodes']}
+        self.assertEqual(nodes['E']['state'], 'BLOCKED')
+        self.assertEqual(nodes['E']['holder'], {'kind': 'autopilot', 'key': 'autopilot', 'reason': 'retry or automatic repair'})
+
     def test_floor_counts_state_changes_inside_the_window_only(self):
         self.build()
         self.cli('hold', '--ticket', 'D', '--hold-version', '0', '--reason', 'compliance')
@@ -235,7 +256,7 @@ class ControlPlaneApi(unittest.TestCase):
             api.floor(self.home_dir, self.repo, window=60)
 
     def test_audit_attributes_filters_pages_and_checks_integrity(self):
-        import shutil, sqlite3
+        import sqlite3
         self.build()
         self.cli('hold', '--ticket', 'D', '--hold-version', '0', '--reason', 'compliance')
         full = api.audit(self.home_dir, self.repo)
@@ -507,6 +528,41 @@ class GoalConsole(unittest.TestCase):
         self.assertEqual((runs['BAD']['run'], runs['BAD']['outcome']), (1, 'failed'))
         self.assertIn('JSONDecodeError', runs['BAD']['error'])
         self.assertNotIn('planner', {a['key'] for a in api.roster(self.home_dir, self.repo)['agents'] if a['kind'] == 'builder'})
+
+
+class TailTests(unittest.TestCase):
+    """Review 4.8: the ticket-detail log tail reads a bounded slice, not the whole file."""
+
+    def setUp(self):
+        import tempfile
+        self.dir = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_tail_matches_a_full_read_and_reads_a_bounded_slice(self):
+        path = self.dir / 'big.log'
+        text = ''.join(f'line {i} \u00e9\u4e2d\U0001f600\r\n' for i in range(20000))
+        path.write_bytes(text.encode('utf-8'))
+        self.assertEqual(api._tail(path), path.read_text(encoding='utf-8')[-api.TAIL:])
+        reads = []
+        real_open = Path.open
+
+        def spy(self, *a, **kw):
+            handle = real_open(self, *a, **kw)
+            real_read = handle.read
+            handle.read = lambda *ra: reads.append(len(data := real_read(*ra))) or data
+            return handle
+        with unittest.mock.patch.object(Path, 'open', spy):
+            api._tail(path)
+        self.assertEqual(reads, [4 * api.TAIL])
+
+    def test_short_and_missing_files(self):
+        path = self.dir / 'short.log'
+        path.write_bytes(b'a\r\nb\rc')
+        self.assertEqual(api._tail(path), 'a\nb\nc')
+        self.assertIsNone(api._tail(self.dir / 'missing.log'))
 
 
 if __name__ == '__main__':

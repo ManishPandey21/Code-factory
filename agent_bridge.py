@@ -39,6 +39,14 @@ FULL_CLAUDE_ID = re.compile(r'claude-(?:[a-z]+(?:-[0-9]+)+|[0-9]+(?:-[0-9]+)*-[a
 MODEL_OVERRIDES = ('ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL',
                    'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL',
                    'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_SUBAGENT_EFFORT')
+# What reviewer_environment copies into a fresh reviewer profile (docs/CONFIGURATION.md).
+PLATFORM_KEYS = frozenset({'PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ'})
+# Network reachability is host configuration, not builder context: without these a
+# reviewer behind a corporate proxy/private CA cannot reach its provider. Matched case-blind.
+NETWORK_KEYS = frozenset({'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'ALL_PROXY', 'SSL_CERT_FILE',
+                          'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE'})
+AUTH_KEYS = {'codex': frozenset({'OPENAI_API_KEY', 'CODEX_API_KEY'}),
+             'claude': frozenset({'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'})}
 
 
 class RoutingError(ValueError):
@@ -114,15 +122,8 @@ def write_evidence(path, data):
 @contextlib.contextmanager
 def reviewer_environment(provider):
     """Keep the entire CLI lifetime inside a new, nonpersistent user profile."""
-    platform_keys = {'PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT',
-                     'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ'}
-    # Network reachability is host configuration, not builder context: without
-    # these a reviewer behind a corporate proxy/private CA cannot reach its provider.
-    platform_keys |= {k for k in os.environ if k.upper() in {
-        'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'ALL_PROXY', 'SSL_CERT_FILE',
-        'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE'}}
-    auth_keys = ({'OPENAI_API_KEY', 'CODEX_API_KEY'} if provider == 'codex'
-                 else {'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'})
+    platform_keys = set(PLATFORM_KEYS) | {k for k in os.environ if k.upper() in NETWORK_KEYS}
+    auth_keys = AUTH_KEYS['codex' if provider == 'codex' else 'claude']
     env = {key: value for key, value in os.environ.items()
            if key in platform_keys | auth_keys}
     source_home = Path.home()
@@ -298,6 +299,15 @@ def validate_grants(a):
             raise ValueError(f'--memory-snapshot must be an existing absolute file: {a.memory_snapshot}')
         if not a.memory_outbox.is_absolute() or a.memory_outbox.is_symlink() or not a.memory_outbox.is_dir():
             raise ValueError(f'--memory-outbox must be an existing absolute folder: {a.memory_outbox}')
+    if (a.skill_catalog is None) != (a.skill_outbox is None):
+        raise ValueError('--skill-catalog and --skill-outbox go together')
+    if a.skill_catalog is not None:
+        if a.mode != 'builder':
+            raise ValueError('on-demand skills are for builders only')
+        if not a.skill_catalog.is_absolute() or a.skill_catalog.is_symlink() or not a.skill_catalog.is_file():
+            raise ValueError(f'--skill-catalog must be an existing absolute file: {a.skill_catalog}')
+        if not a.skill_outbox.is_absolute() or a.skill_outbox.is_symlink() or not a.skill_outbox.is_dir():
+            raise ValueError(f'--skill-outbox must be an existing absolute folder: {a.skill_outbox}')
 
 
 MEMORY_SERVER = 'factory_memory'
@@ -311,16 +321,38 @@ def memory_server(a):
 
 
 MEMORY_PREFLIGHT_SECONDS = 30
+SKILL_SERVER = 'factory_skills'
+SKILL_TOOLS = ('Skill', 'SkillTool')
+
+
+def skill_server(a):
+    """The command that starts this run's on-demand skill MCP server (see skill_mcp.py)."""
+    script = Path(__file__).resolve().with_name('skill_mcp.py')
+    return sys.executable, [str(script), '--catalog', str(a.skill_catalog), '--outbox', str(a.skill_outbox)]
+
+
+def mcp_servers(a):
+    """Every MCP server this run gets, by name: (command, args)."""
+    out = {}
+    if a.memory_snapshot is not None:
+        out[MEMORY_SERVER] = memory_server(a)
+    if a.skill_catalog is not None:
+        out[SKILL_SERVER] = skill_server(a)
+    return out
 
 
 def check_memory_server(a):
+    check_server(memory_server(a), MEMORY_TOOLS, 'memory')
+
+
+def check_server(server, expected, label):
     """Start this run's memory server once, as the CLI will, and require both tools.
 
     A server that dies at start (bad snapshot, an interpreter too old for its imports) reaches the
     CLI only as "CONNECTION_CLOSED", and the builder then runs without memory while the run still
     looks fine. Refuse the run instead, with the server's own error.
     """
-    command, args = memory_server(a)
+    command, args = server
     msgs = [{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
              'params': {'protocolVersion': '2025-06-18', 'capabilities': {},
                         'clientInfo': {'name': 'agent_bridge', 'version': '1'}}},
@@ -330,45 +362,47 @@ def check_memory_server(a):
         proc = subprocess.run([command, *args], input=''.join(json.dumps(m) + '\n' for m in msgs),
                               capture_output=True, text=True, encoding='utf-8', timeout=MEMORY_PREFLIGHT_SECONDS)
     except subprocess.TimeoutExpired:
-        raise ValueError(f'memory server did not start: no answer within {MEMORY_PREFLIGHT_SECONDS} s') from None
+        raise ValueError(f'{label} server did not start: no answer within {MEMORY_PREFLIGHT_SECONDS} s') from None
     tools = []
     for line in proc.stdout.splitlines():
         with contextlib.suppress(ValueError, AttributeError, TypeError):
             msg = json.loads(line)
             if msg.get('id') == 2:
                 tools = sorted(t.get('name') for t in msg['result']['tools'])
-    if tools != sorted(MEMORY_TOOLS):
+    if tools != sorted(expected):
         err = [line for line in proc.stderr.strip().splitlines() if line.strip()]
-        raise ValueError(f'memory server did not start (exit {proc.returncode}): '
+        raise ValueError(f'{label} server did not start (exit {proc.returncode}): '
                          + (' | '.join(err[-3:]) if err else f'it listed tools {tools}'))
 
 
-def claude_memory_status(stdout):
-    """The factory_memory status in a Claude stream-json init message, or None when not reported."""
+def claude_memory_status(stdout, server=MEMORY_SERVER):
+    """An MCP server's status (factory_memory by default) in a Claude stream-json init message, or None."""
     for line in stdout.splitlines():
         with contextlib.suppress(ValueError):
             item = json.loads(line)
             if isinstance(item, dict) and item.get('type') == 'system' and item.get('subtype') == 'init':
-                for server in item.get('mcp_servers') or []:
-                    if isinstance(server, dict) and server.get('name') == MEMORY_SERVER:
-                        return str(server.get('status'))
+                for entry in item.get('mcp_servers') or []:
+                    if isinstance(entry, dict) and entry.get('name') == server:
+                        return str(entry.get('status'))
                 return None
     return None
 
 
 def claude_memory_config(a, folder):
-    command, args = memory_server(a)
+    servers = {name: {'type': 'stdio', 'command': command, 'args': args}
+               for name, (command, args) in mcp_servers(a).items()}
     path = Path(folder) / 'factory-memory-mcp.json'
-    path.write_text(json.dumps({'mcpServers': {MEMORY_SERVER: {'type': 'stdio', 'command': command, 'args': args}}}),
-                    encoding='utf-8')
+    path.write_text(json.dumps({'mcpServers': servers}), encoding='utf-8')
     return ['--mcp-config', str(path), '--strict-mcp-config']
 
 
 def codex_memory_config(a):
-    command, args = memory_server(a)
-    # JSON strings and arrays are valid TOML values, so -c takes them as they are.
-    return ['-c', f'mcp_servers.{MEMORY_SERVER}.command={json.dumps(command)}',
-            '-c', f'mcp_servers.{MEMORY_SERVER}.args={json.dumps(args)}']
+    out = []
+    for name, (command, args) in mcp_servers(a).items():
+        # JSON strings and arrays are valid TOML values, so -c takes them as they are.
+        out += ['-c', f'mcp_servers.{name}.command={json.dumps(command)}',
+                '-c', f'mcp_servers.{name}.args={json.dumps(args)}']
+    return out
 
 
 def read_rule(folder):
@@ -387,6 +421,8 @@ def claude_tool_rules(a):
     rules = [read_rule(d) for d in a.read_dir] + [f'Bash({c}:*)' for c in a.allow_command]
     if a.memory_snapshot is not None:
         rules += [f'mcp__{MEMORY_SERVER}__{tool}' for tool in MEMORY_TOOLS]
+    if a.skill_catalog is not None:
+        rules += [f'mcp__{SKILL_SERVER}__{tool}' for tool in SKILL_TOOLS]
     return rules
 
 
@@ -423,6 +459,10 @@ def main():
                    help='builder only: project-memory snapshot for the RecallMemory/RecordMemory tools')
     p.add_argument('--memory-outbox', type=Path,
                    help='builder only: folder where RecordMemory proposals are written for the controller')
+    p.add_argument('--skill-catalog', type=Path,
+                   help='builder only: on-demand skill catalog for the Skill/SkillTool tools')
+    p.add_argument('--skill-outbox', type=Path,
+                   help='builder only: folder where the skill server logs invocations for the controller')
     a = p.parse_args()
     validate_grants(a)
     if a.result_file.exists() or a.result_file.is_symlink():
@@ -440,6 +480,8 @@ def main():
                 'tool_grants': {'read_dirs': [str(d) for d in a.read_dir], 'commands': list(a.allow_command)}}
     if a.memory_snapshot is not None:
         evidence['tool_grants']['memory_tools'] = list(MEMORY_TOOLS)
+    if a.skill_catalog is not None:
+        evidence['tool_grants']['skill_tools'] = list(SKILL_TOOLS)
     try:
         if a.effort is None:
             raise RoutingError('--strict-routing requires --effort')
@@ -478,6 +520,10 @@ def run(a, evidence):
         check_memory_server(a)
         if evidence is not None:
             evidence['memory_server'] = {'preflight': 'ok'}
+    if a.skill_catalog is not None:
+        check_server(skill_server(a), SKILL_TOOLS, 'skill')
+        if evidence is not None:
+            evidence['skill_server'] = {'preflight': 'ok'}
     profile = reviewer_environment(a.provider) if a.mode != 'builder' else contextlib.nullcontext(None)
     with profile as env, tempfile.TemporaryDirectory(prefix='infra-memory-mcp-') as mcp_folder:
         if a.provider == 'codex':
@@ -486,7 +532,7 @@ def run(a, evidence):
                 args = [resolve_cli('codex', env), 'exec', '--ephemeral', '--model', a.model, '--sandbox',
                         'workspace-write' if a.mode == 'builder' else 'read-only',
                         '--output-last-message', str(final), '-']
-                if a.memory_snapshot is not None:
+                if a.memory_snapshot is not None or a.skill_catalog is not None:
                     args[2:2] = codex_memory_config(a)
                 if evidence is not None:
                     args[2:2] = ['-c', f'model_reasoning_effort="{a.effort}"']
@@ -523,7 +569,7 @@ def run(a, evidence):
                     args[args.index('json')] = 'stream-json'
                     args.append('--verbose')
                     transcript = a.result_file.with_name(a.result_file.stem + '.transcript.jsonl')
-            if a.memory_snapshot is not None:
+            if a.memory_snapshot is not None or a.skill_catalog is not None:
                 args += claude_memory_config(a, mcp_folder)
             rules = claude_tool_rules(a)
             if rules:
@@ -551,6 +597,12 @@ def run(a, evidence):
                     if status is not None and status != 'connected':
                         raise ValueError(f'Claude reported {MEMORY_SERVER} status {status!r}: the builder ran '
                                          'without its memory tools')
+                if a.skill_catalog is not None:
+                    status = claude_memory_status(result.stdout, SKILL_SERVER)
+                    evidence['skill_server']['cli_status'] = status
+                    if status is not None and status != 'connected':
+                        raise ValueError(f'Claude reported {SKILL_SERVER} status {status!r}: the builder ran '
+                                         'without its skill tools')
             elif not result.returncode:
                 envelope = json.loads(result.stdout)
             else:

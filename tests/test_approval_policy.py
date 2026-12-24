@@ -101,7 +101,11 @@ class PolicyIntegration(unittest.TestCase):
         self.assertIn('excluded by the policy', details['C'])
 
     def test_repaired_candidate_is_left_for_a_person(self):
-        self.configure_policy(); self.add('B', title='REPAIR')
+        self.configure_policy()
+        c = json.loads(self.cfg.read_text(encoding='utf-8'))
+        c['repair_policy']['auto'] = {'categories': ['lint', 'imports', 'test_naming', 'formatting']}
+        self.cfg.write_text(json.dumps(c), encoding='utf-8'); self.commit()
+        self.add('B', title='LINT REPAIR')
         stop = self.pilot()
         row = self.states()['B']
         self.assertEqual((row['state'], row['attempts']), ('AWAITING_HUMAN', 2))

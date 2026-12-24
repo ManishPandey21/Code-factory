@@ -14,7 +14,8 @@ They make the CI checks in `.github/workflows/tests.yml` binding on `main`.
   - `test (macos-latest, 3.14)`
   - `test (windows-latest, 3.10)`
   - `test (windows-latest, 3.14)`
-  - `console` (typecheck, tests and build of `control-plane/`)
+  - `console` (typecheck, lint, tests and build of `control-plane/`)
+  - `lint` (`ruff check .` on the Python code)
   - `checksums` (`python scripts/checksums.py --check`)
 - Block force pushes.
 - Block deletion of the branch.
@@ -51,6 +52,7 @@ gh api --method POST repos/ManishPandey21/Code-factory/rulesets --input - <<'JSO
         {"context": "test (windows-latest, 3.10)"},
         {"context": "test (windows-latest, 3.14)"},
         {"context": "console"},
+        {"context": "lint"},
         {"context": "checksums"}
       ]}}
   ]
@@ -60,7 +62,7 @@ JSON
 
 ## Order
 
-Apply the ruleset only after the CI run of the pull request that adds the `console` and
+Apply the ruleset only after the CI run of the pull request that adds the `console`, `lint` and
 `checksums` jobs has shown those job names. A required check that has never reported
 cannot be satisfied and would block every merge.
 

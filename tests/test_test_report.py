@@ -1,6 +1,5 @@
 """Native-report transport fixtures, not claims of frontend/backend coverage."""
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
