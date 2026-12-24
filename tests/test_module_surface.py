@@ -55,5 +55,23 @@ class RuntimeSurfaceTests(unittest.TestCase):
         self.assertIs(runtime.GIT_LOCK, locks.GIT_LOCK)
 
 
+class FactorySplitSurfaceTests(unittest.TestCase):
+    """Subcommand bodies moved to cli/; factory.<name> still reaches each one."""
+
+    MOVED = {'cli.publication': ('publish', 'policy_approve'),
+             'cli.reconcile': ('ANCESTRY_LOST', 'RESTORABLE', 'merged_from', 'reconcile_ancestry'),
+             'cli.refresh': ('REFRESH_REFUSALS', 'refresh', 'clean_base'),
+             'cli.commands': ('memory_command', 'coordinator_command', 'goal_command', 'proposal_command',
+                              'plan_command', 'context_show', 'context_command')}
+
+    def test_moved_names_are_re_exported(self):
+        import importlib
+        for module, names in self.MOVED.items():
+            owner = importlib.import_module(module)
+            for name in names:
+                with self.subTest(name=name):
+                    self.assertIs(getattr(factory, name), getattr(owner, name))
+
+
 if __name__ == '__main__':
     unittest.main()
