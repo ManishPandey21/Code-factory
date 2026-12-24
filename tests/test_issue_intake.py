@@ -149,7 +149,7 @@ class IssueIntakeTests(unittest.TestCase):
             else:
                 self.fail('Unexpected remote command: ' + repr(args))
         repo, home = factory.locations(self.repo)
-        with factory.lock(home), patch('factory.invoke', side_effect=remote), contextlib.redirect_stdout(io.StringIO()):
+        with factory.lock(home), patch('cli.publication.invoke', side_effect=remote), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(factory.publish(repo, home, factory.config(repo), 'A', True), 0)
         self.assertEqual(len(created), 1)
 
