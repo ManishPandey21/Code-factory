@@ -277,7 +277,10 @@ class ProposalCliTests(unittest.TestCase):
     def test_autopilot_and_policy_approve_cannot_approve_proposals(self):
         for name in ('autopilot.py', 'approval_policy.py', 'dispatch.py'):
             self.assertNotIn('approve_proposal', (ROOT / name).read_text(encoding='utf-8'), name)
-        source = (ROOT / 'factory.py').read_text(encoding='utf-8')
+        # The one call lives in proposal_command, moved from factory.py to cli/commands.py.
+        for name in ('factory.py', 'cli/publication.py', 'cli/reconcile.py', 'cli/refresh.py'):
+            self.assertNotIn('approve_proposal', (ROOT / name).read_text(encoding='utf-8'), name)
+        source = (ROOT / 'cli' / 'commands.py').read_text(encoding='utf-8')
         self.assertEqual(source.count('approve_proposal'), 1)
         head = source[:source.index('approve_proposal')]
         self.assertIn("if sub == 'approve':", head[-120:])
