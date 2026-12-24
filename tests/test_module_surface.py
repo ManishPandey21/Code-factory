@@ -73,5 +73,20 @@ class FactorySplitSurfaceTests(unittest.TestCase):
                     self.assertIs(getattr(factory, name), getattr(owner, name))
 
 
+class ControlPlaneSplitSurfaceTests(unittest.TestCase):
+    """control_plane_api.py was split by feature into api/; every moved name is still reachable."""
+
+    MOVED = {'api.common': ['SHA', 'TAIL', 'DIFF_LIMIT', 'NOT_INSTRUMENTED', '_ledger', '_config', '_rows', '_kind', '_route', '_reviewer_key', '_lock_live', '_in_flight_owned', '_review_lenses', '_journal', '_git', '_tail', '_table', '_records', '_short', '_decode'], 'api.agents': ['_planner_runs', 'roster', '_memory', 'memory'], 'api.tickets': ['commands', 'currency', '_ticket_errors', 'ROW_ID', 'DERIVED_COLUMNS', '_derived', 'ticket_detail'], 'api.queue': ['CATEGORY', 'PRIORITY', 'queue'], 'api.goals': ['_goal_tickets', '_goal_proposals', 'GOAL_ACTIONS', '_decision', 'goal_detail', 'goals'], 'api.graph': ['PHASE', '_layers', 'graph'], 'api.floor': ['SUCCESS', 'TO_HUMAN', 'FAILURE', '_median', 'WINDOWS', 'floor'], 'api.audit': ['HUMAN_ACTIONS', 'BIG_FIELDS', '_describe', '_audit_rows', '_integrity', 'audit_event', 'audit'], 'api.worktrees': ['worktrees'], 'api.runs': ['RUN_FILE', 'RUN_DIR', 'LOG_TAIL', '_role_of', '_result_summary', 'runs', 'run_log', '_invocations']}
+
+    def test_moved_names_are_re_exported(self):
+        import importlib
+        import control_plane_api
+        for module, names in self.MOVED.items():
+            owner = importlib.import_module(module)
+            for name in names:
+                with self.subTest(name=name):
+                    self.assertIs(getattr(control_plane_api, name), getattr(owner, name))
+
+
 if __name__ == '__main__':
     unittest.main()
