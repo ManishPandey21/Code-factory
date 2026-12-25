@@ -47,7 +47,10 @@ is wrong:
 | `backend-integration` | the tip is ignored | even split, `tests/test_core.py` |
 
 `--agents scripted` uses [scripted_agent.py](scripted_agent.py), which writes a
-known-good reference solution and is never presented as a model run.
+known-good reference solution and is never presented as a model run. It runs through the
+bridge's [scripted provider](../../docs/PROVIDERS.md#the-scripted-provider), which records each
+run with no model and no token usage. The pilot sets `"scripted_reviews": true` and prints
+which reviews a fixture produced.
 `tests/test_sample_app.py` runs it, and also checks that a builder whose tests skip
 validation (`SAMPLE_APP_WEAK_TESTS=1`) is blocked by the `backend-api` control.
 

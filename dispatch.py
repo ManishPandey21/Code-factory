@@ -274,8 +274,9 @@ def execute_ticket(repo, home, c, ticket, base, repair=None, repair_request=None
             spec = c['commands']['risk_assessor']
             prompt = risk_prompt(head, base, result, ticket, files, spec)
             run_agent(spec, checkout, logs / 'risk-prompt.txt', result, logs / 'risk.log', c['timeout_seconds'], prompt)
-            risk = review_policy.assess(policy, json.loads(result.read_text(encoding='utf-8')), files, head, base, ticket['role'] == 'critical')
             routing = routing_evidence(result, spec)
+            risk = review_policy.assess(policy, json.loads(result.read_text(encoding='utf-8')), files, head, base,
+                                        ticket['role'] == 'critical', scripted=review_policy.scripted_routing({'routing': routing}))
             if routing:
                 risk['routing'] = routing
             risk['artifact'] = {'file': str(result), 'sha256': sha_file(result)}

@@ -59,7 +59,7 @@ def publish(repo, home, c, ticket_id, execute):
                 raise FactoryError('Origin base differs from reviewed base; fresh checks/review required')
         verify_remote_base('before')
         # Revalidate all risk, approval, review and test artifacts after remote access.
-        verify_candidate(repo, c, row)
+        reviewed = verify_candidate(repo, c, row)
         if dirty(work) or git(work, 'rev-parse', 'HEAD') != head or git(repo, 'rev-parse', c['base_ref']) != base:
             raise FactoryError('Snapshot changed during publication checks')
         remote(['git', 'push', 'origin', head + ':refs/heads/' + branch], logs / 'push.log')
@@ -87,7 +87,8 @@ def publish(repo, home, c, ticket_id, execute):
             body = logs / 'pr-body.md'
             body.write_text(f"Ticket: {ticket_id}\n\nCandidate: {head}\nBase: {base}\n\n"
                             'LOCAL verification only: independently executed policy-selected tests and every policy-selected cold review passed on this exact commit.\n\n'
-                            'Evidence digests: ' + ', '.join(checks['cold'].values()) + '\n\n'
+                            'Evidence digests: ' + ', '.join(checks['cold'].values()) + '\n\n' +
+                            scripted_notice(reviewed) +
                             'This draft requires human review and merge. No automatic merge is enabled.\n\n' +
                             anchor_text(anchor) +
                             ('\nRefs ' + source_issue['url'] + '\n' if source_issue else ''), encoding='utf-8')
@@ -155,3 +156,16 @@ def policy_approve(repo, home, c, args):
     update(home, args.ticket, 'READY', review_json=json.dumps(review), error=None)
     print(json.dumps({'id': args.ticket, 'head': args.head, 'state': 'READY', 'decided_by': 'policy'}))
     return 0
+
+
+def scripted_notice(review):
+    """Say plainly which reviews came from a scripted fixture: they are not AI reviews."""
+    lenses = sorted(k for k, r in (review.get('lenses') or {}).items() if review_policy.scripted_routing(r))
+    names = [lens + ' review' for lens in lenses]
+    if review_policy.scripted_routing(review.get('risk')):
+        names.append('risk assessment')
+    if not names:
+        return ''
+    return ('SCRIPTED FIXTURE, NOT AN AI MODEL: the ' + ', '.join(names) + (' were' if len(names) > 1 else ' was') +
+            ' produced by a scripted fixture, not by an AI reviewer.\n\n')
+

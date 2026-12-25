@@ -40,11 +40,14 @@ class Provider:
     Attributes: ``name`` (the ``--provider`` value), ``label`` (for messages), ``auth_keys``
     (environment variables that carry its login into a reviewer profile), ``config_env`` and
     ``config_default`` (where its config folder is), ``credential_name`` (the login file copied
-    into the profile) and ``reports_served_models``.
+    into the profile), ``reports_served_models`` and ``is_ai``. A provider with ``is_ai = False``
+    (the scripted fixture) runs no model: the core refuses model, effort and routing flags and tool
+    grants for it, and always writes routing evidence that says so.
     """
     name = label = config_env = config_default = credential_name = None
     auth_keys = frozenset()
     reports_served_models = False
+    is_ai = True
 
     def check_request(self, a):
         """Under strict routing: raise RoutingError if the model/effort pair cannot be honoured."""

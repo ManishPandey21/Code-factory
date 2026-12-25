@@ -465,13 +465,25 @@ def strict_routing(spec):
 def routing_evidence(result_path, spec):
     """The bridge's routing evidence for one agent run; required when the command pins routing."""
     path = Path(result_path).with_name(Path(result_path).stem + '.routing.json')
+    scripted = review_policy.scripted_command(spec)
     if path.is_symlink() or not path.is_file():
         if strict_routing(spec):
             raise FactoryError(f'Missing routing evidence {path.name} for a strict-routing command')
+        if scripted:
+            raise FactoryError(f'Missing routing evidence {path.name} for a scripted command')
         return None
     data = json.loads(path.read_text(encoding='utf-8'))
     if not isinstance(data, dict) or data.get('outcome') != 'ok':
         raise FactoryError(f'Routing evidence {path.name} does not record a successful run')
+    if scripted or data.get('provider') == 'scripted':
+        # Never shown as an AI run: no model, no token usage, and the fixture that produced it.
+        if (not scripted or data.get('provider') != 'scripted' or data.get('ai_generated') is not False
+                or data.get('model') != 'not_applicable' or data.get('token_usage') != 'not_applicable'):
+            raise FactoryError(f'Routing evidence {path.name} does not match the scripted command')
+        return {'file': str(path), 'sha256': sha_file(path), 'provider': 'scripted', 'ai_generated': False,
+                'model': 'not_applicable', 'token_usage': 'not_applicable', 'script': data.get('script'),
+                'requested_model': None, 'requested_effort': None, 'served_models': None,
+                'served_models_verified': False, 'total_cost_usd': None, 'duration_ms': None, 'num_turns': None}
     if strict_routing(spec):
         if data.get('schema') != 1 or type(data.get('exit_code')) is not int or data['exit_code'] != 0:
             raise FactoryError('Invalid routing evidence schema or exit status')

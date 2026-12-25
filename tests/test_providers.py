@@ -32,15 +32,19 @@ class ProviderContractTests(unittest.TestCase):
         self.assertEqual([n for n in OLD_NAMES if not hasattr(agent_bridge, n)], [])
 
     def test_registry_keeps_the_cli_choices(self):
-        self.assertEqual(list(PROVIDERS), ['claude', 'codex'])
+        self.assertEqual(list(PROVIDERS), ['claude', 'codex', 'scripted'])
         self.assertEqual(agent_bridge.AUTH_KEYS, {'claude': frozenset({'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'}),
-                                                  'codex': frozenset({'OPENAI_API_KEY', 'CODEX_API_KEY'})})
+                                                  'codex': frozenset({'OPENAI_API_KEY', 'CODEX_API_KEY'}),
+                                                  'scripted': frozenset()})
 
     def test_every_provider_implements_the_interface(self):
         for name, p in PROVIDERS.items():
             with self.subTest(name):
                 self.assertIsInstance(p, Provider)
                 self.assertEqual(p.name, name)
+                if not p.is_ai:   # the scripted fixture: no login, no model checks (tests/test_scripted_provider.py)
+                    self.assertFalse(p.auth_keys or p.credential_name or p.reports_served_models)
+                    continue
                 for attr in ('label', 'config_env', 'config_default', 'credential_name'):
                     self.assertTrue(getattr(p, attr), attr)
                 self.assertTrue(p.auth_keys)
