@@ -13,15 +13,18 @@ agent CLIs live in `providers/`, one module per CLI, behind one interface
 
 ## What stays in the bridge core
 
-A provider only says how to run its CLI and how to read its answer. Every safety check stays in
-`agent_bridge.py`, so no provider can skip one:
+A provider says how to run its CLI and how to read its answer, including the CLI-specific parts
+of strict routing: Claude's model-override removal, `maxEffortLevel` cap check and `--effort`
+flag, and Codex's effort setting. The checks every provider needs stay in `agent_bridge.py`, so
+no provider can skip them:
 
 - grant validation (`--read-dir`, `--allow-command`, memory and skill tools)
 - the reviewer's disposable profile: which environment keys pass, which login file is copied, and
   writing back a refreshed login
 - the memory and skill server preflights
-- under `--strict-routing`: requiring an effort, the provider's own request check, the
-  served-model check (`check_served`), and writing the routing evidence file
+- under `--strict-routing`: requiring an effort, calling the provider's request check, the
+  served-model check (`check_served`), refusing a run whose provider normally reports model usage
+  but reported none, and writing the routing evidence file
 - refusing stale result, marker and evidence paths, refusing a changed prompt, and writing the
   result file
 

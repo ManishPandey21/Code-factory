@@ -95,6 +95,10 @@ class CoreChecksTests(unittest.TestCase):
         code, record, written = self.run_with(Outcome(output='done'), reports=False)
         self.assertEqual((code, record['served_models_verified'], written), (0, False, True))
 
+    def test_a_usage_reporting_provider_that_reports_none_is_refused(self):
+        with self.assertRaisesRegex(RoutingError, 'Fake reported no model usage'):
+            self.run_with(Outcome(output='done'))
+
     def test_non_text_output_is_refused(self):
         with self.assertRaisesRegex(ValueError, 'Fake did not return a textual final result'):
             self.run_with(Outcome(output={'not': 'text'}, served={'claude-opus-4-1-20250805': {}}))

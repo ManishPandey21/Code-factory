@@ -328,6 +328,8 @@ def run(a, evidence):
         outcome = provider.execute(a, prompt, env, evidence, mcp_folder)
         if outcome.code is not None:
             return outcome.code
+        if evidence is not None and provider.reports_served_models and outcome.served is None:
+            raise RoutingError(f'{provider.label} reported no model usage; the served model cannot be checked')
         if evidence is not None and outcome.served is not None:
             # Strict routing stays here, in the core: no provider can skip the served-model check.
             check_served(a.model, outcome.served)
