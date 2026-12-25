@@ -25,10 +25,6 @@ from runtime import FactoryError, config, config_hash, dirty, git, overlap, run_
 from skill_inventory import skill_files
 
 PROPOSAL_STATES = ('PROPOSED', 'APPROVED', 'REJECTED', 'INVALID')
-PROPOSALS_SCHEMA = '''CREATE TABLE IF NOT EXISTS proposals (
-    id TEXT PRIMARY KEY, goal_id TEXT NOT NULL, run INTEGER NOT NULL, ticket_json TEXT NOT NULL,
-    rationale TEXT NOT NULL, derived_from TEXT NOT NULL, state TEXT NOT NULL, reason TEXT,
-    decided_by TEXT, note TEXT, created REAL NOT NULL, decided REAL)'''
 MAX_RESULT_BYTES = 64 * 1024
 MAX_CONTEXT_BYTES = 48 * 1024
 MAX_GOAL_TEXT = 2000

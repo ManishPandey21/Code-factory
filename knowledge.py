@@ -15,14 +15,6 @@ OUTCOMES = ('READY', 'AWAITING_HUMAN', 'BLOCKED', 'REJECTED')
 FAILED = ('BLOCKED', 'REJECTED')
 SUMMARY_CHARS = 300
 
-ASSETS_SCHEMA = '''CREATE TABLE IF NOT EXISTS assets (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, goal_id TEXT, ticket_id TEXT NOT NULL, head_sha TEXT NOT NULL,
-    kind TEXT NOT NULL, name TEXT NOT NULL, path TEXT, source TEXT NOT NULL, status TEXT NOT NULL,
-    evidence_sha256 TEXT, at REAL NOT NULL)'''
-EXPLORATION_SCHEMA = '''CREATE TABLE IF NOT EXISTS exploration (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, goal_id TEXT, ticket_id TEXT NOT NULL, attempt INTEGER NOT NULL,
-    head_sha TEXT, outcome TEXT NOT NULL, verdict TEXT, fingerprint TEXT NOT NULL, summary TEXT NOT NULL,
-    evidence_sha256 TEXT, at REAL NOT NULL)'''
 
 
 def fingerprint(text):

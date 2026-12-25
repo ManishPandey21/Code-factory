@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 import re
 import sqlite3
 import time
-from ledger_chain import SCHEMA as CHAIN_SCHEMA, seal
+from ledger_chain import seal
 from ticket_controls import require_unheld
 import ticket_states
 from verification_policy import validate_spec
@@ -64,29 +64,9 @@ def reject_dependency_cycle(con, ticket):
 
 
 def initialize_db(home):
-    with connect(home) as con:
-        con.execute('''CREATE TABLE IF NOT EXISTS tickets (
-            id TEXT PRIMARY KEY, ticket TEXT NOT NULL, state TEXT NOT NULL,
-            branch TEXT, worktree TEXT, base_sha TEXT, head_sha TEXT,
-            review_json TEXT, error TEXT, owner_pid INTEGER, owner_host TEXT,
-            updated REAL NOT NULL)''')
-        con.execute('CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id TEXT NOT NULL, state TEXT NOT NULL, at REAL NOT NULL, details TEXT NOT NULL)')
-        con.execute(CHAIN_SCHEMA)
-        existing = {r[1] for r in con.execute('PRAGMA table_info(tickets)')}
-        for column in ('config_hash', 'checks_json', 'pr_url', 'handoff_json'):
-            if column not in existing:
-                con.execute(f'ALTER TABLE tickets ADD COLUMN {column} TEXT')
-        if 'attempts' not in existing:
-            con.execute('ALTER TABLE tickets ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0')
-        con.execute('''CREATE TABLE IF NOT EXISTS goals (
-            id TEXT PRIMARY KEY, goal_json TEXT NOT NULL, state TEXT NOT NULL,
-            planner_runs INTEGER NOT NULL DEFAULT 0, last_digest TEXT,
-            created REAL NOT NULL, updated REAL NOT NULL)''')
-        from knowledge import ASSETS_SCHEMA, EXPLORATION_SCHEMA
-        con.execute(ASSETS_SCHEMA)
-        con.execute(EXPLORATION_SCHEMA)
-        from planner import PROPOSALS_SCHEMA
-        con.execute(PROPOSALS_SCHEMA)
+    """Create or upgrade the ledger schema; see ``migrations.py``."""
+    import migrations
+    migrations.migrate(home)
 
 
 def inherited_attempts(con, t):
@@ -174,9 +154,6 @@ def update(home, ticket_id, state, repair_request=None, details=None, guard=None
         if current is not None:
             ticket_states.check(ticket_id, current['state'], state)
         if repair_request is not None:
-            con.execute('''CREATE TABLE IF NOT EXISTS repair_requests (
-                ticket_id TEXT NOT NULL, head TEXT NOT NULL, receipt TEXT NOT NULL,
-                PRIMARY KEY(ticket_id,head))''')
             con.execute('INSERT INTO repair_requests VALUES(?,?,?)',
                         (ticket_id, repair_request['head'], repair_request['receipt']))
             record(con, ticket_id, state, {'action': 'repair', **repair_request})

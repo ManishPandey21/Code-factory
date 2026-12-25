@@ -54,7 +54,8 @@ class IssueIntakeTests(unittest.TestCase):
         self.assertTrue(self.invoke()['dry_run'])
         self.assertNotIn('A', self.states()); self.assertEqual(self.event_count(), before)
         with contextlib.closing(sqlite3.connect(self.repo / '.git/infra-factory/ledger.sqlite3')) as con, con:
-            self.assertIsNone(con.execute("SELECT 1 FROM sqlite_master WHERE name='issue_links'").fetchone())
+            # init creates issue_links (migrations.py); the preview must leave it empty.
+            self.assertEqual(con.execute('SELECT COUNT(*) FROM issue_links').fetchone()[0], 0)
         reply = self.invoke(execute=True)
         self.assertFalse(reply['replayed']); self.assertFalse(reply['link_replayed'])
         self.cli('hold', '--ticket', 'A', '--hold-version', '0', '--reason', 'Review source')
