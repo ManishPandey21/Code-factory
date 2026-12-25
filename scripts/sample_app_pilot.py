@@ -94,11 +94,14 @@ def configure(repo, home, a):
         skill = home / 'scripted-skill.md'
         skill.write_text('Scripted stand-in: no model.', encoding='utf-8')
         cfg = json.loads((repo / '.infra-factory/config.json').read_text(encoding='utf-8'))
-        cfg['commands'] = {role: {'argv': [py, str(SAMPLE / 'scripted_agent.py'),
-                                           'reviewer' if role == 'reviewer' else 'builder',
-                                           '{prompt_file}', '{result_file}'],
-                                  'stdin_prompt': False, 'model': 'scripted', 'primary_skill': str(skill)}
+        # The scripted provider: recorded as scripted, never as an AI model, with no model or usage.
+        cfg['commands'] = {role: {'argv': [py, str(FACTORY / 'agent_bridge.py'), '--provider', 'scripted',
+                                           '--mode', 'reviewer' if role == 'reviewer' else 'builder',
+                                           '--script', str(SAMPLE / 'scripted_agent.py'),
+                                           '--prompt-file', '{prompt_file}', '--result-file', '{result_file}'],
+                                  'stdin_prompt': False, 'provider': 'scripted', 'primary_skill': str(skill)}
                            for role in ('backend', 'frontend', 'critical', 'reviewer')}
+        cfg['scripted_reviews'] = True   # a demo: its reviews are labelled scripted, not AI reviews
         cfg['timeout_seconds'] = 300
     else:
         argv = [py, str(FACTORY / 'configure.py'), '--repo', str(repo), '--tdd-skill', a.tdd_skill,
@@ -124,6 +127,9 @@ def summarize(row):
     verdicts = ', '.join('%s=%s' % (k, v.get('verdict')) for k, v in sorted(lenses.items()))
     print('%s: %s  reviews: %s  head: %s' % (row['id'], row['state'], verdicts or '-',
                                             (row.get('head_sha') or '-')[:12]))
+    scripted = sorted(k for k, v in lenses.items() if (v.get('routing') or {}).get('provider') == 'scripted')
+    if scripted:
+        print('  reviewed by a scripted fixture, not an AI model: ' + ', '.join(scripted))
     if row.get('error'):
         print('  error: ' + str(row['error'])[:1500])
 

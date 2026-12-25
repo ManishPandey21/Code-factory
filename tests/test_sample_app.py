@@ -28,6 +28,8 @@ class SampleAppPilotTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, out[-4000:])
         self.assertIn('TIP-001: READY  reviews: spec=PASS, standards=PASS', out)
         self.assertIn('TIP-002: READY  reviews: spec=PASS, standards=PASS', out)
+        # The scripted provider labels every review it produced; none passes as an AI review.
+        self.assertEqual(out.count('reviewed by a scripted fixture, not an AI model: spec, standards'), 2, out[-4000:])
         self.assertIn('Each person pays 28.75', out)
         self.assertIn('PILOT PASSED', out)
 

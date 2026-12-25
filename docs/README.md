@@ -25,7 +25,7 @@ then follow [Getting started](../GETTING_STARTED.md). Everything below is refere
 | [Usage tracing](USAGE_TRACING.md) | Inspecting the local per-invocation usage store. |
 | [Project memory](PROJECT_MEMORY.md) | Giving builders owner-approved notes from earlier work; reviewing memory proposals. |
 | [On-demand skills](ON_DEMAND_SKILLS.md) | Letting builders load named skills (and their MCP tools) with the `Skill` tool. |
-| [Agent providers](PROVIDERS.md) | How the bridge runs Claude Code and Codex through one provider interface, and what stays in the core. |
+| [Agent providers](PROVIDERS.md) | How the bridge runs Claude Code, Codex and the scripted fixture through one provider interface, and what stays in the core. |
 
 ## Configuration
 

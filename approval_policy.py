@@ -9,8 +9,8 @@ invalidates earlier candidates.
 
 The controller, never a model, evaluates the rule. A policy can approve at most
 `medium` risk, never a critical-role ticket, never a candidate the independent
-risk assessor asked a person to see, never protected or excluded paths, and
-never code produced by an automatic repair.
+risk assessor asked a person to see, never a risk assessment made by a scripted
+fixture or a candidate reviewed by one, never protected or excluded paths, and never code produced by an automatic repair.
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def validate(policy, review_policy_config):
     return policy
 
 
-def decide(policy, risk, files, ticket, repaired, protected, matches):
+def decide(policy, risk, files, ticket, repaired, protected, matches, scripted_lenses=()):
     """Return the list of reasons the policy cannot approve; empty means approve."""
     from review_policy import LEVELS
     if policy is None:
@@ -49,6 +49,10 @@ def decide(policy, risk, files, ticket, repaired, protected, matches):
         reasons.append(f"risk level {risk['level']} exceeds policy maximum {policy['max_level']}")
     if (risk.get('assessment') or {}).get('requires_human'):
         reasons.append('the independent risk assessor explicitly asked for a person')
+    if risk.get('scripted_assessor') or (risk.get('routing') or {}).get('provider') == 'scripted':
+        reasons.append('the risk assessment came from a scripted fixture, not an independent assessor')
+    if scripted_lenses:
+        reasons.append('reviews came from a scripted fixture, not an AI reviewer: ' + ', '.join(sorted(scripted_lenses)))
     if ticket.get('role') == 'critical':
         reasons.append('critical-role tickets always need a person')
     if repaired:

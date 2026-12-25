@@ -6,7 +6,13 @@ without a signed-in agent CLI. The builder writes a known-good reference solutio
 (or, with SAMPLE_APP_WEAK_TESTS=1, one whose tests miss validation, which must be blocked);
 the reviewer passes, citing the tests the controller actually observed.
 
-    python scripted_agent.py builder|reviewer PROMPT_FILE RESULT_FILE [ignored...]
+It runs through the bridge's scripted provider (providers/scripted.py), which records every
+run as scripted, with no model and no token usage:
+
+    agent_bridge.py --provider scripted --script scripted_agent.py --mode builder|reviewer ...
+
+The provider runs ``python scripted_agent.py MODE`` with the prompt on stdin and reads the
+final answer from stdout.
 """
 import json
 import os
@@ -142,8 +148,8 @@ def _data_block(label, prompt):
 
 
 def main(argv):
-    mode, prompt_path, result_path = argv[:3]
-    prompt = Path(prompt_path).read_text(encoding='utf-8')
+    mode = argv[0]
+    prompt = sys.stdin.read()
     ticket = ticket_from(prompt)
     if mode == 'builder':
         files = dict(SOLUTION[ticket['id']])
@@ -155,7 +161,7 @@ def main(argv):
         for path, text in files.items():
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             Path(path).write_text(text, encoding='utf-8')
-        Path(result_path).write_text('{}', encoding='utf-8')
+        print('Scripted fixture wrote the reference solution for ' + ticket['id'])
         return 0
     git = lambda *a: subprocess.check_output(['git', *a], text=True, encoding='utf-8').strip()
     evidence = json.loads(_data_block('COLD_TEST_EVIDENCE', prompt))
@@ -170,7 +176,7 @@ def main(argv):
               'acceptance_covered': list(range(len(evidence['acceptance']))),
               'acceptance_tests': [{'acceptance': i, 'tests': [{'check': check['id'], 'test': test}]}
                                    for i in range(len(evidence['acceptance']))]}
-    Path(result_path).write_text(json.dumps(result), encoding='utf-8')
+    print(json.dumps(result))
     return 0
 
 

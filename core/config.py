@@ -69,6 +69,25 @@ def validate_strict_command(name, spec):
                            + '; '.join(problems))
 
 
+def validate_scripted_command(name, spec, allow_reviews):
+    """A scripted fixture claims no model, and never stands in for independent review unless the
+    configuration says so in plain sight."""
+    if not review_policy.scripted_command(spec):
+        return
+    if spec.get('provider') != 'scripted':
+        raise FactoryError(f'commands.{name} runs --provider scripted, so its provider must be "scripted"')
+    for field in ('model', 'effort'):
+        if spec.get(field) not in (None, ''):
+            raise FactoryError(f'commands.{name} is a scripted fixture, not an AI model: leave {field} empty '
+                               '(it is recorded as not applicable)')
+    if '--strict-routing' in (spec.get('argv') or []):
+        raise FactoryError(f'commands.{name} is a scripted fixture: strict routing pins an AI model and is refused')
+    if review_policy.review_command(name) and allow_reviews is not True:
+        raise FactoryError(f'commands.{name} is a scripted fixture, which is not an independent AI review. '
+                           'Set "scripted_reviews": true only for demos and tests: those reviews are then '
+                           'labelled scripted, and a scripted risk assessment always needs a person.')
+
+
 def config(repo):
     c = json.loads((repo / '.infra-factory/config.json').read_text(encoding='utf-8'))
     if not isinstance(c, dict) or c.get('version') != 1 or not isinstance(c.get('base_ref'), str):
@@ -80,7 +99,10 @@ def config(repo):
     if (not isinstance(c.get('commands'), dict) or not all(isinstance(x, dict) for x in c['commands'].values())
             or not isinstance(c.get('checks'), list)):
         raise FactoryError('Config requires a commands object of command objects and a checks array')
+    if type(c.get('scripted_reviews', False)) is not bool:
+        raise FactoryError('scripted_reviews must be true or false')
     for name, spec in c['commands'].items():
+        validate_scripted_command(name, spec, c.get('scripted_reviews'))
         validate_strict_command(name, spec)
     if c.get('workflow', 'classic') not in ('classic', 'egm'):
         raise FactoryError('workflow must be classic or egm')

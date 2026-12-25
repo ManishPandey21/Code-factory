@@ -377,7 +377,8 @@ def verify_candidate(repo, c, row, require_pass=True, require_approval=True):
     validate_handoff(work, ticket, required=c.get('workflow') == 'egm')
     validate_handoff(repo, ticket, required=c.get('workflow') == 'egm')
     selected_checks = validate_policy(c, ticket)
-    for r in review['lenses'].values():
+    from dispatch import reviewer_spec_for   # dispatch imports this module
+    for lens, r in review['lenses'].items():
         artifact = r.get('artifact')
         if artifact:
             if sha_file(artifact['file']) != artifact['sha256']:
@@ -390,6 +391,9 @@ def verify_candidate(repo, c, row, require_pass=True, require_approval=True):
         for receipt in (r.get('routing'),):
             if receipt and sha_file(receipt['file']) != receipt['sha256']:
                 raise FactoryError('Routing evidence changed')
+        if review_policy.scripted_command(reviewer_spec_for(c, ticket, lens)) and (
+                not review_policy.scripted_routing(r)):
+            raise FactoryError('A scripted review lost its routing evidence; run fresh verification')
         evidence = r.get('evidence', {})
         validate_review_evidence(r, evidence, ticket)
         if evidence.get('head') != head or evidence.get('base') != base or evidence.get('policy') != config_hash(c):
@@ -413,7 +417,11 @@ def verify_candidate(repo, c, row, require_pass=True, require_approval=True):
     if checks != expected:
         raise FactoryError('Missing or stale cold check evidence')
     if policy.get('risk') is not None:
-        risk = review_policy.check_risk(review.get('risk'), policy, files, head, base, ticket['role'] == 'critical')
+        scripted_risk = review_policy.scripted_command(c['commands'].get('risk_assessor'))
+        risk = review_policy.check_risk(review.get('risk'), policy, files, head, base, ticket['role'] == 'critical',
+                                        scripted=scripted_risk)
+        if scripted_risk and not review_policy.scripted_routing(risk):
+            raise FactoryError('A scripted risk assessment lost its routing evidence; run fresh verification')
         receipt = risk.get('routing')
         if receipt and sha_file(receipt['file']) != receipt['sha256']:
             raise FactoryError('Risk routing evidence changed')
@@ -465,13 +473,25 @@ def strict_routing(spec):
 def routing_evidence(result_path, spec):
     """The bridge's routing evidence for one agent run; required when the command pins routing."""
     path = Path(result_path).with_name(Path(result_path).stem + '.routing.json')
+    scripted = review_policy.scripted_command(spec)
     if path.is_symlink() or not path.is_file():
         if strict_routing(spec):
             raise FactoryError(f'Missing routing evidence {path.name} for a strict-routing command')
+        if scripted:
+            raise FactoryError(f'Missing routing evidence {path.name} for a scripted command')
         return None
     data = json.loads(path.read_text(encoding='utf-8'))
     if not isinstance(data, dict) or data.get('outcome') != 'ok':
         raise FactoryError(f'Routing evidence {path.name} does not record a successful run')
+    if scripted or data.get('provider') == 'scripted':
+        # Never shown as an AI run: no model, no token usage, and the fixture that produced it.
+        if (not scripted or data.get('provider') != 'scripted' or data.get('ai_generated') is not False
+                or data.get('model') != 'not_applicable' or data.get('token_usage') != 'not_applicable'):
+            raise FactoryError(f'Routing evidence {path.name} does not match the scripted command')
+        return {'file': str(path), 'sha256': sha_file(path), 'provider': 'scripted', 'ai_generated': False,
+                'model': 'not_applicable', 'token_usage': 'not_applicable', 'script': data.get('script'),
+                'requested_model': None, 'requested_effort': None, 'served_models': None,
+                'served_models_verified': False, 'total_cost_usd': None, 'duration_ms': None, 'num_turns': None}
     if strict_routing(spec):
         if data.get('schema') != 1 or type(data.get('exit_code')) is not int or data['exit_code'] != 0:
             raise FactoryError('Invalid routing evidence schema or exit status')

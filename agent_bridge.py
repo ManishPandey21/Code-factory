@@ -15,9 +15,14 @@ passed both as ``--effort`` and as ``CLAUDE_CODE_EFFORT_LEVEL`` (which the CLI l
 flag), model fallback is disabled, a settings ``maxEffortLevel`` below the request refuses the run
 instead of being clamped silently, the model that actually served the run must be the requested
 one, and a routing evidence file records what was requested and what happened (never credentials).
+
+``--provider scripted --script FIXTURE`` runs a deterministic fixture instead of an AI CLI (see
+providers/scripted.py). It takes no model, effort, routing flag or tool grant, and always writes
+routing evidence with ``ai_generated: false`` and model identity and token usage ``not_applicable``.
 """
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -71,7 +76,8 @@ def reviewer_environment(provider):
     env = {key: value for key, value in os.environ.items()
            if key in platform_keys | auth_keys}
     source_home = Path.home()
-    source_config = Path(os.environ.get(p.config_env, str(source_home / p.config_default)))
+    source_config = (Path(os.environ.get(p.config_env, str(source_home / p.config_default)))
+                     if p.credential_name else None)
     with tempfile.TemporaryDirectory(prefix='infra-cold-profile-') as tmp:
         home = Path(tmp)
         paths = {'HOME': home, 'USERPROFILE': home,
@@ -82,6 +88,9 @@ def reviewer_environment(provider):
         for key, path in paths.items():
             path.mkdir(mode=0o700, parents=True, exist_ok=True)
             env[key] = str(path)
+        if source_config is None:   # a provider with no login (the scripted fixture) gets the bare profile
+            yield env
+            return
         source = source_config / p.credential_name
         if source.is_symlink():
             raise ValueError('Reviewer credential file must not be a symlink')
@@ -152,6 +161,40 @@ def bridge_exit_code(a, code):
     if code == OVERFLOW_EXIT and not getattr(a, 'overflow_confirmed', False):
         return 1
     return code
+
+
+NOT_APPLICABLE = 'not_applicable'
+
+
+def sha256_file(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def validate_provider_flags(a):
+    """An AI provider needs a model; the scripted fixture must not claim one, nor tools it cannot honour."""
+    if PROVIDERS[a.provider].is_ai:
+        if a.model is None:
+            raise ValueError(f'--model is required for --provider {a.provider}')
+        if a.script is not None:
+            raise ValueError('--script is for --provider scripted only')
+        return
+    claimed = [flag for flag, value in (('--model', a.model), ('--effort', a.effort),
+                                         ('--strict-routing', a.strict_routing),
+                                         ('--allow-command', a.allow_command), ('--read-dir', a.read_dir),
+                                         ('--memory-snapshot', a.memory_snapshot),
+                                         ('--memory-outbox', a.memory_outbox),
+                                         ('--skill-catalog', a.skill_catalog), ('--skill-outbox', a.skill_outbox),
+                                         # The receipt always sits where the factory looks for it, so a
+                                         # disguised scripted command cannot hide what produced its result.
+                                         ('--evidence-file', a.evidence_file)) if value]
+    if claimed:
+        raise ValueError('a scripted fixture is not an AI model and runs no tools; refusing '
+                         + ', '.join(claimed))
+    if a.mode == 'compactor':
+        raise ValueError('a scripted fixture cannot compact history: --mode compactor is refused')
+    script = a.script
+    if script is None or not script.is_absolute() or script.is_symlink() or not script.is_file():
+        raise ValueError('--provider scripted needs --script, an existing absolute file (not a symlink)')
 
 
 def validate_grants(a):
@@ -242,7 +285,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--provider', required=True, choices=list(PROVIDERS))
     p.add_argument('--mode', required=True, choices=['builder', 'reviewer', 'compactor'])
-    p.add_argument('--model', required=True)
+    p.add_argument('--model', help='model id (required for AI providers; refused for scripted)')
+    p.add_argument('--script', type=Path,
+                   help='scripted only: the fixture script that stands in for the agent (absolute path)')
     p.add_argument('--prompt-file', required=True, type=Path)
     p.add_argument('--result-file', required=True, type=Path)
     p.add_argument('--effort', choices=EFFORTS, help='reasoning effort (required with --strict-routing)')
@@ -263,13 +308,15 @@ def main():
     p.add_argument('--skill-outbox', type=Path,
                    help='builder only: folder where the skill server logs invocations for the controller')
     a = p.parse_args()
+    validate_provider_flags(a)
     validate_grants(a)
     if a.result_file.exists() or a.result_file.is_symlink():
         raise ValueError('Result path already exists; stale evidence cannot be reused')
     marker = overflow_path(a)
     if marker.exists() or marker.is_symlink():
         raise ValueError('Overflow marker path already exists; stale evidence cannot be reused')
-    if not a.strict_routing:
+    is_ai = PROVIDERS[a.provider].is_ai
+    if not a.strict_routing and is_ai:
         return bridge_exit_code(a, run(a, None))
     evidence_path = a.evidence_file or a.result_file.with_name(a.result_file.stem + '.routing.json')
     if evidence_path.exists() or evidence_path.is_symlink():
@@ -277,15 +324,22 @@ def main():
     evidence = {'schema': 1, 'provider': a.provider, 'mode': a.mode, 'requested_model': a.model,
                 'requested_effort': a.effort, 'started_at': time.time(), 'outcome': 'error',
                 'tool_grants': {'read_dirs': [str(d) for d in a.read_dir], 'commands': list(a.allow_command)}}
+    if not is_ai:
+        # A scripted run always leaves evidence that says what it was: no model, no tokens, not AI output.
+        evidence.update({'ai_generated': False, 'model': NOT_APPLICABLE, 'token_usage': NOT_APPLICABLE,
+                         'script': {'path': str(a.script), 'sha256': sha256_file(a.script)}})
     if a.memory_snapshot is not None:
         evidence['tool_grants']['memory_tools'] = list(MEMORY_TOOLS)
     if a.skill_catalog is not None:
         evidence['tool_grants']['skill_tools'] = list(SKILL_TOOLS)
     try:
-        if a.effort is None:
-            raise RoutingError('--strict-routing requires --effort')
-        PROVIDERS[a.provider].check_request(a)
+        if is_ai:
+            if a.effort is None:
+                raise RoutingError('--strict-routing requires --effort')
+            PROVIDERS[a.provider].check_request(a)
         code = bridge_exit_code(a, run(a, evidence))
+        if not is_ai and sha256_file(a.script) != evidence['script']['sha256']:
+            raise ValueError('The scripted fixture changed during the run')
         evidence['exit_code'] = code
         evidence['outcome'] = ('ok' if code == 0 else 'prompt_too_long'
                                if getattr(a, 'overflow_confirmed', False) else 'cli_failed')

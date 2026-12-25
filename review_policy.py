@@ -61,6 +61,26 @@ def validate(policy):
     return policy
 
 
+def scripted_command(spec):
+    """True when a command runs the scripted fixture provider, which is not an AI model."""
+    if not isinstance(spec, dict):
+        return False
+    argv = [str(x) for x in spec.get('argv') or []]
+    flagged = '--provider=scripted' in argv or any(
+        argv[i] == '--provider' and argv[i + 1] == 'scripted' for i in range(len(argv) - 1))
+    return spec.get('provider') == 'scripted' or flagged
+
+
+def review_command(name):
+    """Commands whose output counts as independent review: the review lenses and the risk assessor."""
+    return name == 'reviewer' or name.startswith('reviewer_') or name == 'risk_assessor'
+
+
+def scripted_routing(record):
+    """True when a review or risk record's routing evidence says a scripted fixture produced it."""
+    return isinstance(record, dict) and (record.get('routing') or {}).get('provider') == 'scripted'
+
+
 def required_commands(policy):
     validate(policy)
     return ['reviewer_' + name for name in policy.get('specialists', {})] + (
@@ -73,8 +93,10 @@ def lenses(policy, files):
                                     if matches(files, rule['paths'])]
 
 
-def assess(policy, assessment, files, head, base, critical=False):
-    """Combine independent assessment with policy floors; agents cannot lower them."""
+def assess(policy, assessment, files, head, base, critical=False, scripted=False):
+    """Combine independent assessment with policy floors; agents cannot lower them.
+
+    A scripted fixture is not an independent assessor: its assessment always needs a person."""
     validate(policy)
     risk = policy['risk']
     if (not isinstance(assessment, dict) or assessment.get('reviewed_head') != head or
@@ -89,19 +111,23 @@ def assess(policy, assessment, files, head, base, critical=False):
     if critical:
         levels.append('critical')
     level = max(levels, key=LEVELS.index)
-    return {'level': level, 'requires_human': assessment.get('requires_human', False) or
-            level in risk['human_review_levels'], 'assessment': assessment,
-            'head': head, 'base': base, 'policy': digest(policy)}
+    out = {'level': level, 'requires_human': assessment.get('requires_human', False) or scripted or
+           level in risk['human_review_levels'], 'assessment': assessment,
+           'head': head, 'base': base, 'policy': digest(policy)}
+    if scripted:
+        out['scripted_assessor'] = True
+    return out
 
 
-def check_risk(record, policy, files, head, base, critical=False):
+def check_risk(record, policy, files, head, base, critical=False, scripted=False):
     if not isinstance(record, dict):
         raise ValueError('Independent risk evidence is missing')
     data = dict(record)
     signature = data.pop('digest', None)
     if signature != digest(data):
         raise ValueError('Risk evidence digest mismatch')
-    expected = assess(policy, record.get('assessment'), files, head, base, critical)
+    # Scripted when the record says so or the configured command is one: dropping the label cannot clear a gate.
+    expected = assess(policy, record.get('assessment'), files, head, base, critical, scripted or scripted_routing(record))
     if any(record.get(k) != v for k, v in expected.items()):
         raise ValueError('Risk evidence policy or candidate mismatch')
     artifact = record.get('artifact', {})
