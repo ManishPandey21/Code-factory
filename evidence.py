@@ -377,7 +377,8 @@ def verify_candidate(repo, c, row, require_pass=True, require_approval=True):
     validate_handoff(work, ticket, required=c.get('workflow') == 'egm')
     validate_handoff(repo, ticket, required=c.get('workflow') == 'egm')
     selected_checks = validate_policy(c, ticket)
-    for r in review['lenses'].values():
+    from dispatch import reviewer_spec_for   # dispatch imports this module
+    for lens, r in review['lenses'].items():
         artifact = r.get('artifact')
         if artifact:
             if sha_file(artifact['file']) != artifact['sha256']:
@@ -390,6 +391,9 @@ def verify_candidate(repo, c, row, require_pass=True, require_approval=True):
         for receipt in (r.get('routing'),):
             if receipt and sha_file(receipt['file']) != receipt['sha256']:
                 raise FactoryError('Routing evidence changed')
+        if review_policy.scripted_command(reviewer_spec_for(c, ticket, lens)) and (
+                not review_policy.scripted_routing(r)):
+            raise FactoryError('A scripted review lost its routing evidence; run fresh verification')
         evidence = r.get('evidence', {})
         validate_review_evidence(r, evidence, ticket)
         if evidence.get('head') != head or evidence.get('base') != base or evidence.get('policy') != config_hash(c):
@@ -413,7 +417,11 @@ def verify_candidate(repo, c, row, require_pass=True, require_approval=True):
     if checks != expected:
         raise FactoryError('Missing or stale cold check evidence')
     if policy.get('risk') is not None:
-        risk = review_policy.check_risk(review.get('risk'), policy, files, head, base, ticket['role'] == 'critical')
+        scripted_risk = review_policy.scripted_command(c['commands'].get('risk_assessor'))
+        risk = review_policy.check_risk(review.get('risk'), policy, files, head, base, ticket['role'] == 'critical',
+                                        scripted=scripted_risk)
+        if scripted_risk and not review_policy.scripted_routing(risk):
+            raise FactoryError('A scripted risk assessment lost its routing evidence; run fresh verification')
         receipt = risk.get('routing')
         if receipt and sha_file(receipt['file']) != receipt['sha256']:
             raise FactoryError('Risk routing evidence changed')

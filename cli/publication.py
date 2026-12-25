@@ -139,8 +139,9 @@ def policy_approve(repo, home, c, args):
     files = diff_paths(Path(row['worktree']), row['base_sha'], row['head_sha'])
     def guarded(path):
         return protected(path) or any(within(path, x) for x in c.get('protected_paths', []))
+    scripted = [k for k, r in (review.get('lenses') or {}).items() if review_policy.scripted_routing(r)]
     reasons = approval_policy.decide(policy, risk, files, json.loads(row['ticket']), repaired,
-                                     guarded, review_policy.matches)
+                                     guarded, review_policy.matches, scripted)
     decision = {'dry_run': not args.execute, 'ticket': args.ticket, 'head': args.head,
                 'risk_level': risk.get('level'), 'approve': not reasons, 'declined_because': reasons}
     print(json.dumps(decision), flush=True)

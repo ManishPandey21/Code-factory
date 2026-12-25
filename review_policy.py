@@ -119,14 +119,15 @@ def assess(policy, assessment, files, head, base, critical=False, scripted=False
     return out
 
 
-def check_risk(record, policy, files, head, base, critical=False):
+def check_risk(record, policy, files, head, base, critical=False, scripted=False):
     if not isinstance(record, dict):
         raise ValueError('Independent risk evidence is missing')
     data = dict(record)
     signature = data.pop('digest', None)
     if signature != digest(data):
         raise ValueError('Risk evidence digest mismatch')
-    expected = assess(policy, record.get('assessment'), files, head, base, critical, scripted_routing(record))
+    # Scripted when the record says so or the configured command is one: dropping the label cannot clear a gate.
+    expected = assess(policy, record.get('assessment'), files, head, base, critical, scripted or scripted_routing(record))
     if any(record.get(k) != v for k, v in expected.items()):
         raise ValueError('Risk evidence policy or candidate mismatch')
     artifact = record.get('artifact', {})

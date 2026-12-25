@@ -71,13 +71,18 @@ presented as an AI result:
   the same disposable profile an AI reviewer gets. The factory's timeout and stop apply as they
   do to any agent command.
 - It takes no `--model`, `--effort`, `--strict-routing`, `--read-dir`, `--allow-command`, memory
-  or skill flags. The bridge refuses each one, so a configuration cannot claim a model or a tool
+  or skill flags, no `--evidence-file` and no `--mode compactor`. The bridge refuses each one, so a configuration cannot claim a model or a tool
   sandbox for a fixture. `--script` must be an existing absolute file and not a symlink. It is
-  pinned with the other trusted tools, so editing it revokes verification.
+  pinned with the other trusted tools, so editing it revokes verification, and a fixture that
+  changes during its own run fails the run.
 - It always writes routing evidence with `provider: scripted`, `ai_generated: false`,
   `model: not_applicable`, `token_usage: not_applicable` and the fixture's path and SHA-256. It
-  writes no model name, usage or cost. The factory requires that evidence for a scripted
-  command and rejects a scripted receipt from any other command.
+  writes no model name, usage or cost. The receipt always sits at `<result stem>.routing.json`,
+  where the factory looks. The factory requires it for a command it recognises as scripted
+  (`"provider": "scripted"` or `--provider scripted` in argv), and rejects a scripted receipt
+  from any other command, so a disguised scripted command fails instead of passing as AI work.
+  Verification later checks again that each scripted review and risk assessment still carries
+  its receipt.
 
 In `.infra-factory/config.json` a scripted command sets `"provider": "scripted"` and leaves
 `model` and `effort` empty. It still goes through every gate: scope, cold checks, negative
@@ -96,7 +101,11 @@ A fixture is not an independent reviewer:
   configuration sets `"scripted_reviews": true`, in plain sight in the committed configuration.
   Use that only for demos and tests.
 - A risk assessment made by a fixture always needs a person (`requires_human`), whatever level
-  it reports, and the standing approval policy never signs it off.
+  it reports. The standing approval policy never signs off a candidate whose risk assessment
+  or any review lens came from a fixture.
+- Scripted review lenses on their own do not add a human gate. With `scripted_reviews: true`, a
+  candidate whose lenses were all scripted and whose risk gate (if any) passes reaches READY,
+  labelled. That is the point of a demo; keep the setting out of real projects.
 - A published draft PR names each review and risk assessment that came from a fixture, and the
   sample-app pilot prints which reviews were scripted.
 

@@ -97,8 +97,35 @@ class BridgeTests(unittest.TestCase):
                 self.assertEqual(proc.returncode, 2)
                 self.assertIn('not an AI model', proc.stderr)
                 self.assertFalse((self.dir / 'result.json').exists())
-        proc = self.bridge('--script', str(self.script), '--allow-command', 'python3', mode='builder')
-        self.assertIn('not an AI model', proc.stderr)
+        for extra in (['--allow-command', 'python3'], ['--memory-outbox', str(self.dir)],
+                      ['--skill-outbox', str(self.dir)], ['--evidence-file', str(self.dir / 'elsewhere.json')]):
+            with self.subTest(extra):
+                proc = self.bridge('--script', str(self.script), *extra, mode='builder')
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn('not an AI model', proc.stderr)
+        proc = self.bridge('--script', str(self.script), mode='compactor')
+        self.assertIn('--mode compactor is refused', proc.stderr)
+
+    def test_a_fixture_that_changes_while_it_runs_fails(self):
+        self.script.write_text(FIXTURE + 'open(__file__, "a").write("# changed\\n")\n', encoding='utf-8')
+        proc = self.bridge('--script', str(self.script), mode='builder')
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn('fixture changed during the run', proc.stderr)
+        self.assertEqual(self.receipt()['outcome'], 'error')
+
+    def test_an_abbreviated_flag_still_leaves_a_scripted_receipt_where_the_factory_looks(self):
+        # argparse accepts --prov for --provider: the factory does not see a scripted command,
+        # but the receipt it finds says scripted, so the run is refused instead of passing as AI work.
+        import os
+        proc = subprocess.run([sys.executable, str(BRIDGE), '--prov', 'scripted', '--mode', 'reviewer',
+                               '--scr', str(self.script), '--prompt-file', str(self.prompt),
+                               '--result-file', str(self.dir / 'result.json')],
+                              capture_output=True, text=True, encoding='utf-8', cwd=self.dir, env=dict(os.environ))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        spec = {'argv': ['python3', str(BRIDGE), '--prov', 'scripted', '--scr', str(self.script)]}
+        self.assertFalse(review_policy.scripted_command(spec))
+        with self.assertRaisesRegex(FactoryError, 'does not match the scripted command'):
+            evidence.routing_evidence(self.dir / 'result.json', spec)
 
     def test_the_script_must_be_an_absolute_regular_file(self):
         link = self.dir / 'link.py'
@@ -249,6 +276,13 @@ class PolicyTests(unittest.TestCase):
             forged['digest'] = review_policy.digest(forged)
             with self.assertRaisesRegex(ValueError, 'policy or candidate mismatch'):
                 review_policy.check_risk(forged, policy, ['a.py'], 'h', 'b')
+            # Dropping the routing too is caught when the configured assessor is scripted.
+            forged.pop('routing')
+            forged.pop('digest')
+            forged['digest'] = review_policy.digest(forged)
+            review_policy.check_risk(forged, policy, ['a.py'], 'h', 'b')   # nothing left says scripted
+            with self.assertRaisesRegex(ValueError, 'policy or candidate mismatch'):
+                review_policy.check_risk(forged, policy, ['a.py'], 'h', 'b', scripted=True)
 
     def test_the_standing_approval_policy_never_signs_off_a_scripted_assessment(self):
         policy = {'author': 'Owner', 'max_level': 'medium', 'exclude_paths': [], 'note': 'routine'}
@@ -257,6 +291,13 @@ class PolicyTests(unittest.TestCase):
         reasons = approval_policy.decide(policy, risk, ['a.py'], {'role': 'backend'}, False, protected,
                                          review_policy.matches)
         self.assertEqual(reasons, ['the risk assessment came from a scripted fixture, not an independent assessor'])
+        ai_risk = {'level': 'low', 'requires_human': True, 'assessment': {'requires_human': False}}
+        self.assertEqual(approval_policy.decide(policy, ai_risk, ['a.py'], {'role': 'backend'}, False, protected,
+                                                review_policy.matches),
+                         [])
+        self.assertEqual(approval_policy.decide(policy, ai_risk, ['a.py'], {'role': 'backend'}, False, protected,
+                                                review_policy.matches, ['standards', 'spec']),
+                         ['reviews came from a scripted fixture, not an AI reviewer: spec, standards'])
 
     def test_a_published_draft_says_which_reviews_were_scripted(self):
         review = {'lenses': {'spec': {'routing': {'provider': 'scripted'}}, 'standards': {'routing': {'provider': 'claude'}},

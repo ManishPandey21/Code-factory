@@ -173,7 +173,7 @@ def sha256_file(path):
 def validate_provider_flags(a):
     """An AI provider needs a model; the scripted fixture must not claim one, nor tools it cannot honour."""
     if PROVIDERS[a.provider].is_ai:
-        if not a.model:
+        if a.model is None:
             raise ValueError(f'--model is required for --provider {a.provider}')
         if a.script is not None:
             raise ValueError('--script is for --provider scripted only')
@@ -182,10 +182,16 @@ def validate_provider_flags(a):
                                          ('--strict-routing', a.strict_routing),
                                          ('--allow-command', a.allow_command), ('--read-dir', a.read_dir),
                                          ('--memory-snapshot', a.memory_snapshot),
-                                         ('--skill-catalog', a.skill_catalog)) if value]
+                                         ('--memory-outbox', a.memory_outbox),
+                                         ('--skill-catalog', a.skill_catalog), ('--skill-outbox', a.skill_outbox),
+                                         # The receipt always sits where the factory looks for it, so a
+                                         # disguised scripted command cannot hide what produced its result.
+                                         ('--evidence-file', a.evidence_file)) if value]
     if claimed:
         raise ValueError('a scripted fixture is not an AI model and runs no tools; refusing '
                          + ', '.join(claimed))
+    if a.mode == 'compactor':
+        raise ValueError('a scripted fixture cannot compact history: --mode compactor is refused')
     script = a.script
     if script is None or not script.is_absolute() or script.is_symlink() or not script.is_file():
         raise ValueError('--provider scripted needs --script, an existing absolute file (not a symlink)')
@@ -332,6 +338,8 @@ def main():
                 raise RoutingError('--strict-routing requires --effort')
             PROVIDERS[a.provider].check_request(a)
         code = bridge_exit_code(a, run(a, evidence))
+        if not is_ai and sha256_file(a.script) != evidence['script']['sha256']:
+            raise ValueError('The scripted fixture changed during the run')
         evidence['exit_code'] = code
         evidence['outcome'] = ('ok' if code == 0 else 'prompt_too_long'
                                if getattr(a, 'overflow_confirmed', False) else 'cli_failed')
