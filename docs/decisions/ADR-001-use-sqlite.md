@@ -17,8 +17,8 @@ not edited afterwards. The factory runs with the Python standard library only.
   `factory.py ledger-verify` recomputes it and reports a gap, a reordering or an edited event.
 - The schema is versioned by numbered steps in `migrations.py`. Applied steps are recorded in
   `schema_migrations`, which sits outside the hash chain, so a migration never changes what
-  `ledger-verify` reports. Pending steps run in one transaction, after a backup copy of the
-  file. The factory refuses a ledger newer than its code, or one whose applied steps changed.
+  `ledger-verify` reports. Pending steps run in one transaction, after a backup copy of an
+  existing ledger. The factory refuses a ledger newer than its code, or one whose applied steps changed.
 - Readers (the console, `dashboard`, `ledger-verify`) open the ledger read-only and never
   migrate it.
 

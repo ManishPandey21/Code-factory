@@ -13,11 +13,12 @@ shared or belonged to one view. The architecture review recommended feature fold
 
 - Each view's components, helpers and tests live in `control-plane/features/<feature>/`:
   `human-gate`, `factory-floor`, `assembly-line`, `ledger` and `agents`.
-- `components/` keeps only shared code: `ui/` (primitives) and `shell/` (providers, sidebar,
+- `components/` keeps only shared code, today `ui/` (primitives) and `shell/` (providers, sidebar,
   status bar). `lib/` keeps the API client, response types and utilities.
 - `app/` keeps only routes: each `page.tsx` imports its feature from `@/features/<feature>/`.
 - A feature does not import from another feature. Code two features need moves to
-  `components/` or `lib/`. `tests/test_console_layout.py` checks these rules.
+  `components/` or `lib/`. `tests/test_console_layout.py` checks these rules for every import
+  form, relative ones included.
 - The move changed no component: files moved unchanged and only the page imports changed.
 
 ## Consequences

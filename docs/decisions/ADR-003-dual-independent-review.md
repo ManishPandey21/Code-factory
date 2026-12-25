@@ -18,8 +18,10 @@ repeat the builder's mistakes.
 - Each lens runs in its own fresh clone (ADR 002), after the cold checks, and sees the
   candidate, the cold test evidence and the ticket. The builder's transcript is not in its
   clone, and its prompt tells it not to read builder transcripts or other reviews.
-- AI reviewers run in a disposable profile that receives only provider login material: no
-  user settings, plugins, history or memory (`agent_bridge.py`).
+- Reviewer runs through `agent_bridge.py`, as `configure.py` writes them, get a disposable
+  profile that receives only provider login material: no user settings, plugins, history or
+  memory. A reviewer command that does not use the bridge, such as the bare default that
+  `factory.py init` writes, does not get one.
 - The candidate passes only if every lens returns PASS with no findings, for the exact head
   and base. Reviews must cite the tests the controller observed.
 - A scripted fixture is not an independent reviewer. It can stand in for one only with an

@@ -16,8 +16,8 @@ editing the same file that enforces the safety checks.
 - Everything that must hold for every provider stays in the bridge core, so no provider can
   skip it: grant validation, the reviewer's disposable profile, the memory and skill server
   checks, strict routing with the served-model check, routing evidence, and the result file.
-- Provider modules are pinned with the bridge as trusted tools: editing one revokes
-  verification.
+- When a command runs `agent_bridge.py` by absolute path, `evidence.toolchain_identity` pins
+  `providers/*.py` with it, so editing a provider revokes verification.
 - `providers/scripted.py` runs a fixture script instead of a model, for demos and tests. It is
   never presented as AI output: its evidence records `ai_generated: false` and model and token
   usage as not applicable. It cannot stand in for an independent reviewer without an explicit
@@ -26,7 +26,8 @@ editing the same file that enforces the safety checks.
 
 ## Consequences
 
-- A new CLI is one module plus golden cases, without touching the safety checks.
+- A new CLI is a module registered in `providers/__init__.py`, plus golden cases, without
+  touching the bridge's safety checks. `configure.py` must also learn it before setup offers it.
 - The factory still calls local CLIs, never provider APIs directly, and embeds no credentials.
 
 ## Alternatives considered
