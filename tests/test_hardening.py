@@ -238,7 +238,7 @@ class UTF8Tests(unittest.TestCase):
         import ast
         root=Path(__file__).resolve().parents[1]
         # Production code: root modules and the core/, workspace/, cli/ and api/ packages they re-export.
-        for path in [*root.glob('*.py'), *root.glob('core/*.py'), *root.glob('workspace/*.py'), *root.glob('cli/*.py'), *root.glob('api/*.py')]:
+        for path in [*root.glob('*.py'), *root.glob('core/*.py'), *root.glob('workspace/*.py'), *root.glob('cli/*.py'), *root.glob('api/*.py'), *root.glob('providers/*.py')]:
             for call in ast.walk(ast.parse(path.read_bytes())):
                 if not isinstance(call,ast.Call):continue
                 name=call.func.attr if isinstance(call.func,ast.Attribute) else call.func.id if isinstance(call.func,ast.Name) else ''
