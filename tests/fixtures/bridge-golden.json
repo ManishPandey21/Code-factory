@@ -1,0 +1,920 @@
+{
+ "claude-builder-plain": {
+  "cli": {
+   "argv": [
+    "-p",
+    "--no-session-persistence",
+    "--model",
+    "claude-opus-4-1-20250805",
+    "--output-format",
+    "json",
+    "--permission-mode",
+    "acceptEdits"
+   ],
+   "env": {
+    "ANTHROPIC_API_KEY": "sk-ant-test",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "remapped-opus",
+    "ANTHROPIC_MODEL": "remapped",
+    "HOME": "<D>/home",
+    "HTTPS_PROXY": "http://proxy.test:3128",
+    "LANG": "C.UTF-8",
+    "OPENAI_API_KEY": "sk-openai-test",
+    "PATH": "<D>/bin:/usr/bin:/bin",
+    "TMPDIR": "<D>/tmp",
+    "UNRELATED_SECRET": "keep-out"
+   },
+   "stdin": "Build the thing.\n"
+  },
+  "exit": 0,
+  "files": {
+   "result.json": {
+    "summary": "done"
+   }
+  },
+  "stderr": "",
+  "stdout": ""
+ },
+ "claude-builder-strict": {
+  "cli": {
+   "argv": [
+    "-p",
+    "--no-session-persistence",
+    "--model",
+    "claude-opus-4-1-20250805",
+    "--output-format",
+    "stream-json",
+    "--permission-mode",
+    "acceptEdits",
+    "--effort",
+    "high",
+    "--verbose"
+   ],
+   "env": {
+    "ANTHROPIC_API_KEY": "sk-ant-test",
+    "CLAUDE_CODE_EFFORT_LEVEL": "high",
+    "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
+    "HOME": "<D>/home",
+    "HTTPS_PROXY": "http://proxy.test:3128",
+    "LANG": "C.UTF-8",
+    "OPENAI_API_KEY": "sk-openai-test",
+    "PATH": "<D>/bin:/usr/bin:/bin",
+    "TMPDIR": "<D>/tmp",
+    "UNRELATED_SECRET": "keep-out"
+   },
+   "stdin": "Build the thing.\n"
+  },
+  "exit": 0,
+  "files": {
+   "result.json": {
+    "summary": "done"
+   },
+   "result.routing.json": {
+    "cli_exit_code": 0,
+    "duration_ms": 1200,
+    "effort_controls": {
+     "CLAUDE_CODE_EFFORT_LEVEL": "high",
+     "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
+     "flag": "high",
+     "removed_overrides": [
+      "ANTHROPIC_DEFAULT_OPUS_MODEL",
+      "ANTHROPIC_MODEL"
+     ]
+    },
+    "exit_code": 0,
+    "is_error": false,
+    "mode": "builder",
+    "num_turns": 3,
+    "outcome": "ok",
+    "permission_denials": [
+     "Bash"
+    ],
+    "provider": "claude",
+    "requested_effort": "high",
+    "requested_model": "claude-opus-4-1-20250805",
+    "schema": 1,
+    "served_models": {
+     "claude-opus-4-1-20250805": {
+      "costUSD": 0.01,
+      "inputTokens": 10,
+      "outputTokens": 5
+     }
+    },
+    "served_models_verified": true,
+    "settings_effort_caps": [],
+    "stop_reason": "end_turn",
+    "tool_grants": {
+     "commands": [],
+     "read_dirs": []
+    },
+    "total_cost_usd": 0.01,
+    "transcript": "<D>/work/result.transcript.jsonl"
+   },
+   "result.transcript.jsonl": "{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"claude-opus-4-1-20250805\", \"mcp_servers\": []}\n{\"type\": \"assistant\", \"message\": {\"model\": \"claude-opus-4-1-20250805\"}}\n{\"type\": \"result\", \"is_error\": false, \"result\": \"done\", \"modelUsage\": {\"claude-opus-4-1-20250805\": {\"inputTokens\": 10, \"outputTokens\": 5, \"costUSD\": 0.01}}, \"duration_ms\": 1200, \"num_turns\": 3, \"total_cost_usd\": 0.01, \"stop_reason\": \"end_turn\", \"permission_denials\": [{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"npm ci\"}}]}\n"
+  },
+  "stderr": "",
+  "stdout": ""
+ },
+ "claude-builder-strict-grants": {
+  "cli": {
+   "argv": [
+    "-p",
+    "--no-session-persistence",
+    "--model",
+    "claude-opus-4-1-20250805",
+    "--output-format",
+    "stream-json",
+    "--permission-mode",
+    "acceptEdits",
+    "--effort",
+    "high",
+    "--verbose",
+    "--allowedTools",
+    "Read(/<D>/work/skills/**)",
+    "Bash(python3 -m unittest:*)"
+   ],
+   "env": {
+    "ANTHROPIC_API_KEY": "sk-ant-test",
+    "CLAUDE_CODE_EFFORT_LEVEL": "high",
+    "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
+    "HOME": "<D>/home",
+    "HTTPS_PROXY": "http://proxy.test:3128",
+    "LANG": "C.UTF-8",
+    "OPENAI_API_KEY": "sk-openai-test",
+    "PATH": "<D>/bin:/usr/bin:/bin",
+    "TMPDIR": "<D>/tmp",
+    "UNRELATED_SECRET": "keep-out"
+   },
+   "stdin": "Build the thing.\n"
+  },
+  "exit": 0,
+  "files": {
+   "result.json": {
+    "summary": "done"
+   },
+   "result.routing.json": {
+    "cli_exit_code": 0,
+    "duration_ms": 1200,
+    "effort_controls": {
+     "CLAUDE_CODE_EFFORT_LEVEL": "high",
+     "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
+     "flag": "high",
+     "removed_overrides": [
+      "ANTHROPIC_DEFAULT_OPUS_MODEL",
+      "ANTHROPIC_MODEL"
+     ]
+    },
+    "exit_code": 0,
+    "is_error": false,
+    "mode": "builder",
+    "num_turns": 3,
+    "outcome": "ok",
+    "permission_denials": [
+     "Bash"
+    ],
+    "provider": "claude",
+    "requested_effort": "high",
+    "requested_model": "claude-opus-4-1-20250805",
+    "schema": 1,
+    "served_models": {
+     "claude-opus-4-1-20250805": {
+      "costUSD": 0.01,
+      "inputTokens": 10,
+      "outputTokens": 5
+     }
+    },
+    "served_models_verified": true,
+    "settings_effort_caps": [],
+    "stop_reason": "end_turn",
+    "tool_grants": {
+     "commands": [
+      "python3 -m unittest"
+     ],
+     "read_dirs": [
+      "<D>/work/skills"
+     ]
+    },
+    "total_cost_usd": 0.01,
+    "transcript": "<D>/work/result.transcript.jsonl"
+   },
+   "result.transcript.jsonl": "{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"claude-opus-4-1-20250805\", \"mcp_servers\": []}\n{\"type\": \"assistant\", \"message\": {\"model\": \"claude-opus-4-1-20250805\"}}\n{\"type\": \"result\", \"is_error\": false, \"result\": \"done\", \"modelUsage\": {\"claude-opus-4-1-20250805\": {\"inputTokens\": 10, \"outputTokens\": 5, \"costUSD\": 0.01}}, \"duration_ms\": 1200, \"num_turns\": 3, \"total_cost_usd\": 0.01, \"stop_reason\": \"end_turn\", \"permission_denials\": [{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"npm ci\"}}]}\n"
+  },
+  "stderr": "",
+  "stdout": ""
+ },
+ "claude-cli-error": {
+  "cli": {
+   "argv": [
+    "-p",
+    "--no-session-persistence",
+    "--model",
+    "claude-opus-4-1-20250805",
+    "--output-format",
+    "json",
+    "--permission-mode",
+    "acceptEdits"
+   ],
+   "env": {
+    "ANTHROPIC_API_KEY": "sk-ant-test",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "remapped-opus",
+    "ANTHROPIC_MODEL": "remapped",
+    "HOME": "<D>/home",
+    "HTTPS_PROXY": "http://proxy.test:3128",
+    "LANG": "C.UTF-8",
+    "OPENAI_API_KEY": "sk-openai-test",
+    "PATH": "<D>/bin:/usr/bin:/bin",
+    "TMPDIR": "<D>/tmp",
+    "UNRELATED_SECRET": "keep-out"
+   },
+   "stdin": "Build the thing.\n"
+  },
+  "exit": 1,
+  "files": {},
+  "stderr": "agent_bridge: claude exited 1: Something broke\n",
+  "stdout": ""
+ },
+ "claude-compactor-strict": {
+  "cli": {
+   "argv": [
+    "-p",
+    "--no-session-persistence",
+    "--model",
+    "claude-opus-4-1-20250805",
+    "--output-format",
+    "json",
+    "--permission-mode",
+    "plan",
+    "--effort",
+    "high"
+   ],
+   "env": {
+    "ANTHROPIC_API_KEY": "sk-ant-test",
+    "CLAUDE_CODE_EFFORT_LEVEL": "high",
+    "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
+    "CLAUDE_CONFIG_DIR": "<TMP:cold-profile>/.claude",
+    "CODEX_HOME": "<TMP:cold-profile>/.codex",
+    "HOME": "<TMP:cold-profile>",
+    "HTTPS_PROXY": "http://proxy.test:3128",
+    "LANG": "C.UTF-8",
+    "PATH": "<D>/bin:/usr/bin:/bin",
+    "TEMP": "<TMP:cold-profile>/tmp",
+    "TMP": "<TMP:cold-profile>/tmp",
+    "TMPDIR": "<TMP:cold-profile>/tmp",
+    "USERPROFILE": "<TMP:cold-profile>",
+    "XDG_CACHE_HOME": "<TMP:cold-profile>/.cache",
+    "XDG_CONFIG_HOME": "<TMP:cold-profile>/.config",
+    "XDG_DATA_HOME": "<TMP:cold-profile>/.local/share",
+    "XDG_STATE_HOME": "<TMP:cold-profile>/.state"
+   },
+   "stdin": "Build the thing.\n"
+  },
+  "exit": 0,
+  "files": {
+   "result.json": {
+    "summary": "done"
+   },
+   "result.routing.json": {
+    "cli_exit_code": 0,
+    "duration_ms": 1200,
+    "effort_controls": {
+     "CLAUDE_CODE_EFFORT_LEVEL": "high",
+     "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
+     "flag": "high",
+     "removed_overrides": []
+    },
+    "exit_code": 0,
+    "is_error": false,
+    "mode": "compactor",
+    "num_turns": 3,
+    "outcome": "ok",
+    "permission_denials": [
+     "Bash"
+    ],
+    "provider": "claude",
+    "requested_effort": "high",
+    "requested_model": "claude-opus-4-1-20250805",
+    "schema": 1,
+    "served_models": {
+     "claude-opus-4-1-20250805": {
+      "costUSD": 0.01,
+      "inputTokens": 10,
+      "outputTokens": 5
+     }
+    },
+    "served_models_verified": true,
+    "settings_effort_caps": [],
+    "stop_reason": "end_turn",
+    "tool_grants": {
+     "commands": [],
+     "read_dirs": []
+    },
+    "total_cost_usd": 0.01
+   }
+  },
+  "stderr": "",
+  "stdout": ""
+ },
+ "claude-overflow": {
+  "cli": {
+   "argv": [
+    "-p",
+    "--no-session-persistence",
+    "--model",
+    "claude-opus-4-1-20250805",
+    "--output-format",
+    "json",
+    "--permission-mode",
+    "plan",
+    "--effort",
+    "high"
+   ],
+   "env": {
+    "ANTHROPIC_API_KEY": "sk-ant-test",
+    "CLAUDE_CODE_EFFORT_LEVEL": "high",
+    "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
+    "CLAUDE_CONFIG_DIR": "<TMP:cold-profile>/.claude",
+    "CODEX_HOME": "<TMP:cold-profile>/.codex",
+    "HOME": "<TMP:cold-profile>",
+    "HTTPS_PROXY": "http://proxy.test:3128",
+    "LANG": "C.UTF-8",
+    "PATH": "<D>/bin:/usr/bin:/bin",
+    "TEMP": "<TMP:cold-profile>/tmp",
+    "TMP": "<TMP:cold-profile>/tmp",
+    "TMPDIR": "<TMP:cold-profile>/tmp",
+    "USERPROFILE": "<TMP:cold-profile>",
+    "XDG_CACHE_HOME": "<TMP:cold-profile>/.cache",
+    "XDG_CONFIG_HOME": "<TMP:cold-profile>/.config",
+    "XDG_DATA_HOME": "<TMP:cold-profile>/.local/share",
+    "XDG_STATE_HOME": "<TMP:cold-profile>/.state"
+   },
+   "stdin": "Build the thing.\n\nTransport override: do not write a result file yourself. Return ONLY the required JSON object as your final answer; the local adapter will save it at the designated result path. Do not mutate repository files or spawn agents."
+  },
+  "exit": 3,
+  "files": {
+   "result.overflow.json": {
+    "matched": "Prompt is too long",
+    "provider": "claude",
+    "schema": 1
+   },
+   "result.routing.json": {
+    "cli_exit_code": 1,
+    "duration_ms": 1200,
+    "effort_controls": {
+     "CLAUDE_CODE_EFFORT_LEVEL": "high",
+     "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
+     "flag": "high",
+     "removed_overrides": []
+    },
+    "exit_code": 3,
+    "is_error": true,
+    "mode": "reviewer",
+    "num_turns": 3,
+    "outcome": "prompt_too_long",
+    "permission_denials": [
+     "Bash"
+    ],
+    "provider": "claude",
+    "requested_effort": "high",
+    "requested_model": "claude-opus-4-1-20250805",
+    "schema": 1,
+    "served_models": {},
+    "settings_effort_caps": [],
+    "stop_reason": "end_turn",
+    "tool_grants": {
+     "commands": [],
+     "read_dirs": []
+    },
+    "total_cost_usd": 0.01
+   }
+  },
+  "stderr": "",
+  "stdout": ""
+ },
+ "claude-reviewer-plain": {
+  "cli": {
+   "argv": [
+    "-p",
+    "--no-session-persistence",
+    "--model",
+    "claude-opus-4-1-20250805",
+    "--output-format",
+    "json",
+    "--permission-mode",
+    "plan"
+   ],
+   "env": {
+    "ANTHROPIC_API_KEY": "sk-ant-test",
+    "CLAUDE_CONFIG_DIR": "<TMP:cold-profile>/.claude",
+    "CODEX_HOME": "<TMP:cold-profile>/.codex",
+    "HOME": "<TMP:cold-profile>",
+    "HTTPS_PROXY": "http://proxy.test:3128",
+    "LANG": "C.UTF-8",
+    "PATH": "<D>/bin:/usr/bin:/bin",
+    "TEMP": "<TMP:cold-profile>/tmp",
+    "TMP": "<TMP:cold-profile>/tmp",
+    "TMPDIR": "<TMP:cold-profile>/tmp",
+    "USERPROFILE": "<TMP:cold-profile>",
+    "XDG_CACHE_HOME": "<TMP:cold-profile>/.cache",
+    "XDG_CONFIG_HOME": "<TMP:cold-profile>/.config",
+    "XDG_DATA_HOME": "<TMP:cold-profile>/.local/share",
+    "XDG_STATE_HOME": "<TMP:cold-profile>/.state"
+   },
+   "stdin": "Build the thing.\n\nTransport override: do not write a result file yourself. Return ONLY the required JSON object as your final answer; the local adapter will save it at the designated result path. Do not mutate repository files or spawn agents."
+  },
+  "exit": 0,
+  "files": {
+   "result.json": {
+    "findings": [],
+    "verdict": "PASS"
+   }
+  },
+  "stderr": "",
+  "stdout": ""
+ },
+ "claude-reviewer-strict": {
+  "cli": {
+   "argv": [
+    "-p",
+    "--no-session-persistence",
+    "--model",
+    "claude-opus-4-1-20250805",
+    "--output-format",
+    "json",
+    "--permission-mode",
+    "plan",
+    "--effort",
+    "high"
+   ],
+   "env": {
+    "ANTHROPIC_API_KEY": "sk-ant-test",
+    "CLAUDE_CODE_EFFORT_LEVEL": "high",
+    "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
+    "CLAUDE_CONFIG_DIR": "<TMP:cold-profile>/.claude",
+    "CODEX_HOME": "<TMP:cold-profile>/.codex",
+    "HOME": "<TMP:cold-profile>",
+    "HTTPS_PROXY": "http://proxy.test:3128",
+    "LANG": "C.UTF-8",
+    "PATH": "<D>/bin:/usr/bin:/bin",
+    "TEMP": "<TMP:cold-profile>/tmp",
+    "TMP": "<TMP:cold-profile>/tmp",
+    "TMPDIR": "<TMP:cold-profile>/tmp",
+    "USERPROFILE": "<TMP:cold-profile>",
+    "XDG_CACHE_HOME": "<TMP:cold-profile>/.cache",
+    "XDG_CONFIG_HOME": "<TMP:cold-profile>/.config",
+    "XDG_DATA_HOME": "<TMP:cold-profile>/.local/share",
+    "XDG_STATE_HOME": "<TMP:cold-profile>/.state"
+   },
+   "stdin": "Build the thing.\n\nTransport override: do not write a result file yourself. Return ONLY the required JSON object as your final answer; the local adapter will save it at the designated result path. Do not mutate repository files or spawn agents."
+  },
+  "exit": 0,
+  "files": {
+   "result.json": {
+    "findings": [],
+    "verdict": "PASS"
+   },
+   "result.routing.json": {
+    "cli_exit_code": 0,
+    "duration_ms": 1200,
+    "effort_controls": {
+     "CLAUDE_CODE_EFFORT_LEVEL": "high",
+     "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
+     "flag": "high",
+     "removed_overrides": []
+    },
+    "exit_code": 0,
+    "is_error": false,
+    "mode": "reviewer",
+    "num_turns": 3,
+    "outcome": "ok",
+    "permission_denials": [
+     "Bash"
+    ],
+    "provider": "claude",
+    "requested_effort": "high",
+    "requested_model": "claude-opus-4-1-20250805",
+    "schema": 1,
+    "served_models": {
+     "claude-opus-4-1-20250805": {
+      "costUSD": 0.01,
+      "inputTokens": 10,
+      "outputTokens": 5
+     }
+    },
+    "served_models_verified": true,
+    "settings_effort_caps": [],
+    "stop_reason": "end_turn",
+    "tool_grants": {
+     "commands": [],
+     "read_dirs": []
+    },
+    "total_cost_usd": 0.01
+   }
+  },
+  "stderr": "",
+  "stdout": ""
+ },
+ "claude-strict-alias-refused": {
+  "exit": 2,
+  "files": {
+   "result.routing.json": {
+    "error": "model 'opus' is not a full Claude model id; aliases can be remapped",
+    "mode": "builder",
+    "outcome": "routing_refused",
+    "provider": "claude",
+    "requested_effort": "high",
+    "requested_model": "opus",
+    "schema": 1,
+    "tool_grants": {
+     "commands": [],
+     "read_dirs": []
+    }
+   }
+  },
+  "stderr": "agent_bridge: model 'opus' is not a full Claude model id; aliases can be remapped\n",
+  "stdout": ""
+ },
+ "claude-strict-substituted-model": {
+  "cli": {
+   "argv": [
+    "-p",
+    "--no-session-persistence",
+    "--model",
+    "claude-opus-4-1-20250805",
+    "--output-format",
+    "stream-json",
+    "--permission-mode",
+    "acceptEdits",
+    "--effort",
+    "high",
+    "--verbose"
+   ],
+   "env": {
+    "ANTHROPIC_API_KEY": "sk-ant-test",
+    "CLAUDE_CODE_EFFORT_LEVEL": "high",
+    "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
+    "HOME": "<D>/home",
+    "HTTPS_PROXY": "http://proxy.test:3128",
+    "LANG": "C.UTF-8",
+    "OPENAI_API_KEY": "sk-openai-test",
+    "PATH": "<D>/bin:/usr/bin:/bin",
+    "TMPDIR": "<D>/tmp",
+    "UNRELATED_SECRET": "keep-out"
+   },
+   "stdin": "Build the thing.\n"
+  },
+  "exit": 2,
+  "files": {
+   "result.routing.json": {
+    "cli_exit_code": 0,
+    "duration_ms": 1200,
+    "effort_controls": {
+     "CLAUDE_CODE_EFFORT_LEVEL": "high",
+     "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
+     "flag": "high",
+     "removed_overrides": [
+      "ANTHROPIC_DEFAULT_OPUS_MODEL",
+      "ANTHROPIC_MODEL"
+     ]
+    },
+    "error": "requested model claude-opus-4-1-20250805 did not serve this run (served: ['claude-sonnet-4-5-20250929']); refusing a substituted or fallback model",
+    "is_error": false,
+    "mode": "builder",
+    "num_turns": 3,
+    "outcome": "routing_refused",
+    "permission_denials": [
+     "Bash"
+    ],
+    "provider": "claude",
+    "requested_effort": "high",
+    "requested_model": "claude-opus-4-1-20250805",
+    "schema": 1,
+    "served_models": {
+     "claude-sonnet-4-5-20250929": {
+      "costUSD": 0.01,
+      "inputTokens": 10,
+      "outputTokens": 5
+     }
+    },
+    "settings_effort_caps": [],
+    "stop_reason": "end_turn",
+    "tool_grants": {
+     "commands": [],
+     "read_dirs": []
+    },
+    "total_cost_usd": 0.01,
+    "transcript": "<D>/work/result.transcript.jsonl"
+   },
+   "result.transcript.jsonl": "{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"claude-opus-4-1-20250805\", \"mcp_servers\": []}\n{\"type\": \"assistant\", \"message\": {\"model\": \"claude-sonnet-4-5-20250929\"}}\n{\"type\": \"result\", \"is_error\": false, \"result\": \"done\", \"modelUsage\": {\"claude-sonnet-4-5-20250929\": {\"inputTokens\": 10, \"outputTokens\": 5, \"costUSD\": 0.01}}, \"duration_ms\": 1200, \"num_turns\": 3, \"total_cost_usd\": 0.01, \"stop_reason\": \"end_turn\", \"permission_denials\": [{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"npm ci\"}}]}\n"
+  },
+  "stderr": "agent_bridge: requested model claude-opus-4-1-20250805 did not serve this run (served: ['claude-sonnet-4-5-20250929']); refusing a substituted or fallback model\n",
+  "stdout": ""
+ },
+ "codex-builder-plain": {
+  "cli": {
+   "argv": [
+    "exec",
+    "--ephemeral",
+    "--model",
+    "gpt-5-codex",
+    "--sandbox",
+    "workspace-write",
+    "--output-last-message",
+    "<TMP:final>/final.txt",
+    "-"
+   ],
+   "env": {
+    "ANTHROPIC_API_KEY": "sk-ant-test",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "remapped-opus",
+    "ANTHROPIC_MODEL": "remapped",
+    "HOME": "<D>/home",
+    "HTTPS_PROXY": "http://proxy.test:3128",
+    "LANG": "C.UTF-8",
+    "OPENAI_API_KEY": "sk-openai-test",
+    "PATH": "<D>/bin:/usr/bin:/bin",
+    "TMPDIR": "<D>/tmp",
+    "UNRELATED_SECRET": "keep-out"
+   },
+   "stdin": "Build the thing.\n"
+  },
+  "exit": 0,
+  "files": {
+   "result.json": {
+    "summary": "built"
+   }
+  },
+  "stderr": "",
+  "stdout": "codex log line\n"
+ },
+ "codex-builder-strict-grants": {
+  "cli": {
+   "argv": [
+    "exec",
+    "-c",
+    "model_reasoning_effort=\"high\"",
+    "--ephemeral",
+    "--model",
+    "gpt-5-codex",
+    "--sandbox",
+    "workspace-write",
+    "--output-last-message",
+    "<TMP:final>/final.txt",
+    "-"
+   ],
+   "env": {
+    "ANTHROPIC_API_KEY": "sk-ant-test",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "remapped-opus",
+    "ANTHROPIC_MODEL": "remapped",
+    "HOME": "<D>/home",
+    "HTTPS_PROXY": "http://proxy.test:3128",
+    "LANG": "C.UTF-8",
+    "OPENAI_API_KEY": "sk-openai-test",
+    "PATH": "<D>/bin:/usr/bin:/bin",
+    "TMPDIR": "<D>/tmp",
+    "UNRELATED_SECRET": "keep-out"
+   },
+   "stdin": "Build the thing.\n"
+  },
+  "exit": 0,
+  "files": {
+   "result.json": {
+    "summary": "built"
+   },
+   "result.routing.json": {
+    "cli_exit_code": 0,
+    "effort_controls": {
+     "codex_config": "model_reasoning_effort=high"
+    },
+    "exit_code": 0,
+    "mode": "builder",
+    "outcome": "ok",
+    "provider": "codex",
+    "requested_effort": "high",
+    "requested_model": "gpt-5-codex",
+    "schema": 1,
+    "served_models_verified": false,
+    "tool_grants": {
+     "commands": [
+      "python3 -m unittest"
+     ],
+     "read_dirs": [
+      "<D>/work/skills"
+     ]
+    }
+   }
+  },
+  "stderr": "",
+  "stdout": "codex log line\n"
+ },
+ "codex-cli-error": {
+  "cli": {
+   "argv": [
+    "exec",
+    "--ephemeral",
+    "--model",
+    "gpt-5-codex",
+    "--sandbox",
+    "workspace-write",
+    "--output-last-message",
+    "<TMP:final>/final.txt",
+    "-"
+   ],
+   "env": {
+    "ANTHROPIC_API_KEY": "sk-ant-test",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "remapped-opus",
+    "ANTHROPIC_MODEL": "remapped",
+    "HOME": "<D>/home",
+    "HTTPS_PROXY": "http://proxy.test:3128",
+    "LANG": "C.UTF-8",
+    "OPENAI_API_KEY": "sk-openai-test",
+    "PATH": "<D>/bin:/usr/bin:/bin",
+    "TMPDIR": "<D>/tmp",
+    "UNRELATED_SECRET": "keep-out"
+   },
+   "stdin": "Build the thing.\n"
+  },
+  "exit": 1,
+  "files": {},
+  "stderr": "",
+  "stdout": "nope\n"
+ },
+ "codex-compactor-plain": {
+  "cli": {
+   "argv": [
+    "exec",
+    "--ephemeral",
+    "--model",
+    "gpt-5-codex",
+    "--sandbox",
+    "read-only",
+    "--output-last-message",
+    "<TMP:final>/final.txt",
+    "-"
+   ],
+   "env": {
+    "CLAUDE_CONFIG_DIR": "<TMP:cold-profile>/.claude",
+    "CODEX_HOME": "<TMP:cold-profile>/.codex",
+    "HOME": "<TMP:cold-profile>",
+    "HTTPS_PROXY": "http://proxy.test:3128",
+    "LANG": "C.UTF-8",
+    "OPENAI_API_KEY": "sk-openai-test",
+    "PATH": "<D>/bin:/usr/bin:/bin",
+    "TEMP": "<TMP:cold-profile>/tmp",
+    "TMP": "<TMP:cold-profile>/tmp",
+    "TMPDIR": "<TMP:cold-profile>/tmp",
+    "USERPROFILE": "<TMP:cold-profile>",
+    "XDG_CACHE_HOME": "<TMP:cold-profile>/.cache",
+    "XDG_CONFIG_HOME": "<TMP:cold-profile>/.config",
+    "XDG_DATA_HOME": "<TMP:cold-profile>/.local/share",
+    "XDG_STATE_HOME": "<TMP:cold-profile>/.state"
+   },
+   "stdin": "Build the thing.\n"
+  },
+  "exit": 0,
+  "files": {
+   "result.json": {
+    "summary": "built"
+   }
+  },
+  "stderr": "",
+  "stdout": "codex log line\n"
+ },
+ "codex-overflow": {
+  "cli": {
+   "argv": [
+    "exec",
+    "-c",
+    "model_reasoning_effort=\"high\"",
+    "--ephemeral",
+    "--model",
+    "gpt-5-codex",
+    "--sandbox",
+    "workspace-write",
+    "--output-last-message",
+    "<TMP:final>/final.txt",
+    "-"
+   ],
+   "env": {
+    "ANTHROPIC_API_KEY": "sk-ant-test",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "remapped-opus",
+    "ANTHROPIC_MODEL": "remapped",
+    "HOME": "<D>/home",
+    "HTTPS_PROXY": "http://proxy.test:3128",
+    "LANG": "C.UTF-8",
+    "OPENAI_API_KEY": "sk-openai-test",
+    "PATH": "<D>/bin:/usr/bin:/bin",
+    "TMPDIR": "<D>/tmp",
+    "UNRELATED_SECRET": "keep-out"
+   },
+   "stdin": "Build the thing.\n"
+  },
+  "exit": 3,
+  "files": {
+   "result.overflow.json": {
+    "matched": "context_length_exceeded",
+    "provider": "codex",
+    "schema": 1
+   },
+   "result.routing.json": {
+    "cli_exit_code": 1,
+    "effort_controls": {
+     "codex_config": "model_reasoning_effort=high"
+    },
+    "exit_code": 3,
+    "mode": "builder",
+    "outcome": "prompt_too_long",
+    "provider": "codex",
+    "requested_effort": "high",
+    "requested_model": "gpt-5-codex",
+    "schema": 1,
+    "served_models_verified": false,
+    "tool_grants": {
+     "commands": [],
+     "read_dirs": []
+    }
+   }
+  },
+  "stderr": "",
+  "stdout": "error: context_length_exceeded\n"
+ },
+ "codex-reviewer-strict": {
+  "cli": {
+   "argv": [
+    "exec",
+    "-c",
+    "model_reasoning_effort=\"high\"",
+    "--ephemeral",
+    "--model",
+    "gpt-5-codex",
+    "--sandbox",
+    "read-only",
+    "--output-last-message",
+    "<TMP:final>/final.txt",
+    "-"
+   ],
+   "env": {
+    "CLAUDE_CONFIG_DIR": "<TMP:cold-profile>/.claude",
+    "CODEX_HOME": "<TMP:cold-profile>/.codex",
+    "HOME": "<TMP:cold-profile>",
+    "HTTPS_PROXY": "http://proxy.test:3128",
+    "LANG": "C.UTF-8",
+    "OPENAI_API_KEY": "sk-openai-test",
+    "PATH": "<D>/bin:/usr/bin:/bin",
+    "TEMP": "<TMP:cold-profile>/tmp",
+    "TMP": "<TMP:cold-profile>/tmp",
+    "TMPDIR": "<TMP:cold-profile>/tmp",
+    "USERPROFILE": "<TMP:cold-profile>",
+    "XDG_CACHE_HOME": "<TMP:cold-profile>/.cache",
+    "XDG_CONFIG_HOME": "<TMP:cold-profile>/.config",
+    "XDG_DATA_HOME": "<TMP:cold-profile>/.local/share",
+    "XDG_STATE_HOME": "<TMP:cold-profile>/.state"
+   },
+   "stdin": "Build the thing.\n\nTransport override: do not write a result file yourself. Return ONLY the required JSON object as your final answer; the local adapter will save it at the designated result path. Do not mutate repository files or spawn agents."
+  },
+  "exit": 0,
+  "files": {
+   "result.json": {
+    "findings": [],
+    "verdict": "PASS"
+   },
+   "result.routing.json": {
+    "cli_exit_code": 0,
+    "effort_controls": {
+     "codex_config": "model_reasoning_effort=high"
+    },
+    "exit_code": 0,
+    "mode": "reviewer",
+    "outcome": "ok",
+    "provider": "codex",
+    "requested_effort": "high",
+    "requested_model": "gpt-5-codex",
+    "schema": 1,
+    "served_models_verified": false,
+    "tool_grants": {
+     "commands": [],
+     "read_dirs": []
+    }
+   }
+  },
+  "stderr": "",
+  "stdout": "codex log line\n"
+ },
+ "codex-strict-effort-refused": {
+  "exit": 2,
+  "files": {
+   "result.routing.json": {
+    "error": "effort 'max' is not supported for codex (low, medium, high)",
+    "mode": "builder",
+    "outcome": "routing_refused",
+    "provider": "codex",
+    "requested_effort": "max",
+    "requested_model": "gpt-5-codex",
+    "schema": 1,
+    "tool_grants": {
+     "commands": [],
+     "read_dirs": []
+    }
+   }
+  },
+  "stderr": "agent_bridge: effort 'max' is not supported for codex (low, medium, high)\n",
+  "stdout": ""
+ }
+}
