@@ -142,7 +142,7 @@ The factory is a set of standard-library modules at the top level, run as
 | Group | Modules and folders |
 |---|---|
 | Entry points | `factory.py` (the CLI: argument parsing and dispatch), `cli/` (publication, reconcile, refresh and the memory/goal/plan/context subcommands, re-exported by `factory.py`), `configure.py` (writes `.infra-factory/config.json`), `autopilot.py` (the supervised loop) |
-| Agents and prompts | `agent_bridge.py` (runs Claude/Codex with strict routing), `dispatch.py`, `instructions.py`, `context_window.py`, `fence.py`, `handoff.py`, `agent_skills.py`, `skill_inventory.py`, `usage_trace.py` |
+| Agents and prompts | `agent_bridge.py` (runs Claude/Codex with strict routing), `providers/` (one module per agent CLI behind a common interface), `dispatch.py`, `instructions.py`, `context_window.py`, `fence.py`, `handoff.py`, `agent_skills.py`, `skill_inventory.py`, `usage_trace.py` |
 | Checks, evidence and gates | `evidence.py`, `cold_workspace.py`, `check_paths.py`, `path_safety.py`, `test_report.py`, `verification_policy.py`, `review_policy.py`, `approval_policy.py`, `repair.py`, `runtime_requirements.py` |
 | Ledger and records | `migrations.py` (the ledger schema and its versioned upgrades), `records.py`, `ticket_states.py` (the allowed state transitions), `ledger_chain.py`, `ledger_view.py` (the `dashboard` API), `control_plane_api.py` (re-exports the per-feature queries in `api/`), `ticket_controls.py`, `knowledge.py` |
 | Planning and intake | `planner.py`, `goals.py`, `issue_intake.py`, `egm.py` |

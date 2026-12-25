@@ -47,6 +47,11 @@ def toolchain_identity(c):
                 path = path.resolve()
                 files[str(path)] = sha_file(path)
         argv = spec.get('argv', [])
+        for arg in argv:
+            if Path(arg).name == 'agent_bridge.py' and Path(arg).is_absolute():
+                # The bridge runs each CLI through its provider module (providers/); pin them with it.
+                for module in sorted(Path(arg).resolve().parent.glob('providers/*.py')):
+                    files[str(module.resolve())] = sha_file(module)
         if '--memory-snapshot' in argv:
             # The bridge starts memory_mcp.py beside itself; pin it and the module it imports.
             for arg in argv:
