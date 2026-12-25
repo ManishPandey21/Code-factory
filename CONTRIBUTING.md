@@ -34,7 +34,7 @@ runs the whole pipeline on two example tickets with deterministic fixture agents
 
 1. Branch from `main`.
 2. Write the test first. Python tests live in `tests/` and use `unittest`; console tests
-   live next to the components in `control-plane/` and use Vitest.
+   live next to the components they test, in `control-plane/features/<feature>/`, and use Vitest.
 3. Tests must not call paid model providers, the network or GitHub. Use the fixtures in
    `tests/fake_agent.py` and `tests/assurance_agent.py`, and disposable repositories in a
    temporary directory.

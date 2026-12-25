@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 import { StatusBar } from '@/components/shell/status-bar';
-import { HumanGate } from '@/components/gate/human-gate';
+import { HumanGate } from '@/features/human-gate/human-gate';
 
 export const metadata = { title: 'Human Gate · Code Factory' };
 

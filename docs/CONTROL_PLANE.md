@@ -84,6 +84,28 @@ A **left sidebar** lists the five views. A thin top status bar shows the heartbe
 
 All five views are built. Where a figure is not recorded, a view says so on screen and names the missing source; none shows fake data.
 
+### Folder layout
+
+```
+control-plane/
+├─ app/                 routes only: one page.tsx per view, the layout, and the GET-only BFF proxy
+├─ features/            one folder per view, holding its components, helpers and tests
+│  ├─ human-gate/       /gate
+│  ├─ factory-floor/    /floor
+│  ├─ assembly-line/    /line
+│  ├─ ledger/           /ledger
+│  └─ agents/           /agents
+├─ components/
+│  ├─ ui/               shared primitives (shadcn conventions)
+│  └─ shell/            providers, sidebar, status bar
+└─ lib/                 the API client (api.ts), response types (types.ts) and utils
+```
+
+A page imports its feature from `@/features/<feature>/`. A feature may import from
+`components/`, `lib/` and its own folder. One feature does not import from another: what two
+features share moves to `components/` or `lib/`. See
+[ADR 007](decisions/ADR-007-console-feature-folders.md).
+
 ### Component tree
 
 ```
