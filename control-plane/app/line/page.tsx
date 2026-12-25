@@ -1,5 +1,5 @@
 import { StatusBar } from '@/components/shell/status-bar';
-import { AssemblyLine } from '@/components/line/assembly-line';
+import { AssemblyLine } from '@/features/assembly-line/assembly-line';
 
 export const metadata = { title: 'Assembly Line · Code Factory' };
 
