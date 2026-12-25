@@ -185,7 +185,15 @@ def migrate(home, steps=STEPS):
     path = Path(home) / LEDGER
     con = sqlite3.connect(path, timeout=30, isolation_level=None)
     try:
-        if not status(con, steps):
+        # One read transaction, so the history and user_version come from the same commit: read
+        # apart, a migration committing in between looked like an incomplete history.
+        con.execute('BEGIN')
+        try:
+            current = not status(con, steps)
+        finally:
+            if con.in_transaction:
+                con.execute('ROLLBACK')
+        if current:
             return []
         con.execute('BEGIN IMMEDIATE')
         try:
