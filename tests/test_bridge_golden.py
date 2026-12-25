@@ -120,7 +120,8 @@ class BridgeGoldenTests(unittest.TestCase):
                 seen = json.loads(witness.read_text())
                 record['cli'] = {'argv': [norm(a) for a in seen['argv']], 'stdin': seen['stdin'],
                                  'env': {k: norm(v) for k, v in sorted(seen['env'].items())
-                                         if k not in ('PWD', 'OLDPWD', 'SHLVL', '_', 'LC_CTYPE')}}
+                                         if k not in ('PWD', 'OLDPWD', 'SHLVL', '_', 'LC_CTYPE')
+                                         and not k.startswith('__CF_')}}  # macOS adds __CF_USER_TEXT_ENCODING
             files = {}
             for path in sorted(work.iterdir()):
                 if path.is_file() and path.name != 'prompt.md':
