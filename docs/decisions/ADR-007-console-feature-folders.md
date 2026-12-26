@@ -24,8 +24,8 @@ shared or belonged to one view. The architecture review recommended feature fold
 ## Consequences
 
 - A view's code is in one place, and shared code is visibly shared.
-- Validating API responses at runtime, which the review also recommends, is a separate change.
-  It will live in `lib/`.
+- Validating API responses at runtime, which the review also recommends, came as a separate
+  change and lives in `lib/` ([ADR 008](ADR-008-check-api-responses.md)).
 
 ## Alternatives considered
 

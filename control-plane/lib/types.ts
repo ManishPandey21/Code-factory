@@ -313,6 +313,9 @@ export interface AuditEvent {
   details: Record<string, unknown>;
 }
 
+/** One event from `audit?sequence=N`: the list row without the ticket title, which only the list joins in. */
+export type AuditEventDetail = Omit<AuditEvent, 'title'>;
+
 export interface IntegrityCheck { id: string; ok: boolean; pending?: boolean; detail: string }
 
 export interface AuditResponse {

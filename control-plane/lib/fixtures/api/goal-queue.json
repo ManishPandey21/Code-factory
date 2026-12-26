@@ -1,0 +1,23 @@
+{
+ "items": [
+  {
+   "attempts": null,
+   "category": "Plan approval",
+   "command": "factory.py proposal approve --id G-B --reviewer \"NAME\" --note \"...\"",
+   "detail": "goal G, planner run 1: fixture plan",
+   "goal": "G",
+   "head": null,
+   "key": "proposal:G-B:approve plan",
+   "need": "approve plan",
+   "priority": "high",
+   "risk": null,
+   "role": null,
+   "state": "PROPOSED",
+   "subject": "proposal:G-B",
+   "ticket": "proposal:G-B",
+   "title": "G chain step B HANDOFF",
+   "updated": 1798295283.0407116
+  }
+ ],
+ "memory": []
+}

@@ -1,0 +1,108 @@
+{
+ "configuration_loaded": true,
+ "edges": [
+  {
+   "from": "G-A",
+   "known": true,
+   "met": false,
+   "proposed": true,
+   "to": "G-B"
+  }
+ ],
+ "goals": [
+  {
+   "id": "G",
+   "objective": "PROPOSE_CHAIN",
+   "planner_runs": 1,
+   "proposals": [
+    "G-B"
+   ],
+   "state": "OPEN",
+   "tickets": [
+    "G-A"
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "agents": [
+    "backend"
+   ],
+   "attempts": 0,
+   "depends_on": [],
+   "error": null,
+   "goal": "G",
+   "head": null,
+   "held": false,
+   "hold_reason": null,
+   "holder": {
+    "key": "controller",
+    "kind": "controller",
+    "reason": "ready to dispatch"
+   },
+   "id": "G-A",
+   "layer": 0,
+   "needs_human": false,
+   "phase": "pending",
+   "pr_url": null,
+   "risk": null,
+   "role": "backend",
+   "state": "PENDING",
+   "title": "G chain step A HANDOFF",
+   "unmet": [],
+   "updated": 1798295283.1478238,
+   "verdicts": {}
+  },
+  {
+   "agents": [
+    "backend"
+   ],
+   "attempts": 0,
+   "depends_on": [],
+   "error": null,
+   "goal": null,
+   "head": null,
+   "held": false,
+   "hold_reason": null,
+   "holder": {
+    "key": "controller",
+    "kind": "controller",
+    "reason": "ready to dispatch"
+   },
+   "id": "X",
+   "layer": 0,
+   "needs_human": false,
+   "phase": "pending",
+   "pr_url": null,
+   "risk": null,
+   "role": "backend",
+   "state": "PENDING",
+   "title": "Implement fixture",
+   "unmet": [],
+   "updated": 1798295280.9403932,
+   "verdicts": {}
+  }
+ ],
+ "not_instrumented": [
+  "llm_tokens_and_cost",
+  "sandbox_cpu_ram",
+  "per_tool_call_trace"
+ ],
+ "proposals": [
+  {
+   "created": 1798295283.0407116,
+   "depends_on": [
+    "G-A"
+   ],
+   "goal": "G",
+   "id": "G-B",
+   "kind": "proposal",
+   "layer": 1,
+   "rationale": "fixture plan",
+   "role": "backend",
+   "run": 1,
+   "state": "PROPOSED",
+   "title": "G chain step B HANDOFF"
+  }
+ ]
+}

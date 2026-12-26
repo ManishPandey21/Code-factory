@@ -1,0 +1,589 @@
+{
+ "events": [
+  {
+   "actor": "controller",
+   "at": 1798295350.1587305,
+   "details": {
+    "action": "exploration",
+    "id": 5,
+    "outcome": "BLOCKED"
+   },
+   "previous": "BLOCKED",
+   "sequence": 29,
+   "state": "BLOCKED",
+   "summary": "BLOCKED → BLOCKED",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS",
+   "type": "transition"
+  },
+  {
+   "actor": "reviewers:spec,standards",
+   "at": 1798295350.1578856,
+   "details": {
+    "checks_json": "<1 KB: expand the event to load>",
+    "error": "Review verdict: CHANGES_REQUIRED",
+    "review_json": "<54 KB: expand the event to load>"
+   },
+   "previous": "REVIEWING",
+   "sequence": 28,
+   "state": "BLOCKED",
+   "summary": "verdict CHANGES_REQUIRED; risk low",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS",
+   "type": "review"
+  },
+  {
+   "actor": "builder",
+   "at": 1798295338.8337052,
+   "details": {
+    "handoff_json": null,
+    "head_sha": "766406810c982ef1dd426e00d2b26655d8e7ad05"
+   },
+   "previous": "RUNNING",
+   "sequence": 27,
+   "state": "REVIEWING",
+   "summary": "candidate 766406810c submitted",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS",
+   "type": "candidate"
+  },
+  {
+   "actor": "controller",
+   "at": 1798295338.2876894,
+   "details": {
+    "action": "context_budget",
+    "budget": 24000,
+    "pinned_tokens": 870,
+    "rendered_unpinned_tokens": 529,
+    "trigger": "budget",
+    "unpinned_tokens": 532
+   },
+   "previous": "RUNNING",
+   "sequence": 26,
+   "state": "RUNNING",
+   "summary": "RUNNING → RUNNING",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS",
+   "type": "transition"
+  },
+  {
+   "actor": "controller",
+   "at": 1798295338.2676058,
+   "details": {
+    "attempts": 2,
+    "base_sha": "c331ba90723ceeb765e842ab2689fab448f5cd46",
+    "branch": "infra-factory/C-1798295338266825429",
+    "checks_json": null,
+    "config_hash": "92af6f33bc3d3a1c01c79a9d82062408a08e42cd772cd2c3403f9ec5c8b72624",
+    "error": null,
+    "handoff_json": null,
+    "head_sha": null,
+    "owner_host": "vm",
+    "owner_pid": 27079,
+    "pr_url": null,
+    "review_json": null,
+    "worktree": "<TMP>/repo.factory-worktrees/C-1798295338266825429"
+   },
+   "previous": "RUNNING",
+   "sequence": 25,
+   "state": "RUNNING",
+   "summary": "attempt 2 in infra-factory/C-1798295338266825429",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS",
+   "type": "dispatch"
+  },
+  {
+   "actor": "controller",
+   "at": 1798295338.2673757,
+   "details": {
+    "action": "repair",
+    "categories": [
+     "imports"
+    ],
+    "head": "7d48653ec97e50590ddd50379237cf0f1f80425f",
+    "mode": "auto",
+    "receipt": "<TMP>/repo/.git/infra-factory/logs/repair-1798295337653272245.json",
+    "sha256": "6205c79bebce9c935a126b6e4e2a7b97948827054cffdbfca1bd35baf42eb8bd",
+    "source": "review"
+   },
+   "previous": "BLOCKED",
+   "sequence": 24,
+   "state": "RUNNING",
+   "summary": "repair requested for 7d48653ec9",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS",
+   "type": "repair"
+  },
+  {
+   "actor": "controller",
+   "at": 1798295334.1461916,
+   "details": {
+    "action": "exploration",
+    "id": 4,
+    "outcome": "BLOCKED"
+   },
+   "previous": "BLOCKED",
+   "sequence": 23,
+   "state": "BLOCKED",
+   "summary": "BLOCKED → BLOCKED",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS",
+   "type": "transition"
+  },
+  {
+   "actor": "reviewers:spec,standards",
+   "at": 1798295334.1450691,
+   "details": {
+    "checks_json": "<1 KB: expand the event to load>",
+    "error": "Review verdict: CHANGES_REQUIRED",
+    "review_json": "<54 KB: expand the event to load>"
+   },
+   "previous": "REVIEWING",
+   "sequence": 22,
+   "state": "BLOCKED",
+   "summary": "verdict CHANGES_REQUIRED; risk low",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS",
+   "type": "review"
+  },
+  {
+   "actor": "builder",
+   "at": 1798295322.1714065,
+   "details": {
+    "handoff_json": null,
+    "head_sha": "7d48653ec97e50590ddd50379237cf0f1f80425f"
+   },
+   "previous": "RUNNING",
+   "sequence": 21,
+   "state": "REVIEWING",
+   "summary": "candidate 7d48653ec9 submitted",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS",
+   "type": "candidate"
+  },
+  {
+   "actor": "controller",
+   "at": 1798295321.607616,
+   "details": {
+    "action": "context_budget",
+    "budget": 24000,
+    "pinned_tokens": 730,
+    "rendered_unpinned_tokens": 0,
+    "trigger": "budget",
+    "unpinned_tokens": 0
+   },
+   "previous": "RUNNING",
+   "sequence": 20,
+   "state": "RUNNING",
+   "summary": "RUNNING → RUNNING",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS",
+   "type": "transition"
+  },
+  {
+   "actor": "controller",
+   "at": 1798295321.5929673,
+   "details": {
+    "attempts": 1,
+    "base_sha": "c331ba90723ceeb765e842ab2689fab448f5cd46",
+    "branch": "infra-factory/C-1798295321592445011",
+    "checks_json": null,
+    "config_hash": "92af6f33bc3d3a1c01c79a9d82062408a08e42cd772cd2c3403f9ec5c8b72624",
+    "error": null,
+    "handoff_json": null,
+    "head_sha": null,
+    "owner_host": "vm",
+    "owner_pid": 19904,
+    "pr_url": null,
+    "review_json": null,
+    "worktree": "<TMP>/repo.factory-worktrees/C-1798295321592445011"
+   },
+   "previous": "PENDING",
+   "sequence": 19,
+   "state": "RUNNING",
+   "summary": "attempt 1 in infra-factory/C-1798295321592445011",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS",
+   "type": "dispatch"
+  },
+  {
+   "actor": "controller",
+   "at": 1798295319.4802642,
+   "details": {
+    "action": "exploration",
+    "id": 3,
+    "outcome": "READY"
+   },
+   "previous": "READY",
+   "sequence": 18,
+   "state": "READY",
+   "summary": "READY → READY",
+   "ticket": "B",
+   "title": "Implement fixture",
+   "type": "transition"
+  },
+  {
+   "actor": "policy",
+   "at": 1798295319.478861,
+   "details": {
+    "error": null,
+    "review_json": "<54 KB: expand the event to load>"
+   },
+   "previous": "AWAITING_HUMAN",
+   "sequence": 17,
+   "state": "READY",
+   "summary": "approved 995a03eb30: Risk medium within policy maximum medium. Policy intent: Routine medium changes",
+   "ticket": "B",
+   "title": "Implement fixture",
+   "type": "approve"
+  },
+  {
+   "actor": "controller",
+   "at": 1798295316.321007,
+   "details": {
+    "action": "assets",
+    "count": 1
+   },
+   "previous": "AWAITING_HUMAN",
+   "sequence": 16,
+   "state": "AWAITING_HUMAN",
+   "summary": "AWAITING_HUMAN → AWAITING_HUMAN",
+   "ticket": "A",
+   "title": "Implement fixture",
+   "type": "transition"
+  },
+  {
+   "actor": "controller",
+   "at": 1798295316.1553335,
+   "details": {
+    "action": "exploration",
+    "id": 2,
+    "outcome": "AWAITING_HUMAN"
+   },
+   "previous": "AWAITING_HUMAN",
+   "sequence": 15,
+   "state": "AWAITING_HUMAN",
+   "summary": "AWAITING_HUMAN → AWAITING_HUMAN",
+   "ticket": "A",
+   "title": "Implement fixture",
+   "type": "transition"
+  },
+  {
+   "actor": "reviewers:security,spec,standards",
+   "at": 1798295316.154179,
+   "details": {
+    "checks_json": "<1 KB: expand the event to load>",
+    "error": null,
+    "review_json": "<80 KB: expand the event to load>"
+   },
+   "previous": "REVIEWING",
+   "sequence": 14,
+   "state": "AWAITING_HUMAN",
+   "summary": "verdict PASS; risk high",
+   "ticket": "A",
+   "title": "Implement fixture",
+   "type": "review"
+  },
+  {
+   "actor": "controller",
+   "at": 1798295310.6456065,
+   "details": {
+    "action": "assets",
+    "count": 1
+   },
+   "previous": "AWAITING_HUMAN",
+   "sequence": 13,
+   "state": "AWAITING_HUMAN",
+   "summary": "AWAITING_HUMAN → AWAITING_HUMAN",
+   "ticket": "B",
+   "title": "Implement fixture",
+   "type": "transition"
+  },
+  {
+   "actor": "controller",
+   "at": 1798295310.4955866,
+   "details": {
+    "action": "exploration",
+    "id": 1,
+    "outcome": "AWAITING_HUMAN"
+   },
+   "previous": "AWAITING_HUMAN",
+   "sequence": 12,
+   "state": "AWAITING_HUMAN",
+   "summary": "AWAITING_HUMAN → AWAITING_HUMAN",
+   "ticket": "B",
+   "title": "Implement fixture",
+   "type": "transition"
+  },
+  {
+   "actor": "reviewers:spec,standards",
+   "at": 1798295310.4943619,
+   "details": {
+    "checks_json": "<1 KB: expand the event to load>",
+    "error": null,
+    "review_json": "<54 KB: expand the event to load>"
+   },
+   "previous": "REVIEWING",
+   "sequence": 11,
+   "state": "AWAITING_HUMAN",
+   "summary": "verdict PASS; risk medium",
+   "ticket": "B",
+   "title": "Implement fixture",
+   "type": "review"
+  },
+  {
+   "actor": "builder",
+   "at": 1798295287.4929616,
+   "details": {
+    "handoff_json": null,
+    "head_sha": "995a03eb30d7ebfd49942c6689f9b15dfdf9c917"
+   },
+   "previous": "RUNNING",
+   "sequence": 10,
+   "state": "REVIEWING",
+   "summary": "candidate 995a03eb30 submitted",
+   "ticket": "B",
+   "title": "Implement fixture",
+   "type": "candidate"
+  },
+  {
+   "actor": "builder",
+   "at": 1798295287.3556366,
+   "details": {
+    "handoff_json": null,
+    "head_sha": "cb506e0f89f415b2bab028488a53ad3e2ee54923"
+   },
+   "previous": "RUNNING",
+   "sequence": 9,
+   "state": "REVIEWING",
+   "summary": "candidate cb506e0f89 submitted",
+   "ticket": "A",
+   "title": "Implement fixture",
+   "type": "candidate"
+  },
+  {
+   "actor": "controller",
+   "at": 1798295286.81246,
+   "details": {
+    "action": "context_budget",
+    "budget": 24000,
+    "pinned_tokens": 730,
+    "rendered_unpinned_tokens": 0,
+    "trigger": "budget",
+    "unpinned_tokens": 0
+   },
+   "previous": "RUNNING",
+   "sequence": 8,
+   "state": "RUNNING",
+   "summary": "RUNNING → RUNNING",
+   "ticket": "B",
+   "title": "Implement fixture",
+   "type": "transition"
+  },
+  {
+   "actor": "controller",
+   "at": 1798295286.798348,
+   "details": {
+    "attempts": 1,
+    "base_sha": "c331ba90723ceeb765e842ab2689fab448f5cd46",
+    "branch": "infra-factory/B-1798295286797762884",
+    "checks_json": null,
+    "config_hash": "92af6f33bc3d3a1c01c79a9d82062408a08e42cd772cd2c3403f9ec5c8b72624",
+    "error": null,
+    "handoff_json": null,
+    "head_sha": null,
+    "owner_host": "vm",
+    "owner_pid": 3361,
+    "pr_url": null,
+    "review_json": null,
+    "worktree": "<TMP>/repo.factory-worktrees/B-1798295286797762884"
+   },
+   "previous": "PENDING",
+   "sequence": 7,
+   "state": "RUNNING",
+   "summary": "attempt 1 in infra-factory/B-1798295286797762884",
+   "ticket": "B",
+   "title": "Implement fixture",
+   "type": "dispatch"
+  },
+  {
+   "actor": "controller",
+   "at": 1798295286.7725942,
+   "details": {
+    "action": "context_budget",
+    "budget": 24000,
+    "pinned_tokens": 730,
+    "rendered_unpinned_tokens": 0,
+    "trigger": "budget",
+    "unpinned_tokens": 0
+   },
+   "previous": "RUNNING",
+   "sequence": 6,
+   "state": "RUNNING",
+   "summary": "RUNNING → RUNNING",
+   "ticket": "A",
+   "title": "Implement fixture",
+   "type": "transition"
+  },
+  {
+   "actor": "controller",
+   "at": 1798295286.7550938,
+   "details": {
+    "attempts": 1,
+    "base_sha": "c331ba90723ceeb765e842ab2689fab448f5cd46",
+    "branch": "infra-factory/A-1798295286754527132",
+    "checks_json": null,
+    "config_hash": "92af6f33bc3d3a1c01c79a9d82062408a08e42cd772cd2c3403f9ec5c8b72624",
+    "error": null,
+    "handoff_json": null,
+    "head_sha": null,
+    "owner_host": "vm",
+    "owner_pid": 3361,
+    "pr_url": null,
+    "review_json": null,
+    "worktree": "<TMP>/repo.factory-worktrees/A-1798295286754527132"
+   },
+   "previous": "PENDING",
+   "sequence": 5,
+   "state": "RUNNING",
+   "summary": "attempt 1 in infra-factory/A-1798295286754527132",
+   "ticket": "A",
+   "title": "Implement fixture",
+   "type": "dispatch"
+  },
+  {
+   "actor": "coordinator",
+   "at": 1798295284.984831,
+   "details": {
+    "action": "add",
+    "inherited_attempts": 0,
+    "supersedes": []
+   },
+   "previous": null,
+   "sequence": 4,
+   "state": "PENDING",
+   "summary": "ticket added",
+   "ticket": "D",
+   "title": "Implement fixture",
+   "type": "add"
+  },
+  {
+   "actor": "coordinator",
+   "at": 1798295284.8606138,
+   "details": {
+    "action": "add",
+    "inherited_attempts": 0,
+    "supersedes": []
+   },
+   "previous": null,
+   "sequence": 3,
+   "state": "PENDING",
+   "summary": "ticket added",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS",
+   "type": "add"
+  },
+  {
+   "actor": "coordinator",
+   "at": 1798295284.7404013,
+   "details": {
+    "action": "add",
+    "inherited_attempts": 0,
+    "supersedes": []
+   },
+   "previous": null,
+   "sequence": 2,
+   "state": "PENDING",
+   "summary": "ticket added",
+   "ticket": "B",
+   "title": "Implement fixture",
+   "type": "add"
+  },
+  {
+   "actor": "coordinator",
+   "at": 1798295284.6239595,
+   "details": {
+    "action": "add",
+    "inherited_attempts": 0,
+    "supersedes": []
+   },
+   "previous": null,
+   "sequence": 1,
+   "state": "PENDING",
+   "summary": "ticket added",
+   "ticket": "A",
+   "title": "Implement fixture",
+   "type": "add"
+  }
+ ],
+ "facets": {
+  "actor": {
+   "builder": 4,
+   "controller": 16,
+   "coordinator": 4,
+   "policy": 1,
+   "reviewers": 4
+  },
+  "ticket": {
+   "A": 7,
+   "B": 9,
+   "C": 12,
+   "D": 1
+  },
+  "type": {
+   "add": 4,
+   "approve": 1,
+   "candidate": 4,
+   "dispatch": 4,
+   "repair": 1,
+   "review": 4,
+   "transition": 11
+  }
+ },
+ "integrity": {
+  "chain": {
+   "backfilled": 0,
+   "problems": [],
+   "sealed": 29,
+   "status": "sealed"
+  },
+  "checks": [
+   {
+    "detail": "all 29 events hash-chained",
+    "id": "hash_chain",
+    "ok": true,
+    "pending": false
+   },
+   {
+    "detail": "no deleted events",
+    "id": "sequence_contiguous",
+    "ok": true
+   },
+   {
+    "detail": "timestamps never step back",
+    "id": "time_monotonic",
+    "ok": true
+   },
+   {
+    "detail": "every ticket state equals its last event",
+    "id": "states_match_events",
+    "ok": true
+   },
+   {
+    "detail": "every ticket has an add event",
+    "id": "tickets_have_add_event",
+    "ok": true
+   }
+  ],
+  "digest": "88320152f345dec1144771a381d34435eb60f03704a12b88a433bd45f62efec8",
+  "digest_through": 29,
+  "events": 29,
+  "high_water": 29,
+  "mismatched": [],
+  "note": "Every event carries the hash of the one before it, so editing, deleting or inserting an event breaks the chain. Someone able to rewrite the file could recompute every later hash; save the head somewhere else and check it with factory.py ledger-verify --expect SEQUENCE:HASH.",
+  "tamper_evident": true
+ },
+ "matched": 29,
+ "next_before": null,
+ "total": 29
+}

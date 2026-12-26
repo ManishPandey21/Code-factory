@@ -1,0 +1,15 @@
+{
+ "actor": "coordinator",
+ "at": 1798295284.6239595,
+ "details": {
+  "action": "add",
+  "inherited_attempts": 0,
+  "supersedes": []
+ },
+ "previous": null,
+ "sequence": 1,
+ "state": "PENDING",
+ "summary": "ticket added",
+ "ticket": "A",
+ "type": "add"
+}
