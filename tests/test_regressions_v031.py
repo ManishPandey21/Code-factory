@@ -232,6 +232,7 @@ class AuditRegressions(_base.FactoryTests):
     def test_autopilot_deadline_interrupts_a_run_and_the_ticket_is_blocked(self):
         # Review 4.4: a step that outlives the run deadline is stopped, and the controller still
         # unwinds (agents killed, lock released, ticket BLOCKED) so nothing is left RUNNING.
+        sys.path.insert(0, str(ROOT))   # run alone, nothing else has put the root on the path
         import autopilot
         from runtime import config as load_config
         pid_file = self.home / 'builder.pid'; slow = self.home / 'slow.py'
