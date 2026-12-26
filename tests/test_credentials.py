@@ -164,6 +164,7 @@ class Api(unittest.TestCase):
             self.post({'action': 'save', 'provider': 'claude', 'kind': 'api_key', 'value': TOKEN})
         self.assertEqual(error.exception.code, 400)
         self.assertNotIn(TOKEN, error.exception.read().decode())
+        error.exception.close()
 
     def test_writes_from_another_site_or_without_the_header_are_refused(self):
         body = {'action': 'save', 'provider': 'codex', 'kind': 'api_key', 'value': CODEX_KEY}
@@ -173,6 +174,7 @@ class Api(unittest.TestCase):
                 with self.assertRaises(HTTPError) as error:
                     self.post(body, **headers)
                 self.assertEqual(error.exception.code, 403)
+                error.exception.close()
         self.assertFalse((Path(self.tmp.name) / 'c.json').exists())
 
     def test_the_settings_page_is_served_and_builds_no_html_from_strings(self):

@@ -88,13 +88,14 @@ All five views are built. Where a figure is not recorded, a view says so on scre
 
 ```
 control-plane/
-├─ app/                 routes only: one page.tsx per view, the layout, and the GET-only BFF proxy
+├─ app/                 routes only: one page.tsx per view, the layout, and the BFF proxy (GET, plus POST for model logins)
 ├─ features/            one folder per view, holding its components, helpers and tests
 │  ├─ human-gate/       /gate
 │  ├─ factory-floor/    /floor
 │  ├─ assembly-line/    /line
 │  ├─ ledger/           /ledger
-│  └─ agents/           /agents
+│  ├─ agents/           /agents
+│  └─ settings/         /settings (model logins)
 ├─ components/
 │  ├─ ui/               shared primitives (shadcn conventions)
 │  └─ shell/            providers, sidebar, status bar
