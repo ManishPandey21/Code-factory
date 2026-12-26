@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { StatusBar } from '@/components/shell/status-bar';
-import { AuditLog } from '@/components/ledger/audit-log';
-import { WorktreePanel } from '@/components/ledger/worktree-panel';
+import { AuditLog } from '@/features/ledger/audit-log';
+import { WorktreePanel } from '@/features/ledger/worktree-panel';
 
 export const metadata = { title: 'Ledger & Audit · Code Factory' };
 

@@ -189,6 +189,25 @@ class MigrationTests(unittest.TestCase):
         statements = [op[1] for op in migrations.STEPS[0][2] if op[0] == 'chain']
         self.assertIn(ledger_chain.SCHEMA, statements)
 
+    def test_the_up_to_date_check_reads_one_snapshot(self):
+        # Another process migrating between the history read and the user_version read used to
+        # make a current ledger look incomplete (seen once on Windows CI).
+        self.load('ledger-pre-migrations.sql')
+        real, other = migrations._applied, []
+
+        def applied_then_race(con):
+            found = real(con)
+            if not other:
+                other.append(threading.Thread(target=lambda: other.append(migrations.migrate(self.home))))
+                other[0].start()
+                other[0].join(1)   # with one snapshot it cannot commit until this read ends
+            return found
+        with mock.patch.object(migrations, '_applied', applied_then_race):
+            applied = migrations.migrate(self.home)
+        other[0].join(60)
+        self.assertEqual(sorted([applied, other[1]]), [[], [1]])
+        self.assertEqual(self.sql('SELECT version FROM schema_migrations'), [(1,)])
+
     def test_concurrent_upgrades_apply_once(self):
         self.load('ledger-pre-migrations.sql')
         start, results, errors = threading.Barrier(4), [], []

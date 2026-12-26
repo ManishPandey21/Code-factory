@@ -1,5 +1,5 @@
 import { StatusBar } from '@/components/shell/status-bar';
-import { AgentsView } from '@/components/agents/agents-view';
+import { AgentsView } from '@/features/agents/agents-view';
 
 export const metadata = { title: 'Agents & Sandboxes · Code Factory' };
 

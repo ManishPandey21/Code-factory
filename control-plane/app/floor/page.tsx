@@ -1,5 +1,5 @@
 import { StatusBar } from '@/components/shell/status-bar';
-import { FactoryFloor } from '@/components/floor/factory-floor';
+import { FactoryFloor } from '@/features/factory-floor/factory-floor';
 
 export const metadata = { title: 'Factory Floor · Code Factory' };
 
