@@ -1,0 +1,127 @@
+{
+ "approval": null,
+ "assets": [],
+ "attempts": 0,
+ "autopilot": [],
+ "base": null,
+ "branch": null,
+ "commands": {
+  "hold": [
+   "python",
+   "factory.py",
+   "hold",
+   "--repo",
+   "<TMP>/repo",
+   "--ticket",
+   "D",
+   "--hold-version",
+   "0",
+   "--reason",
+   "{reason}"
+  ],
+  "reject": [
+   "python",
+   "factory.py",
+   "reject",
+   "--repo",
+   "<TMP>/repo",
+   "--ticket",
+   "D",
+   "--expect-head",
+   "none",
+   "--reason",
+   "{reason}"
+  ]
+ },
+ "context": {
+  "boundaries": [],
+  "breaker": {
+   "failures": 0,
+   "open": false
+  }
+ },
+ "diff": {
+  "files": [],
+  "patch": "",
+  "stat": "",
+  "truncated": false
+ },
+ "error": null,
+ "events": [
+  {
+   "at": 1798296019.6905172,
+   "details": {
+    "action": "add",
+    "inherited_attempts": 0,
+    "supersedes": []
+   },
+   "sequence": 4,
+   "state": "PENDING"
+  }
+ ],
+ "exploration": [],
+ "handoff": null,
+ "head": null,
+ "hold_reason": null,
+ "hold_version": 0,
+ "id": "D",
+ "logs": {
+  "directory": null,
+  "files": [],
+  "tails": {}
+ },
+ "not_instrumented": [
+  "llm_tokens_and_cost",
+  "sandbox_cpu_ram",
+  "per_tool_call_trace"
+ ],
+ "pr_url": null,
+ "review": {
+  "lenses": {},
+  "verdict": null
+ },
+ "risk": null,
+ "state": "PENDING",
+ "ticket": {
+  "acceptance": [
+   "File contains value 42"
+  ],
+  "depends_on": [
+   "B"
+  ],
+  "description": "Create declared file",
+  "id": "D",
+  "paths": [
+   "D.py"
+  ],
+  "role": "backend",
+  "spec": {
+   "api": {
+    "acceptance": [
+     "Fixture contract holds"
+    ],
+    "impact": "Fixture scope"
+   },
+   "cross_cutting": {
+    "acceptance": [
+     "Fixture contract holds"
+    ],
+    "impact": "Fixture scope"
+   },
+   "data": {
+    "acceptance": [
+     "Fixture contract holds"
+    ],
+    "impact": "Fixture scope"
+   },
+   "ui": {
+    "acceptance": [
+     "Fixture contract holds"
+    ],
+    "impact": "Fixture scope"
+   }
+  },
+  "title": "Implement fixture"
+ },
+ "worktree": null
+}

@@ -1,0 +1,325 @@
+{
+ "assets": [
+  {
+   "at": 1.0,
+   "evidence_sha256": null,
+   "goal_id": "G",
+   "head_sha": "abc",
+   "id": 1,
+   "kind": "symbol",
+   "name": "price",
+   "path": "pricing/core.py",
+   "source": "ast",
+   "status": "merged",
+   "ticket_id": "X"
+  }
+ ],
+ "commands": {
+  "abandon": [
+   "python",
+   "factory.py",
+   "goal",
+   "abandon",
+   "--repo",
+   "<TMP>/repo",
+   "--goal",
+   "G",
+   "--reviewer",
+   "{reviewer}",
+   "--note",
+   "{note}"
+  ],
+  "replan": [
+   "python",
+   "factory.py",
+   "goal",
+   "replan",
+   "--repo",
+   "<TMP>/repo",
+   "--goal",
+   "G",
+   "--reviewer",
+   "{reviewer}",
+   "--note",
+   "{note}"
+  ]
+ },
+ "exploration": [
+  {
+   "at": 1.0,
+   "attempt": 2,
+   "evidence_sha256": null,
+   "fingerprint": "fp1",
+   "goal_id": "G",
+   "head_sha": "abc",
+   "id": 1,
+   "outcome": "BLOCKED",
+   "summary": "rounding failed",
+   "ticket_id": "X",
+   "verdict": "CHANGES_REQUIRED"
+  }
+ ],
+ "goal": {
+  "acceptance": [
+   "It works"
+  ],
+  "id": "G",
+  "max_planner_runs": 8,
+  "max_tickets": 8,
+  "objective": "PROPOSE_CHAIN",
+  "paths": [
+   "src"
+  ]
+ },
+ "id": "G",
+ "last_digest": "f0430be9e9d3aae0722b2216692187cb4010598fc1a7a473b5c4c6c6a9482468",
+ "planner_runs": 1,
+ "proposals": [
+  {
+   "commands": {},
+   "created": 1798296017.7139688,
+   "decided": 1798296017.8521068,
+   "decided_by": "human:ann",
+   "derived": [],
+   "derived_from": [],
+   "goal_id": "G",
+   "id": "G-A",
+   "note": "first step",
+   "rationale": "fixture plan",
+   "reason": null,
+   "run": 1,
+   "state": "APPROVED",
+   "supersedes": [],
+   "ticket": {
+    "acceptance": [
+     "Step works"
+    ],
+    "depends_on": [],
+    "description": "Fixture step",
+    "goal": "G",
+    "id": "G-A",
+    "paths": [
+     "src/step_a.py"
+    ],
+    "role": "backend",
+    "spec": {
+     "api": {
+      "acceptance": [
+       "Fixture holds"
+      ],
+      "impact": "Fixture"
+     },
+     "cross_cutting": {
+      "not_applicable": "Fixture"
+     },
+     "data": {
+      "not_applicable": "Fixture"
+     },
+     "ui": {
+      "not_applicable": "Fixture"
+     }
+    },
+    "title": "G chain step A HANDOFF"
+   }
+  },
+  {
+   "commands": {
+    "approve": [
+     "python",
+     "factory.py",
+     "proposal",
+     "approve",
+     "--repo",
+     "<TMP>/repo",
+     "--id",
+     "G-B",
+     "--reviewer",
+     "{reviewer}",
+     "--note",
+     "{note}"
+    ],
+    "reject": [
+     "python",
+     "factory.py",
+     "proposal",
+     "reject",
+     "--repo",
+     "<TMP>/repo",
+     "--id",
+     "G-B",
+     "--reviewer",
+     "{reviewer}",
+     "--note",
+     "{note}"
+    ]
+   },
+   "created": 1798296017.7139688,
+   "decided": null,
+   "decided_by": null,
+   "derived": [
+    {
+     "found": true,
+     "id": "1",
+     "kind": "asset",
+     "record": {
+      "goal_id": "G",
+      "id": 1,
+      "kind": "symbol",
+      "name": "price",
+      "path": "pricing/core.py",
+      "source": "ast",
+      "status": "merged",
+      "ticket_id": "X"
+     },
+     "ref": "asset:1"
+    },
+    {
+     "found": true,
+     "id": "1",
+     "kind": "exploration",
+     "record": {
+      "attempt": 2,
+      "fingerprint": "fp1",
+      "goal_id": "G",
+      "id": 1,
+      "outcome": "BLOCKED",
+      "summary": "rounding failed",
+      "ticket_id": "X",
+      "verdict": "CHANGES_REQUIRED"
+     },
+     "ref": "exploration:1"
+    },
+    {
+     "found": true,
+     "id": "X",
+     "kind": "ticket",
+     "record": {
+      "goal": null,
+      "id": "X",
+      "state": "PENDING",
+      "title": "Implement fixture"
+     },
+     "ref": "ticket:X"
+    },
+    {
+     "found": false,
+     "id": "999",
+     "kind": "asset",
+     "record": null,
+     "ref": "asset:999"
+    }
+   ],
+   "derived_from": [
+    "asset:1",
+    "exploration:1",
+    "ticket:X",
+    "asset:999"
+   ],
+   "goal_id": "G",
+   "id": "G-B",
+   "note": null,
+   "rationale": "fixture plan",
+   "reason": null,
+   "run": 1,
+   "state": "PROPOSED",
+   "supersedes": [],
+   "ticket": {
+    "acceptance": [
+     "Step works"
+    ],
+    "depends_on": [
+     "G-A"
+    ],
+    "description": "Fixture step",
+    "goal": "G",
+    "id": "G-B",
+    "paths": [
+     "src/step_b.py"
+    ],
+    "role": "backend",
+    "spec": {
+     "api": {
+      "acceptance": [
+       "Fixture holds"
+      ],
+      "impact": "Fixture"
+     },
+     "cross_cutting": {
+      "not_applicable": "Fixture"
+     },
+     "data": {
+      "not_applicable": "Fixture"
+     },
+     "ui": {
+      "not_applicable": "Fixture"
+     }
+    },
+    "title": "G chain step B HANDOFF"
+   }
+  },
+  {
+   "commands": {},
+   "created": 1798296017.7139688,
+   "decided": null,
+   "decided_by": null,
+   "derived": [
+    {
+     "found": false,
+     "id": "1",
+     "kind": null,
+     "record": null,
+     "ref": "1"
+    },
+    {
+     "found": false,
+     "id": "null",
+     "kind": null,
+     "record": null,
+     "ref": "null"
+    }
+   ],
+   "derived_from": [
+    1,
+    null
+   ],
+   "goal_id": "G",
+   "id": "G-X1",
+   "note": null,
+   "rationale": "fixture plan",
+   "reason": "invalid ticket",
+   "run": 1,
+   "state": "INVALID",
+   "supersedes": [],
+   "ticket": {
+    "acceptance": "not a list",
+    "title": "half a ticket"
+   }
+  },
+  {
+   "commands": {},
+   "created": 1798296017.7139688,
+   "decided": null,
+   "decided_by": null,
+   "derived": [],
+   "derived_from": [],
+   "goal_id": "G",
+   "id": "G-X2",
+   "note": null,
+   "rationale": "fixture plan",
+   "reason": "invalid ticket",
+   "run": 1,
+   "state": "INVALID",
+   "supersedes": [],
+   "ticket": "garbled planner text"
+  }
+ ],
+ "state": "OPEN",
+ "tickets": [
+  {
+   "attempts": 0,
+   "id": "G-A",
+   "state": "PENDING",
+   "title": "G chain step A HANDOFF"
+  }
+ ]
+}

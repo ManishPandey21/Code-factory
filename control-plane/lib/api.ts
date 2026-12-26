@@ -1,17 +1,22 @@
 'use client';
 
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import type { AgentsResponse, RunLog, RunsResponse, AuditEvent, AuditFilters, AuditResponse, WorktreesResponse, FloorResponse, FloorWindow, GoalDetail, GraphResponse, QueueResponse, Snapshot, TicketDetail } from './types';
+import { notifyManager, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useSyncExternalStore } from 'react';
+import type { AuditFilters, FloorWindow, RunLog } from './types';
+import * as schema from './schemas';
+import { ApiShapeError, validate, type Check } from './validate';
 
 // All requests go to this app's own server route, which proxies to the
 // factory's loopback API. The browser never talks to the factory directly.
-async function get<T>(path: string): Promise<T> {
+// Every response is checked against its shape (lib/schemas.ts) before a component sees it;
+// a mismatch is an ApiShapeError that names the endpoint and the field.
+async function get<T>(path: string, check: Check<T>): Promise<T> {
   const response = await fetch(`/api/factory/${path}`, { cache: 'no-store' });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(body.error ?? `HTTP ${response.status}`);
   }
-  return response.json() as Promise<T>;
+  return validate(path.split('?')[0], check, await response.json());
 }
 
 // The ledger changes only through factory commands; a short poll is cheap and
@@ -19,13 +24,13 @@ async function get<T>(path: string): Promise<T> {
 export const POLL_MS = 3000;
 
 export function useGateQueue() {
-  return useQuery({ queryKey: ['queue'], queryFn: () => get<QueueResponse>('queue'), refetchInterval: POLL_MS });
+  return useQuery({ queryKey: ['queue'], queryFn: () => get('queue', schema.queueResponse), refetchInterval: POLL_MS });
 }
 
 export function useTicket(id: string | null) {
   return useQuery({
     queryKey: ['ticket', id],
-    queryFn: () => get<TicketDetail>(`ticket?id=${encodeURIComponent(id ?? '')}`),
+    queryFn: () => get(`ticket?id=${encodeURIComponent(id ?? '')}`, schema.ticketDetail),
     enabled: Boolean(id),
     refetchInterval: POLL_MS * 2,
   });
@@ -34,24 +39,24 @@ export function useTicket(id: string | null) {
 export function useGoal(id: string | null) {
   return useQuery({
     queryKey: ['goal', id],
-    queryFn: () => get<GoalDetail>(`goal?id=${encodeURIComponent(id ?? '')}`),
+    queryFn: () => get(`goal?id=${encodeURIComponent(id ?? '')}`, schema.goalDetail),
     enabled: Boolean(id),
     refetchInterval: POLL_MS * 2,
   });
 }
 
 export function useSnapshot() {
-  return useQuery({ queryKey: ['snapshot'], queryFn: () => get<Snapshot>('snapshot?limit=1'), refetchInterval: POLL_MS });
+  return useQuery({ queryKey: ['snapshot'], queryFn: () => get('snapshot?limit=1', schema.snapshot), refetchInterval: POLL_MS });
 }
 
 export function useGraph() {
-  return useQuery({ queryKey: ['graph'], queryFn: () => get<GraphResponse>('graph'), refetchInterval: POLL_MS });
+  return useQuery({ queryKey: ['graph'], queryFn: () => get('graph', schema.graphResponse), refetchInterval: POLL_MS });
 }
 
 export function useFloor(window: FloorWindow) {
   return useQuery({
     queryKey: ['floor', window],
-    queryFn: () => get<FloorResponse>(`floor?window=${window}`),
+    queryFn: () => get(`floor?window=${window}`, schema.floorResponse),
     refetchInterval: POLL_MS,
     placeholderData: (previous) => previous,
   });
@@ -66,7 +71,7 @@ export function useAudit(filters: AuditFilters) {
       const params = new URLSearchParams({ limit: '100' });
       for (const [k, v] of Object.entries(filters)) if (v) params.set(k, v);
       if (pageParam !== null) params.set('before', String(pageParam));
-      return get<AuditResponse>(`audit?${params}`);
+      return get(`audit?${params}`, schema.auditResponse);
     },
     getNextPageParam: (last) => last.next_before,
     refetchInterval: POLL_MS,
@@ -75,28 +80,42 @@ export function useAudit(filters: AuditFilters) {
 }
 
 export function useWorktrees() {
-  return useQuery({ queryKey: ['worktrees'], queryFn: () => get<WorktreesResponse>('worktrees'), refetchInterval: POLL_MS * 3 });
+  return useQuery({ queryKey: ['worktrees'], queryFn: () => get('worktrees', schema.worktreesResponse), refetchInterval: POLL_MS * 3 });
 }
 
 export function useAuditEvent(sequence: number) {
-  return useQuery({ queryKey: ['audit-event', sequence], queryFn: () => get<AuditEvent>(`audit?sequence=${sequence}`), staleTime: Infinity });
+  return useQuery({ queryKey: ['audit-event', sequence], queryFn: () => get(`audit?sequence=${sequence}`, schema.auditEvent), staleTime: Infinity });
 }
 
 export function useAgents() {
-  return useQuery({ queryKey: ['agents'], queryFn: () => get<AgentsResponse>('agents'), refetchInterval: POLL_MS });
+  return useQuery({ queryKey: ['agents'], queryFn: () => get('agents', schema.agentsResponse), refetchInterval: POLL_MS });
 }
 
 export function useRuns() {
-  return useQuery({ queryKey: ['runs'], queryFn: () => get<RunsResponse>('runs'), refetchInterval: POLL_MS });
+  return useQuery({ queryKey: ['runs'], queryFn: () => get('runs', schema.runsResponse), refetchInterval: POLL_MS });
 }
 
 /** One run file's tail. Polls fast only while the run is live. */
 export function useRunLog(directory: string, prefix: string, kind: RunLog['kind'], live: boolean) {
   return useQuery({
     queryKey: ['run-log', directory, prefix, kind],
-    queryFn: () => get<RunLog>(`run-log?${new URLSearchParams({ dir: directory, run: prefix, kind })}`),
+    queryFn: () => get(`run-log?${new URLSearchParams({ dir: directory, run: prefix, kind })}`, schema.runLog),
     refetchInterval: live ? 1500 : false,
     enabled: Boolean(directory && prefix),
     retry: false,
   });
 }
+
+/** The first query whose last response had the wrong shape, or null; the status bar shows it. */
+export function useApiShapeError(): ApiShapeError | null {
+  const cache = useQueryClient().getQueryCache();
+  const subscribe = useCallback((notify: () => void) => cache.subscribe(notifyManager.batchCalls(notify)), [cache]);
+  const current = useCallback(() => {
+    // Only queries a screen still shows: a page left behind keeps its error in the cache.
+    const error = cache.getAll().filter((q) => q.getObserversCount() > 0).map((q) => q.state.error)
+      .find((e) => e instanceof ApiShapeError);
+    return (error as ApiShapeError | undefined) ?? null;
+  }, [cache]);
+  return useSyncExternalStore(subscribe, current, () => null);
+}
+

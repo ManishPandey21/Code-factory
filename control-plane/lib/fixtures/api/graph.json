@@ -1,0 +1,157 @@
+{
+ "configuration_loaded": true,
+ "edges": [
+  {
+   "from": "B",
+   "known": true,
+   "met": false,
+   "to": "D"
+  }
+ ],
+ "goals": [],
+ "nodes": [
+  {
+   "agents": [
+    "backend",
+    "reviewer",
+    "reviewer_security",
+    "risk_assessor"
+   ],
+   "attempts": 1,
+   "depends_on": [],
+   "error": null,
+   "goal": null,
+   "head": "965c0da9959067f719f45e128d7890867caea1e1",
+   "held": false,
+   "hold_reason": null,
+   "holder": {
+    "key": "human",
+    "kind": "human",
+    "reason": "human risk review"
+   },
+   "id": "A",
+   "layer": 0,
+   "needs_human": true,
+   "phase": "blocked",
+   "pr_url": null,
+   "risk": "high",
+   "role": "backend",
+   "state": "AWAITING_HUMAN",
+   "title": "Implement fixture",
+   "unmet": [],
+   "updated": 1798296050.3900113,
+   "verdicts": {
+    "security": "PASS",
+    "spec": "PASS",
+    "standards": "PASS"
+   }
+  },
+  {
+   "agents": [
+    "backend",
+    "reviewer",
+    "risk_assessor"
+   ],
+   "attempts": 1,
+   "depends_on": [],
+   "error": null,
+   "goal": null,
+   "head": "1092e6c12573abc27534180fa2925313cc9f0108",
+   "held": false,
+   "hold_reason": null,
+   "holder": {
+    "key": "human",
+    "kind": "human",
+    "reason": "publish or merge"
+   },
+   "id": "B",
+   "layer": 0,
+   "needs_human": true,
+   "phase": "done",
+   "pr_url": null,
+   "risk": "medium",
+   "role": "backend",
+   "state": "READY",
+   "title": "Implement fixture",
+   "unmet": [],
+   "updated": 1798296053.3664422,
+   "verdicts": {
+    "spec": "PASS",
+    "standards": "PASS"
+   }
+  },
+  {
+   "agents": [
+    "backend",
+    "reviewer",
+    "risk_assessor"
+   ],
+   "attempts": 2,
+   "depends_on": [],
+   "error": "Review verdict: CHANGES_REQUIRED",
+   "goal": null,
+   "head": "ab1af8998a6cd121fb7fd32412ab707dbe84c6a6",
+   "held": false,
+   "hold_reason": null,
+   "holder": {
+    "key": "human",
+    "kind": "human",
+    "reason": "diagnose"
+   },
+   "id": "C",
+   "layer": 0,
+   "needs_human": true,
+   "phase": "blocked",
+   "pr_url": null,
+   "risk": "low",
+   "role": "backend",
+   "state": "BLOCKED",
+   "title": "LINT REPAIR ALWAYS",
+   "unmet": [],
+   "updated": 1798296085.3736072,
+   "verdicts": {
+    "spec": "CHANGES_REQUIRED",
+    "standards": "CHANGES_REQUIRED"
+   }
+  },
+  {
+   "agents": [
+    "backend"
+   ],
+   "attempts": 0,
+   "depends_on": [
+    "B"
+   ],
+   "error": null,
+   "goal": null,
+   "head": null,
+   "held": false,
+   "hold_reason": null,
+   "holder": {
+    "key": "controller",
+    "kind": "controller",
+    "reason": "waits for merge of B"
+   },
+   "id": "D",
+   "layer": 1,
+   "needs_human": false,
+   "phase": "pending",
+   "pr_url": null,
+   "risk": null,
+   "role": "backend",
+   "state": "PENDING",
+   "title": "Implement fixture",
+   "unmet": [
+    "B"
+   ],
+   "updated": 1798296019.690398,
+   "verdicts": {}
+  }
+ ],
+ "not_instrumented": [
+  "llm_tokens_and_cost",
+  "sandbox_cpu_ram",
+  "per_tool_call_trace"
+ ],
+ "proposals": []
+}

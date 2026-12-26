@@ -1,0 +1,306 @@
+{
+ "bucket_seconds": 3600.0,
+ "heartbeat": {
+  "autopilot_active": false,
+  "autopilot_last": {
+   "action": null,
+   "at": 1798296090.2532,
+   "event": "stop",
+   "reason": "quiescent: nothing more can proceed without a person",
+   "rounds": 4,
+   "ticket": null
+  },
+  "controller_active": false,
+  "last_event_at": 1798296085.3752594
+ },
+ "not_instrumented": [
+  "llm_tokens_and_cost",
+  "sandbox_cpu_ram",
+  "per_tool_call_trace"
+ ],
+ "now": 1798296095.9770496,
+ "recent": [
+  {
+   "at": 1798296085.3742266,
+   "previous": "REVIEWING",
+   "sequence": 28,
+   "state": "BLOCKED",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS"
+  },
+  {
+   "at": 1798296072.7658806,
+   "previous": "RUNNING",
+   "sequence": 27,
+   "state": "REVIEWING",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS"
+  },
+  {
+   "at": 1798296072.1516373,
+   "previous": "BLOCKED",
+   "sequence": 24,
+   "state": "RUNNING",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS"
+  },
+  {
+   "at": 1798296067.7029955,
+   "previous": "REVIEWING",
+   "sequence": 22,
+   "state": "BLOCKED",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS"
+  },
+  {
+   "at": 1798296056.0158753,
+   "previous": "RUNNING",
+   "sequence": 21,
+   "state": "REVIEWING",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS"
+  },
+  {
+   "at": 1798296055.4428036,
+   "previous": "PENDING",
+   "sequence": 19,
+   "state": "RUNNING",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS"
+  },
+  {
+   "at": 1798296053.3670464,
+   "previous": "AWAITING_HUMAN",
+   "sequence": 17,
+   "state": "READY",
+   "ticket": "B",
+   "title": "Implement fixture"
+  },
+  {
+   "at": 1798296050.3905094,
+   "previous": "REVIEWING",
+   "sequence": 14,
+   "state": "AWAITING_HUMAN",
+   "ticket": "A",
+   "title": "Implement fixture"
+  },
+  {
+   "at": 1798296045.2215803,
+   "previous": "REVIEWING",
+   "sequence": 11,
+   "state": "AWAITING_HUMAN",
+   "ticket": "B",
+   "title": "Implement fixture"
+  },
+  {
+   "at": 1798296022.2221737,
+   "previous": "RUNNING",
+   "sequence": 10,
+   "state": "REVIEWING",
+   "ticket": "B",
+   "title": "Implement fixture"
+  },
+  {
+   "at": 1798296022.0837898,
+   "previous": "RUNNING",
+   "sequence": 9,
+   "state": "REVIEWING",
+   "ticket": "A",
+   "title": "Implement fixture"
+  },
+  {
+   "at": 1798296021.530498,
+   "previous": "PENDING",
+   "sequence": 6,
+   "state": "RUNNING",
+   "ticket": "B",
+   "title": "Implement fixture"
+  },
+  {
+   "at": 1798296021.5257702,
+   "previous": "PENDING",
+   "sequence": 5,
+   "state": "RUNNING",
+   "ticket": "A",
+   "title": "Implement fixture"
+  },
+  {
+   "at": 1798296019.6905172,
+   "previous": null,
+   "sequence": 4,
+   "state": "PENDING",
+   "ticket": "D",
+   "title": "Implement fixture"
+  }
+ ],
+ "series": [
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798209695.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798213295.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798216895.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798220495.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798224095.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798227695.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798231295.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798234895.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798238495.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798242095.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798245695.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798249295.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798252895.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798256495.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798260095.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798263695.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798267295.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798270895.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798274495.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798278095.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798281695.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798285295.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 0,
+   "passed": 0,
+   "start": 1798288895.9770496,
+   "to_human": 0
+  },
+  {
+   "failed": 2,
+   "passed": 1,
+   "start": 1798292495.9770496,
+   "to_human": 2
+  }
+ ],
+ "throughput": {
+  "failed": 1,
+  "first_pass": 1,
+  "human_wait_samples": 1,
+  "lead_samples": 1,
+  "median_human_wait_seconds": 8.145466089248657,
+  "median_lead_seconds": 33.927995443344116,
+  "median_merge_wait_seconds": null,
+  "merge_samples": 0,
+  "merged": 0,
+  "ready": 1
+ },
+ "total_tickets": 4,
+ "waiting_on_human": {
+  "count": 3,
+  "oldest_seconds": 45.58654022216797
+ },
+ "window_seconds": 86400,
+ "wip": {
+  "AWAITING_HUMAN": 1,
+  "BLOCKED": 1,
+  "PENDING": 1,
+  "READY": 1
+ }
+}

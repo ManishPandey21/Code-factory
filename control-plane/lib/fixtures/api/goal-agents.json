@@ -1,0 +1,96 @@
+{
+ "agents": [
+  {
+   "active": [],
+   "assigned": [
+    "G-A",
+    "X"
+   ],
+   "effort": null,
+   "key": "backend",
+   "kind": "builder",
+   "model": "fixture",
+   "provider": "python",
+   "status": "idle"
+  },
+  {
+   "active": [],
+   "assigned": [],
+   "effort": null,
+   "key": "critical",
+   "kind": "builder",
+   "model": "fixture",
+   "provider": "python",
+   "status": "idle"
+  },
+  {
+   "active": [],
+   "assigned": [],
+   "effort": null,
+   "key": "frontend",
+   "kind": "builder",
+   "model": "fixture",
+   "provider": "python",
+   "status": "idle"
+  },
+  {
+   "active": [],
+   "assigned": [
+    "G"
+   ],
+   "effort": null,
+   "key": "planner",
+   "kind": "planner",
+   "model": "fixture",
+   "provider": "python",
+   "runs": [
+    {
+     "at": 1798296016.8992317,
+     "error": null,
+     "goal": "G",
+     "outcome": "ran",
+     "proposals": [
+      "G-A",
+      "G-B",
+      "G-X1",
+      "G-X2"
+     ],
+     "run": 1
+    }
+   ],
+   "status": "idle"
+  },
+  {
+   "active": [],
+   "assigned": [],
+   "effort": null,
+   "key": "reviewer",
+   "kind": "reviewer",
+   "model": "fixture",
+   "provider": "python",
+   "status": "idle"
+  }
+ ],
+ "configuration_loaded": true,
+ "controller": [
+  {
+   "detail": "Allocates worktrees, runs checks and negative controls, records the ledger. Not an LLM.",
+   "key": "controller",
+   "kind": "deterministic",
+   "status": "idle"
+  },
+  {
+   "detail": "Re-dispatches guarded commands until only human decisions remain.",
+   "key": "autopilot",
+   "kind": "deterministic",
+   "last_event": null,
+   "status": "idle"
+  }
+ ],
+ "not_instrumented": [
+  "llm_tokens_and_cost",
+  "sandbox_cpu_ram",
+  "per_tool_call_trace"
+ ],
+ "subagent_budget": 0
+}

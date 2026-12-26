@@ -1,0 +1,53 @@
+{
+ "items": [
+  {
+   "attempts": 2,
+   "category": "Escalated failure",
+   "command": "factory.py repair --ticket C --head ab1af8998a6cd121fb7fd32412ab707dbe84c6a6 --source review --execute",
+   "detail": "routine findings remained after an automatic repair; read them, then: factory.py repair --ticket C --head ab1af8998a6cd121fb7fd32412ab707dbe84c6a6 --source review --execute",
+   "head": "ab1af8998a6cd121fb7fd32412ab707dbe84c6a6",
+   "key": "C:diagnose",
+   "need": "diagnose",
+   "priority": "critical",
+   "risk": "low",
+   "role": "backend",
+   "state": "BLOCKED",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS",
+   "updated": 1798296085.3736072
+  },
+  {
+   "attempts": 1,
+   "category": "Risk approval",
+   "command": "factory.py approve --ticket A --head 965c0da9959067f719f45e128d7890867caea1e1 --risk-digest 5ff047dd2b7064b0cb950a79e240cd58f3b59e1375cc67fce950a154abb775c7 --reviewer \"NAME\" --note \"...\"",
+   "detail": "Standing approval policy declined: risk level high exceeds policy maximum medium",
+   "head": "965c0da9959067f719f45e128d7890867caea1e1",
+   "key": "A:human risk review",
+   "need": "human risk review",
+   "priority": "high",
+   "risk": "high",
+   "role": "backend",
+   "state": "AWAITING_HUMAN",
+   "ticket": "A",
+   "title": "Implement fixture",
+   "updated": 1798296050.3900113
+  },
+  {
+   "attempts": 1,
+   "category": "Publish or merge",
+   "command": "factory.py publish --ticket B --execute (or rerun autopilot with --publish)",
+   "detail": "verified candidate 1092e6c12573abc27534180fa2925313cc9f0108",
+   "head": "1092e6c12573abc27534180fa2925313cc9f0108",
+   "key": "B:publish or merge",
+   "need": "publish or merge",
+   "priority": "normal",
+   "risk": "medium",
+   "role": "backend",
+   "state": "READY",
+   "ticket": "B",
+   "title": "Implement fixture",
+   "updated": 1798296053.3664422
+  }
+ ],
+ "memory": []
+}

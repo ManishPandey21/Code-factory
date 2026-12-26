@@ -98,7 +98,8 @@ control-plane/
 ├─ components/
 │  ├─ ui/               shared primitives (shadcn conventions)
 │  └─ shell/            providers, sidebar, status bar
-└─ lib/                 the API client (api.ts), response types (types.ts) and utils
+└─ lib/                 the API client (api.ts), response types (types.ts), their runtime checks
+                        (schemas.ts, validate.ts, fixtures/api/) and utils
 ```
 
 A page imports its feature from `@/features/<feature>/`. A feature may import from
@@ -325,6 +326,8 @@ Sandbox CPU/RAM and per-tool-call traces are still not recorded, and the page sa
 - **Polling with TanStack Query, not WebSockets.** The factory API is a stdlib Python server bound to loopback, and the ledger changes only when a command runs, a few times a minute at most. Polling every 3 s (queue and snapshot) and every 6 s (ticket detail) is cheap, survives server restarts, and keeps the Python side dependency-free. Server-sent events from the ledger cursor would be the next step if latency ever matters.
 - **A BFF proxy** (`app/api/factory/[...path]/route.ts`) is GET-only and allowlists `snapshot`, `agents`, `queue`, `ticket`, `goal`, `goals`, `graph`, `floor`, `audit`, `worktrees`, `runs` and `run-log`. The browser never reaches the factory port directly, and the factory's Host and Origin checks stay intact.
 - **When the API is unreachable,** the last good data stays on screen and the status bar turns rose with "showing last data".
+- **Every response is checked before a component sees it.** `lib/schemas.ts` has one check per endpoint, built from the small helpers in `lib/validate.ts` (no new dependency). A check names every field of its type in `lib/types.ts`, and the compiler refuses one that leaves a field out. Extra fields and new enum values pass, so a newer factory still renders. What an agent wrote (an INVALID planner proposal, a failed review's acceptance tests) is checked leniently: a field of the wrong type is left out rather than failing the screen. A missing field, a wrong type or a non-array where an array belongs raises an `ApiShapeError` that names the endpoint and the field. The status bar then reads "Unexpected API response · ENDPOINT", with the full message on hover, and the last good data stays on screen. A response with the wrong shape is not retried at once.
+- **The checks are tested against real responses.** `tests/test_console_contract.py` runs the factory, fetches each endpoint through the loopback HTTP routes and records the responses in `control-plane/lib/fixtures/api/`. `lib/schemas.test.ts` runs every check against them. The Python test fails when a field's path or JSON type no longer matches the recorded files: update `lib/types.ts` and `lib/schemas.ts`, then regenerate with `UPDATE_CONSOLE_FIXTURES=1 python -m unittest discover -s tests -p test_console_contract.py`.
 - **Local state** covers only the selection (an item `key`), the open dialog with its snapshot of the reviewed candidate, and the reviewer name (saved in `localStorage`).
 
 ### Data the factory does not record yet

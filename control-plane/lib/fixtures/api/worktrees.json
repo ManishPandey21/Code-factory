@@ -1,0 +1,52 @@
+{
+ "earlier_attempts": [
+  {
+   "branch": "infra-factory/C-1798296055442247770",
+   "head": "6aa4a42e37bbac404313619648980f8603a69632",
+   "path": "<TMP>/repo.factory-worktrees/C-1798296055442247770",
+   "ticket": "C"
+  }
+ ],
+ "orphans": [],
+ "worktrees": [
+  {
+   "branch": "infra-factory/C-1798296072151013333",
+   "dirty_files": 0,
+   "exists": true,
+   "path": "<TMP>/repo.factory-worktrees/C-1798296072151013333",
+   "recorded_head": "ab1af8998a6cd121fb7fd32412ab707dbe84c6a6",
+   "registered": true,
+   "state": "BLOCKED",
+   "status": "retained",
+   "ticket": "C",
+   "title": "LINT REPAIR ALWAYS",
+   "worktree_head": "ab1af8998a6cd121fb7fd32412ab707dbe84c6a6"
+  },
+  {
+   "branch": "infra-factory/B-1798296021529913281",
+   "dirty_files": 0,
+   "exists": true,
+   "path": "<TMP>/repo.factory-worktrees/B-1798296021529913281",
+   "recorded_head": "1092e6c12573abc27534180fa2925313cc9f0108",
+   "registered": true,
+   "state": "READY",
+   "status": "retained",
+   "ticket": "B",
+   "title": "Implement fixture",
+   "worktree_head": "1092e6c12573abc27534180fa2925313cc9f0108"
+  },
+  {
+   "branch": "infra-factory/A-1798296021525111683",
+   "dirty_files": 0,
+   "exists": true,
+   "path": "<TMP>/repo.factory-worktrees/A-1798296021525111683",
+   "recorded_head": "965c0da9959067f719f45e128d7890867caea1e1",
+   "registered": true,
+   "state": "AWAITING_HUMAN",
+   "status": "retained",
+   "ticket": "A",
+   "title": "Implement fixture",
+   "worktree_head": "965c0da9959067f719f45e128d7890867caea1e1"
+  }
+ ]
+}

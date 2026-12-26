@@ -1,6 +1,6 @@
 'use client';
 
-import { useAgents, useSnapshot } from '@/lib/api';
+import { useAgents, useApiShapeError, useSnapshot } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 
@@ -18,13 +18,18 @@ export function StatusBar({ title }: { title: string }) {
   const snapshot = useSnapshot();
   const agents = useAgents();
   const [controller, autopilot] = agents.data?.controller ?? [];
-  const offline = snapshot.isError;
+  const shape = useApiShapeError();
+  const offline = snapshot.isError && !shape;
   const lastStop = autopilot?.last_event?.event === 'stop' ? autopilot.last_event.reason : null;
   return (
     <header className="flex h-12 shrink-0 items-center gap-6 border-b border-line bg-panel px-5">
       <h1 className="text-sm font-semibold">{title}</h1>
       <div className="ml-auto flex items-center gap-5" role="status" aria-live="polite">
-        {offline ? (
+        {shape ? (
+          <span title={shape.message}>
+            <Pulse tone="fail" label={`Unexpected API response · ${shape.endpoint}`} />
+          </span>
+        ) : offline ? (
           <Pulse tone="fail" label="Factory API unreachable · showing last data" />
         ) : (
           <>

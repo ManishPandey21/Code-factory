@@ -1,0 +1,143 @@
+{
+ "agents": [
+  {
+   "active": [],
+   "assigned": [
+    "A",
+    "B",
+    "C",
+    "D"
+   ],
+   "effort": null,
+   "key": "backend",
+   "kind": "builder",
+   "model": "fixture",
+   "provider": "python",
+   "status": "idle"
+  },
+  {
+   "active": [],
+   "assigned": [],
+   "effort": null,
+   "key": "critical",
+   "kind": "builder",
+   "model": "fixture",
+   "provider": "python",
+   "status": "idle"
+  },
+  {
+   "active": [],
+   "assigned": [],
+   "effort": null,
+   "key": "frontend",
+   "kind": "builder",
+   "model": "fixture",
+   "provider": "python",
+   "status": "idle"
+  },
+  {
+   "active": [],
+   "assigned": [
+    "A",
+    "B",
+    "C"
+   ],
+   "effort": null,
+   "key": "reviewer",
+   "kind": "reviewer",
+   "model": "fixture",
+   "provider": "python",
+   "status": "idle"
+  },
+  {
+   "active": [],
+   "assigned": [
+    "A"
+   ],
+   "effort": null,
+   "key": "reviewer_security",
+   "kind": "reviewer",
+   "model": "fixture",
+   "provider": "python",
+   "status": "idle"
+  },
+  {
+   "active": [],
+   "assigned": [
+    "A",
+    "B",
+    "C"
+   ],
+   "effort": null,
+   "key": "risk_assessor",
+   "kind": "risk_assessor",
+   "model": "fixture",
+   "provider": "python",
+   "status": "idle"
+  }
+ ],
+ "configuration_loaded": true,
+ "controller": [
+  {
+   "detail": "Allocates worktrees, runs checks and negative controls, records the ledger. Not an LLM.",
+   "key": "controller",
+   "kind": "deterministic",
+   "status": "idle"
+  },
+  {
+   "detail": "Re-dispatches guarded commands until only human decisions remain.",
+   "key": "autopilot",
+   "kind": "deterministic",
+   "last_event": {
+    "agent_steps": 3,
+    "at": 1798296090.2532,
+    "event": "stop",
+    "inbox": [
+     {
+      "command": "factory.py repair --ticket C --head ab1af8998a6cd121fb7fd32412ab707dbe84c6a6 --source review --execute",
+      "detail": "routine findings remained after an automatic repair; read them, then: factory.py repair --ticket C --head ab1af8998a6cd121fb7fd32412ab707dbe84c6a6 --source review --execute",
+      "need": "diagnose",
+      "state": "BLOCKED",
+      "ticket": "C"
+     },
+     {
+      "command": "factory.py approve --ticket A --head 965c0da9959067f719f45e128d7890867caea1e1 --risk-digest 5ff047dd2b7064b0cb950a79e240cd58f3b59e1375cc67fce950a154abb775c7 --reviewer \"NAME\" --note \"...\"",
+      "detail": "Standing approval policy declined: risk level high exceeds policy maximum medium",
+      "need": "human risk review",
+      "state": "AWAITING_HUMAN",
+      "ticket": "A"
+     },
+     {
+      "command": "factory.py publish --ticket B --execute (or rerun autopilot with --publish)",
+      "detail": "verified candidate 1092e6c12573abc27534180fa2925313cc9f0108",
+      "need": "publish or merge",
+      "state": "READY",
+      "ticket": "B"
+     },
+     {
+      "command": null,
+      "detail": "dependencies not merged into base: B=READY",
+      "need": "nothing yet (waiting)",
+      "state": "PENDING",
+      "ticket": "D"
+     }
+    ],
+    "reason": "quiescent: nothing more can proceed without a person",
+    "rounds": 4,
+    "states": {
+     "A": "AWAITING_HUMAN",
+     "B": "READY",
+     "C": "BLOCKED",
+     "D": "PENDING"
+    }
+   },
+   "status": "idle"
+  }
+ ],
+ "not_instrumented": [
+  "llm_tokens_and_cost",
+  "sandbox_cpu_ram",
+  "per_tool_call_trace"
+ ],
+ "subagent_budget": 0
+}

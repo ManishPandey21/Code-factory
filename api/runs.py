@@ -30,12 +30,15 @@ def _role_of(prefix):
 def _result_summary(role, result):
     if not isinstance(result, dict):
         return None, 'unreadable result'
+    # Result files are what the agent wrote, even ones the controller refused: report only text.
     if role == 'review':
-        findings = len(result.get('findings') or [])
-        verdict = result.get('verdict')
+        findings = result.get('findings')
+        findings = len(findings) if isinstance(findings, list) else 0
+        verdict = result.get('verdict') if isinstance(result.get('verdict'), str) else None
         return verdict, f"{verdict or 'no verdict'}" + (f", {findings} finding{'s' if findings != 1 else ''}" if findings else '')
     if role == 'risk':
-        return result.get('level'), f"risk {result.get('level')}" + ('; asks for a human' if result.get('requires_human') else '')
+        level = result.get('level') if isinstance(result.get('level'), str) else None
+        return level, f"risk {level}" + ('; asks for a human' if result.get('requires_human') else '')
     return 'DONE', 'candidate written' if result == {} else 'result recorded'
 
 
