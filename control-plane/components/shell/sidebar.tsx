@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Bot, Factory, GitBranch, ScrollText, ShieldCheck } from 'lucide-react';
+import { Bot, Factory, GitBranch, ScrollText, Settings, ShieldCheck } from 'lucide-react';
 import { useGateQueue } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
@@ -12,6 +12,7 @@ export const VIEWS = [
   { href: '/gate', label: 'Human Gate', icon: ShieldCheck },
   { href: '/agents', label: 'Agents & Sandboxes', icon: Bot },
   { href: '/ledger', label: 'Ledger & Audit', icon: ScrollText },
+  { href: '/settings', label: 'Settings', icon: Settings },
 ] as const;
 
 export function Sidebar() {
@@ -51,7 +52,8 @@ export function Sidebar() {
         })}
       </ul>
       <p className="border-t border-line p-4 text-[11px] leading-relaxed text-faint">
-        Read only. Every decision is a <span className="font-mono text-muted">factory.py</span> command you run and the ledger records.
+        Every decision is a <span className="font-mono text-muted">factory.py</span> command you run and the ledger records.
+        Settings only saves model logins.
       </p>
     </nav>
   );

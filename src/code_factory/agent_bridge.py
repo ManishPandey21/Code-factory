@@ -31,6 +31,7 @@ import sys
 import tempfile
 import time
 
+from code_factory import credentials
 from code_factory.agent_skills import safe_command
 from code_factory.providers import PROVIDERS
 from code_factory.providers.claude import (CLAUDE_OVERFLOW, FULL_CLAUDE_ID, MODEL_OVERRIDES, claude_memory_config,  # noqa: F401 - moved
@@ -316,6 +317,8 @@ def main():
     if marker.exists() or marker.is_symlink():
         raise ValueError('Overflow marker path already exists; stale evidence cannot be reused')
     is_ai = PROVIDERS[a.provider].is_ai
+    if is_ai:
+        use_saved_login(a.provider)
     if not a.strict_routing and is_ai:
         return bridge_exit_code(a, run(a, None))
     evidence_path = a.evidence_file or a.result_file.with_name(a.result_file.stem + '.routing.json')
@@ -354,6 +357,22 @@ def main():
             evidence['cli_exit_code'] = cli_code
         evidence['finished_at'] = time.time()
         write_evidence(evidence_path, evidence)
+
+
+def use_saved_login(provider):
+    """Fill in the login saved from the dashboard (credentials.py) when the environment has none.
+
+    Set in os.environ, so builders inherit it and reviewer_environment copies it into the fresh
+    profile like an exported variable. Only the variable's name is ever printed.
+    """
+    try:
+        variable = credentials.apply(os.environ, provider)
+    except credentials.CredentialError as exc:
+        print(f'agent_bridge: warning: saved login not used: {exc}', file=sys.stderr)
+        return None
+    if variable:
+        print(f'agent_bridge: using the {provider} login saved in the dashboard ({variable})', file=sys.stderr)
+    return variable
 
 
 def run(a, evidence):

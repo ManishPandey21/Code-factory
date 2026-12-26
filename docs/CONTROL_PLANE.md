@@ -360,4 +360,29 @@ cd control-plane && npm ci --ignore-scripts && npm test && npm run typecheck
 
 The console serves diffs, prompts and agent logs, so it stays local in the same way as the factory API. `npm start` and `npm run dev` bind to 127.0.0.1 only. The proxy also answers only requests whose Host is a loopback name (`127.0.0.1`, `localhost`, `[::1]`) and that are not cross-site, so a LAN peer or a DNS-rebinding page gets 403 even if someone starts Next on another interface. To reach it from another machine, use an SSH tunnel rather than binding it wider.
 
+### Model logins (Settings)
+
+The console's **Settings** view, and `/settings` on the built-in dashboard (`factory.py dashboard`), save the
+key or token the planner, builders and reviewers use, so a run no longer needs `export CLAUDE_CODE_OAUTH_TOKEN`
+in the terminal that starts it. This was the fix for agents failing with "Not logged in" on macOS, where the
+Claude CLI keeps its claude.ai login in the Keychain and a fresh reviewer profile cannot read it.
+
+| Provider | Type | Becomes | Where to get it |
+|---|---|---|---|
+| Claude | Setup token | `CLAUDE_CODE_OAUTH_TOKEN` | `claude setup-token` (uses a Pro, Max, Team or Enterprise subscription) |
+| Claude | Console API key | `ANTHROPIC_API_KEY` | Claude Console; billed to that organization |
+| Codex | OpenAI API key | `CODEX_API_KEY` | OpenAI platform; `codex exec` reads this name. A ChatGPT sign-in stays in `~/.codex/auth.json` and needs nothing here |
+
+- Each provider holds one saved login; saving another replaces it, so the Claude CLI's own order (an API key
+  beats a setup token) never picks one you did not mean.
+- `agent_bridge.py` puts the saved login into the run's environment only when none of that provider's login
+  variables is already set: an exported variable always wins. The run log names the variable it used, never the value.
+- The file is `~/.config/code-factory/credentials.json` (`$XDG_CONFIG_HOME`, `%APPDATA%\code-factory\` on
+  Windows, or `CODE_FACTORY_CREDENTIALS`), mode 0600 in a 0700 folder, outside every repository. Any process
+  running as your user can read it, as it can read `~/.claude/.credentials.json`.
+- `POST /api/credentials` is the API's only write. It answers loopback hosts only, refuses another site's Origin
+  or `Sec-Fetch-Site`, and needs a JSON body with the page's own `X-Factory-Write: 1` header, which a cross-site
+  page cannot send without a CORS preflight the server never grants. No response contains a saved value, and
+  nothing is written to the ledger.
+
 Screenshots taken against a demo ledger are in `control-plane/docs/screenshots/`.

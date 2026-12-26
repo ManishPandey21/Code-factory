@@ -1,8 +1,8 @@
 'use client';
 
-import { notifyManager, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { notifyManager, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useSyncExternalStore } from 'react';
-import type { AuditFilters, FloorWindow, RunLog } from './types';
+import type { AuditFilters, FloorWindow, LoginKind, ProviderLogin, RunLog } from './types';
 import * as schema from './schemas';
 import { ApiShapeError, validate, type Check } from './validate';
 
@@ -103,6 +103,37 @@ export function useRunLog(directory: string, prefix: string, kind: RunLog['kind'
     refetchInterval: live ? 1500 : false,
     enabled: Boolean(directory && prefix),
     retry: false,
+  });
+}
+
+/** Saved model logins (Settings). Polled slowly: they change only when someone saves one. */
+export function useCredentials() {
+  return useQuery({ queryKey: ['credentials'], queryFn: () => get('credentials', schema.credentialsResponse), refetchInterval: POLL_MS * 10 });
+}
+
+export type CredentialChange =
+  | { action: 'save'; provider: ProviderLogin['provider']; kind: LoginKind['kind']; value: string }
+  | { action: 'clear'; provider: ProviderLogin['provider'] };
+
+/**
+ * The console's one write: save or clear a model login. The key goes to this app's server route
+ * once and is never read back; the answer is the same status `useCredentials` shows.
+ */
+export function useSaveCredential() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (change: CredentialChange) => {
+      const response = await fetch('/api/factory/credentials', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'X-Factory-Write': '1' },
+        body: JSON.stringify(change),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error ?? `HTTP ${response.status}`);
+      return validate('credentials', schema.credentialsResponse, body);
+    },
+    onSuccess: (data) => client.setQueryData(['credentials'], data),
   });
 }
 

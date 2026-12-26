@@ -49,8 +49,12 @@ class LedgerViewTests(unittest.TestCase):
                         Request(base+'/',headers={'Sec-Fetch-Site':'cross-site'})]:
                 with self.assertRaises(HTTPError) as error:urlopen(req)
                 self.assertEqual(error.exception.code,403)
+            # The one write (saving a model login) needs this site's header; nothing else takes a POST.
             with self.assertRaises(HTTPError) as error:urlopen(Request(base+'/api/approve',data=b'{}'))
-            self.assertEqual(error.exception.code,501)
+            self.assertEqual(error.exception.code,403)
+            with self.assertRaises(HTTPError) as error:
+                urlopen(Request(base+'/api/approve',data=b'{}',headers={'X-Factory-Write':'1','Content-Type':'application/json'}))
+            self.assertEqual(error.exception.code,404)
             with urlopen(base+'/app.js') as response:
                 js=response.read().decode(encoding='utf-8');self.assertNotIn('innerHTML',js);self.assertIn('textContent',js)
         finally:httpd.shutdown();httpd.server_close();thread.join()
