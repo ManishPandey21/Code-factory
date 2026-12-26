@@ -17,7 +17,8 @@ editing the same file that enforces the safety checks.
   skip it: grant validation, the reviewer's disposable profile, the memory and skill server
   checks, strict routing with the served-model check, routing evidence, and the result file.
 - When a command runs `agent_bridge.py` by absolute path, `evidence.toolchain_identity` pins
-  `providers/*.py` with it, so editing a provider revokes verification.
+  `providers/*.py` with it, so editing a provider revokes verification. (Since ADR 009 they
+  live in `src/code_factory/providers/`.)
 - `providers/scripted.py` runs a fixture script instead of a model, for demos and tests. It is
   never presented as AI output: its evidence records `ai_generated: false` and model and token
   usage as not applicable. It cannot stand in for an independent reviewer without an explicit

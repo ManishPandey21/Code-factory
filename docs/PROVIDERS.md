@@ -46,8 +46,10 @@ no provider can skip them:
 ## Trusted tools
 
 When a command runs `agent_bridge.py` by absolute path, `evidence.toolchain_identity` pins every
-`providers/*.py` beside it along with the bridge. Editing a provider module therefore revokes
-verification, just as editing the bridge does.
+`src/code_factory/providers/*.py` along with the bridge. The bridge's name in the checkout root
+forwards to `src/code_factory/agent_bridge.py`, and both are pinned, with `_moved.py` and the
+package's `__init__.py` (ADR 009). Editing a provider module therefore revokes verification,
+just as editing the bridge does.
 
 ## Tests
 

@@ -3,7 +3,7 @@ risk/complexity routing, reviewer escalation, and attempt history across replace
 
 Fixtures are fake CLIs; nothing here calls a model provider.
 """
-import importlib.util
+import importlib
 import contextlib
 import json
 import os
@@ -18,14 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def load(name):
-    spec = importlib.util.spec_from_file_location(name + '_under_test', ROOT / (name + '.py'))
-    module = importlib.util.module_from_spec(spec)
+    # The module moved to src/code_factory/ (ADR 009); ROOT / name is only its forwarder.
     sys.path.insert(0, str(ROOT))
     try:
-        spec.loader.exec_module(module)
+        return importlib.import_module(name)   # the same object as code_factory.<name>
     finally:
         sys.path.remove(str(ROOT))
-    return module
 
 
 # A fake `claude` that records its argv and environment and answers like the real CLI.

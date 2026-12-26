@@ -32,6 +32,28 @@ def sha_file(path):
 
 
 
+def forwarded(path):
+    """The moved code that a forwarder at PATH runs, for pinning with it (ADR 009).
+
+    `agent_bridge.py`, `test_report.py` and the other names in a checkout root forward through
+    `_moved.py` to `src/code_factory/`. Pinning only the forwarder would let the code that really
+    runs change without revoking verification, so the forwarder brings its moved module, the
+    package's `__init__.py` and `_moved.py` with it. Any other file brings nothing.
+    """
+    path = Path(path)
+    for home in (path.parent, path.parent.parent):
+        moved = home / 'src' / 'code_factory'
+        if not (home / '_moved.py').is_file():
+            continue
+        try:
+            target = moved / path.relative_to(home)
+        except ValueError:
+            continue
+        if path.suffix == '.py' and target.is_file():
+            return [home / '_moved.py', moved / '__init__.py', target]
+    return []
+
+
 def bridge_code(argv):
     """(checkout root, code folder) for each absolute agent_bridge.py in ARGV.
 
@@ -48,6 +70,15 @@ def bridge_code(argv):
 def toolchain_identity(c):
     """Pin direct external executables/scripts/skills, not transitive dependencies."""
     files = {}
+
+    def pin(path):
+        if path.is_file():
+            path = path.resolve()
+            files[str(path)] = sha_file(path)
+            for module in forwarded(path):
+                if module.is_file():
+                    files[str(module.resolve())] = sha_file(module)
+
     specs = list(c['commands'].values()) + [{'argv': x} for x in c['checks']] + c.get('verification', {}).get('checks', [])
     specs += [x['negative_control'] for x in c.get('verification', {}).get('checks', [])
               if 'negative_control' in x]
@@ -56,26 +87,21 @@ def toolchain_identity(c):
             if '{' in arg:
                 continue
             path = Path(shutil.which(arg) or arg) if i == 0 else Path(arg)
-            if path.is_absolute() and path.is_file():
-                path = path.resolve()
-                files[str(path)] = sha_file(path)
+            if path.is_absolute():
+                pin(path)
         argv = spec.get('argv', [])
         for home, code in bridge_code(argv):
             # The bridge runs each CLI through its provider module (providers/); pin them with it.
             for module in sorted(code.glob('providers/*.py')):
-                files[str(module.resolve())] = sha_file(module)
-            names = ['agent_bridge.py']
+                pin(module)
+            names = []
             if '--memory-snapshot' in argv:
                 names += ['memory_mcp.py', 'project_memory.py', 'fence.py']   # the memory server it starts
             if '--skill-catalog' in argv:
                 names += ['skill_mcp.py', 'fence.py']   # the skill server it starts
-            modules = [code / name for name in names]
-            if code != home:
-                # The names in the checkout root forward to the moved modules through _moved.py; pin all three.
-                modules += [home / '_moved.py'] + [home / name for name in names if name.endswith('_mcp.py')]
-            for module in modules:
-                if module.is_file():
-                    files[str(module.resolve())] = sha_file(module)
+            for name in names:
+                # In a moved checkout the root name is a forwarder, and pin() follows it to the moved code.
+                pin(home / name)
         skill = spec.get('primary_skill')
         if skill and Path(skill).is_file():
             path = Path(skill).resolve();files[str(path)] = sha_file(path)

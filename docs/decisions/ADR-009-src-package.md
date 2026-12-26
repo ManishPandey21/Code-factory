@@ -24,9 +24,11 @@ the factory pins those files in its toolchain identity.
 - Keep handing out the root names: `configure.py` writes the root `agent_bridge.py` into
   configurations, the bridge starts the root `memory_mcp.py` and `skill_mcp.py`, and autopilot
   runs the root `factory.py`. `skills/` and `web/` stay in the root (`code_factory.HOME`).
-- Pin the moved code with the bridge: `evidence.toolchain_identity` pins the root bridge,
-  `_moved.py`, the moved bridge and its providers (and the MCP servers it starts, at both names),
-  so editing any of them still revokes verification.
+- Pin the code that really runs: when `evidence.toolchain_identity` pins an absolute script
+  that is a forwarder (the root `agent_bridge.py`, `test_report.py`, ...), it also pins the moved
+  module, the package's `__init__.py` and `_moved.py`. The bridge's providers and the MCP servers
+  it starts are pinned at their moved paths and their root names. Editing any of them still
+  revokes verification.
 - Leave the tests on the old names, so the existing suite checks compatibility. Tests that read
   source text read it from `src/code_factory/`. `tests/test_moved_names.py` checks every
   forwarder, the module identity, the scripts and the paths the factory hands out.
@@ -36,10 +38,12 @@ the factory pins those files in its toolchain identity.
 - The root lists documents, the console, skills, scripts and short forwarders. Code is in one
   package that tools and editors can treat as such.
 - Every documented command, configured path and import keeps working. A configuration that
-  pinned the old bridge files gets a new toolchain identity once, as after any code update.
+  pinned the old bridge files gets a new toolchain identity once. Candidates verified before the
+  upgrade then fail the evidence check at publish or approval: publish or approve READY
+  candidates before upgrading, or verify them again after.
 - Two import paths exist until the forwarders are removed. New code uses `code_factory.<name>`.
-- Running a moved file directly (`python src/code_factory/factory.py`) is not supported. Use
-  the root names.
+- Running a moved file directly (`python src/code_factory/factory.py`) is not supported, and
+  `module.__file__` now names the moved file. Run the root names.
 
 ## Alternatives considered
 
