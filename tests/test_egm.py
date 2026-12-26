@@ -8,7 +8,8 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 import egm
 from test_factory import FactoryTests
 
@@ -40,7 +41,7 @@ class HandoffTests(unittest.TestCase):
     def test_malformed_ticket_cli_has_concise_error(self):
         ticket = self.repo / 'bad-ticket.json'
         ticket.write_text('{"id": "bad id"}', encoding='utf-8')
-        p = subprocess.run([sys.executable, str(Path(egm.__file__)), '--repo', str(self.repo),
+        p = subprocess.run([sys.executable, str(ROOT / 'egm.py'), '--repo', str(self.repo),
                             '--ticket', str(ticket), '--design', 'design.md',
                             '--report', 'initial_zoom_out=review.md', '--approved-by', 'fixture',
                             '--approval-note', 'fixture', '--output', str(self.repo / 'out.json')],
@@ -113,7 +114,7 @@ class FactoryEGMTests(unittest.TestCase):
         raw = self.home / 'raw.json'; raw.write_text(json.dumps(t), encoding='utf-8')
         output = self.home / 'bound.json'
         self.cli('add', '--ticket', str(raw), code=2)
-        cmd = [sys.executable, str(Path(egm.__file__)), '--repo', str(self.repo), '--ticket', str(raw),
+        cmd = [sys.executable, str(ROOT / 'egm.py'), '--repo', str(self.repo), '--ticket', str(raw),
                '--design', 'design.md', '--approved-by', 'fixture human', '--approval-note', 'Fixture approval',
                '--output', str(output)]
         for stage in egm.STAGES:

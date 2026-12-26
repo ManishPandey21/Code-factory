@@ -1,1 +1,4 @@
-"""Git, worktree paths, locks, path scope and owned processes."""
+"""Moved to src/code_factory/workspace/. This name keeps old imports working."""
+from _moved import forward
+
+forward(__name__, 'workspace')

@@ -1,1 +1,4 @@
-"""Factory subcommands moved out of factory.py, which re-exports them."""
+"""Moved to src/code_factory/cli/. This name keeps old imports working."""
+from _moved import forward
+
+forward(__name__, 'cli')

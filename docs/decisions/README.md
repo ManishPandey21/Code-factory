@@ -14,6 +14,7 @@ decision that a later contributor, human or agent, would otherwise have to redis
 | [ADR 006](ADR-006-modular-monorepo.md) | One repository, standard-library Python split into packages in place, with re-exports |
 | [ADR 007](ADR-007-console-feature-folders.md) | The console groups each view's code in a feature folder |
 | [ADR 008](ADR-008-check-api-responses.md) | The console checks every API response at runtime, against checks tested on real responses |
+| [ADR 009](ADR-009-src-package.md) | The factory's modules live in `src/code_factory/`, with forwarders at the old names |
 
 ## Format
 

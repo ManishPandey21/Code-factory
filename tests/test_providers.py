@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / 'src' / 'code_factory'   # the moved modules; the names in ROOT only forward to them
 sys.path.insert(0, str(ROOT))
 import agent_bridge  # noqa: E402
 import evidence  # noqa: E402
@@ -53,7 +54,7 @@ class ProviderContractTests(unittest.TestCase):
 
     def test_providers_leave_evidence_and_the_served_check_to_the_core(self):
         # The routing evidence file and the served-model check belong to the core; a provider only fills fields.
-        for path in (ROOT / 'providers').glob('*.py'):
+        for path in (SRC / 'providers').glob('*.py'):
             tree = ast.parse(path.read_text(encoding='utf-8'))
             calls = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
             with self.subTest(path.name):
@@ -117,13 +118,47 @@ class PinningTests(unittest.TestCase):
         bridge = str(ROOT / 'agent_bridge.py')
         c = {'commands': {'builder': {'argv': [sys.executable, bridge, '--provider', 'claude']}}, 'checks': []}
         pinned = evidence.toolchain_identity(c)
-        for module in (ROOT / 'providers').glob('*.py'):
+        for module in (SRC / 'providers').glob('*.py'):
             with self.subTest(module.name):
                 self.assertEqual(pinned.get(str(module.resolve())), evidence.sha_file(module))
         self.assertIn(str((ROOT / 'agent_bridge.py').resolve()), pinned)
+        # The root name only forwards: the moved bridge and the forwarder are pinned with it.
+        self.assertIn(str((SRC / 'agent_bridge.py').resolve()), pinned)
+        self.assertIn(str((ROOT / '_moved.py').resolve()), pinned)
         self.assertFalse([p for p in evidence.toolchain_identity({'commands': {}, 'checks': [['true']]})
                           if '/providers/' in p.replace('\\', '/')])
+        self.assertIn(str((SRC / '__init__.py').resolve()), pinned)
         json.dumps(pinned)
+
+    def test_the_mcp_servers_the_bridge_starts_are_pinned_at_their_moved_paths(self):
+        bridge = str(ROOT / 'agent_bridge.py')
+        argv = [sys.executable, bridge, '--provider', 'claude', '--memory-snapshot', '{snap}', '--skill-catalog', '{cat}']
+        pinned = evidence.toolchain_identity({'commands': {'builder': {'argv': argv}}, 'checks': []})
+        for name in ('memory_mcp.py', 'project_memory.py', 'fence.py', 'skill_mcp.py'):
+            with self.subTest(name):
+                self.assertIn(str((SRC / name).resolve()), pinned)
+                self.assertIn(str((ROOT / name).resolve()), pinned)
+
+    def test_a_forwarded_check_script_pins_the_code_it_runs(self):
+        # Configurations name the root test_report.py; editing the moved code must still change the identity.
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / 'src' / 'code_factory').mkdir(parents=True)
+            (home / '_moved.py').write_text('# forwarding helper\n', encoding='utf-8')
+            (home / 'test_report.py').write_text('# forwarder\n', encoding='utf-8')
+            (home / 'src' / 'code_factory' / '__init__.py').write_text('', encoding='utf-8')
+            moved = home / 'src' / 'code_factory' / 'test_report.py'
+            moved.write_text('print(1)\n', encoding='utf-8')
+            c = {'commands': {}, 'checks': [[sys.executable, str(home / 'test_report.py'), '--report', '{report}']]}
+            before = evidence.toolchain_identity(c)
+            self.assertIn(str(moved.resolve()), before)
+            self.assertIn(str((home / '_moved.py').resolve()), before)
+            moved.write_text('print(2)\n', encoding='utf-8')
+            self.assertNotEqual(evidence.toolchain_identity(c), before)
+            # A script with no moved counterpart pins only itself.
+            (home / 'plain.py').write_text('', encoding='utf-8')
+            c = {'commands': {}, 'checks': [[sys.executable, str(home / 'plain.py')]]}
+            self.assertNotIn(str(moved.resolve()), evidence.toolchain_identity(c))
 
 
 if __name__ == '__main__':

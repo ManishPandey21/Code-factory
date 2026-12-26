@@ -9,6 +9,7 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / 'src' / 'code_factory'   # the moved modules; the names in ROOT only forward to them
 sys.path.insert(0, str(ROOT))
 
 import factory  # noqa: E402
@@ -16,7 +17,7 @@ import factory  # noqa: E402
 
 class FactoryModuleSurfaceTests(unittest.TestCase):
     def test_every_name_repair_reaches_through_factory_exists(self):
-        used = set(re.findall(r'\bf\.([A-Za-z_]\w*)', (ROOT / 'repair.py').read_text(encoding='utf-8')))
+        used = set(re.findall(r'\bf\.([A-Za-z_]\w*)', (SRC / 'repair.py').read_text(encoding='utf-8')))
         self.assertTrue(used, 'repair.py no longer reaches factory through `f`; update this test')
         missing = sorted(n for n in used if not hasattr(factory, n))
         self.assertEqual(missing, [], 'factory.py must import (and mark # noqa: F401) these names')

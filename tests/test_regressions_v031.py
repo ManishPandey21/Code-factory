@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_factory as _base  # noqa: E402
 
 ROOT = _base.ROOT
+SRC = ROOT / 'src' / 'code_factory'   # the moved modules; the names in ROOT only forward to them
 
 DEAD_PID = 2 ** 22 - 3  # above the default Linux pid_max; never a live process here
 
@@ -198,7 +199,7 @@ class AuditRegressions(_base.FactoryTests):
 
     def test_mixed_lens_verdict_is_not_mislabelled(self):
         sys.path.insert(0, str(ROOT))
-        self.assertIn("'INCONCLUSIVE'", (ROOT / 'dispatch.py').read_text(encoding='utf-8').split('verdicts = {')[1][:260])
+        self.assertIn("'INCONCLUSIVE'", (SRC / 'dispatch.py').read_text(encoding='utf-8').split('verdicts = {')[1][:260])
 
     def test_sigterm_kills_agents_releases_lock_and_blocks_ticket(self):
         pid_file = self.home / 'builder.pid'; slow = self.home / 'slow.py'
@@ -231,6 +232,7 @@ class AuditRegressions(_base.FactoryTests):
     def test_autopilot_deadline_interrupts_a_run_and_the_ticket_is_blocked(self):
         # Review 4.4: a step that outlives the run deadline is stopped, and the controller still
         # unwinds (agents killed, lock released, ticket BLOCKED) so nothing is left RUNNING.
+        sys.path.insert(0, str(ROOT))   # run alone, nothing else has put the root on the path
         import autopilot
         from runtime import config as load_config
         pid_file = self.home / 'builder.pid'; slow = self.home / 'slow.py'

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / 'src' / 'code_factory'   # the moved modules; the names in ROOT only forward to them
 sys.path.insert(0, str(ROOT))
 import agent_skills  # noqa: E402
 import goals  # noqa: E402
@@ -276,11 +277,11 @@ class ProposalCliTests(unittest.TestCase):
 
     def test_autopilot_and_policy_approve_cannot_approve_proposals(self):
         for name in ('autopilot.py', 'approval_policy.py', 'dispatch.py'):
-            self.assertNotIn('approve_proposal', (ROOT / name).read_text(encoding='utf-8'), name)
+            self.assertNotIn('approve_proposal', (SRC / name).read_text(encoding='utf-8'), name)
         # The one call lives in proposal_command, moved from factory.py to cli/commands.py.
         for name in ('factory.py', 'cli/publication.py', 'cli/reconcile.py', 'cli/refresh.py'):
-            self.assertNotIn('approve_proposal', (ROOT / name).read_text(encoding='utf-8'), name)
-        source = (ROOT / 'cli' / 'commands.py').read_text(encoding='utf-8')
+            self.assertNotIn('approve_proposal', (SRC / name).read_text(encoding='utf-8'), name)
+        source = (SRC / 'cli' / 'commands.py').read_text(encoding='utf-8')
         self.assertEqual(source.count('approve_proposal'), 1)
         head = source[:source.index('approve_proposal')]
         self.assertIn("if sub == 'approve':", head[-120:])

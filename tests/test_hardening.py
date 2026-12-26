@@ -237,8 +237,10 @@ class UTF8Tests(unittest.TestCase):
     def test_production_text_files_and_pipes_specify_encoding(self):
         import ast
         root=Path(__file__).resolve().parents[1]
-        # Production code: root modules and the core/, workspace/, cli/ and api/ packages they re-export.
-        for path in [*root.glob('*.py'), *root.glob('core/*.py'), *root.glob('workspace/*.py'), *root.glob('cli/*.py'), *root.glob('api/*.py'), *root.glob('providers/*.py')]:
+        # Production code: every module of the package, and the forwarding names in the checkout root.
+        paths=[*root.glob('*.py'), *(root/'src'/'code_factory').rglob('*.py')]
+        self.assertGreater(len(paths),60)
+        for path in paths:
             for call in ast.walk(ast.parse(path.read_bytes())):
                 if not isinstance(call,ast.Call):continue
                 name=call.func.attr if isinstance(call.func,ast.Attribute) else call.func.id if isinstance(call.func,ast.Name) else ''
