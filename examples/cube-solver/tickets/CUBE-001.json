@@ -1,0 +1,42 @@
+{
+  "id": "CUBE-001",
+  "title": "Rubik's cube engine: cube model, move notation and a solver",
+  "description": "Create the cubesolver package, a 3x3x3 Rubik's cube solver. In cubesolver/cube.py: parse_moves(text) -> list[str] splits whitespace-separated Singmaster moves on the faces U D F B L R, each optionally followed by ' (anticlockwise) or 2 (half turn), and raises ValueError on anything else (for example 'X', 'R3', lower-case 'r', \"R''\" or 'RU' written without a space); parse_moves('') is []. invert(moves) -> list[str] returns the sequence that undoes moves (a string or a list of tokens). class Cube: Cube() is the solved cube; cube.apply(moves) takes a string or a list of tokens, raises ValueError on bad notation and returns a NEW Cube without changing the original; cube.is_solved() -> bool; Cubes compare equal when their states are equal and are hashable. A plain letter is a clockwise quarter turn looking at that face. In cubesolver/solver.py: solve(cube) -> list[str] returns move tokens that take the cube to solved ([] for a solved cube), at most 60 moves, within 30 seconds in CPython for any reachable cube including the superflip. A beginner layer-by-layer method is too long; use a group-reduction method such as Thistlethwaite's or Kociemba's two-phase algorithm, building any tables at import or first use (do not commit generated table files). cubesolver/__init__.py may be empty. Write unittest tests in tests/test_cube.py and tests/test_solver.py (plain unittest, no pytest, no tests/__init__.py). Use only the standard library. Do not create or edit any other file.",
+  "acceptance": [
+    "Cube() is solved; each face turned four times is solved; X2 equals X X and X' equals X X X; (R U) has order 105 and (R U R' U') has order 6",
+    "parse_moves(\"R U' F2\") is ['R', \"U'\", 'F2']; bad notation such as 'R X', 'R3' or 'r' raises ValueError from parse_moves and from Cube.apply",
+    "invert(\"R U' F2\") is ['F2', 'U', \"R'\"] and applying a scramble then its inverse gives a solved cube",
+    "solve(Cube()) is []; for single turns, random 25-move scrambles and the superflip, solve returns at most 60 valid move tokens that solve the cube, each within 30 seconds",
+    "tests/test_cube.py fails if parse_moves stops rejecting bad notation; tests/test_solver.py fails if a solution drops its last move or comes back in reverse order"
+  ],
+  "paths": [
+    "cubesolver/__init__.py",
+    "cubesolver/cube.py",
+    "cubesolver/solver.py",
+    "tests/test_cube.py",
+    "tests/test_solver.py"
+  ],
+  "depends_on": [],
+  "role": "backend",
+  "spec": {
+    "ui": {
+      "not_applicable": "The engine has no user interface; CUBE-002 adds the command line."
+    },
+    "api": {
+      "impact": "New public Python API: cubesolver.cube.Cube, parse_moves, invert and cubesolver.solver.solve",
+      "acceptance": [
+        "Cube.apply returns a new Cube and accepts a move string or a list of tokens",
+        "solve returns a list of move tokens that parse_moves accepts"
+      ]
+    },
+    "data": {
+      "not_applicable": "No persisted data; any lookup tables are built in memory."
+    },
+    "cross_cutting": {
+      "impact": "Solve time and solution length are bounded",
+      "acceptance": [
+        "At most 60 moves and 30 seconds per solve; standard library only"
+      ]
+    }
+  }
+}

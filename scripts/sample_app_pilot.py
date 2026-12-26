@@ -31,22 +31,52 @@ import tempfile
 import time
 
 FACTORY = Path(__file__).resolve().parent.parent
-SAMPLE = FACTORY / 'examples' / 'sample-app'
-TRUSTED = SAMPLE / 'trusted'
-TICKETS = ('TIP-001', 'TIP-002')
+
+
+class App:
+    """One sample app: its example folder, tickets, negative controls and final smoke test.
+
+    ``defects`` maps each required backend check kind to (defect, tests that must fail),
+    where a test is (classname, name) in the app's trusted JUnit report. Listing the
+    builder's own test file ("repo", "tests/test_x.py") makes builders write tests that
+    catch the defect too. ``smoke(repo, python)`` runs the finished app from main and
+    returns True when it works.
+    """
+
+    def __init__(self, name, folder, tickets, defects, backend_roots, readme, smoke):
+        self.name, self.sample, self.tickets = name, FACTORY / 'examples' / folder, tickets
+        self.trusted = self.sample / 'trusted'
+        self.defects, self.backend_roots, self.readme, self.smoke = defects, backend_roots, readme, smoke
+
+    def tid(self, classname, name):
+        return json.dumps([self.name, classname, name], separators=(',', ':'))
+
+
+def run(argv, cwd, title):
+    proc = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding='utf-8')
+    print('$ ' + title + ('   (exit %d)' % proc.returncode if proc.returncode else ''))
+    print((proc.stdout + proc.stderr).strip()[-1500:])
+    return proc
+
+
+def tipcalc_smoke(repo, py):
+    app = run([py, '-m', 'tipcalc', '100', '15', '4'], repo, 'python -m tipcalc 100 15 4')
+    bad = run([py, '-m', 'tipcalc', '100', '15', '0'], repo, 'python -m tipcalc 100 15 0')
+    return app.returncode == 0 and app.stdout.strip() == 'Each person pays 28.75' and bad.returncode == 2
+
 
 # One check per required backend kind; each injects a different defect into
-# tipcalc/core.py and names the tests that must catch it. "repo/tests/test_core.py"
-# is the builder's own test file, so builders must write tests that catch them too.
-DEFECTS = {
-    'unit': ('off-by-a-cent', ['test_even_split_with_tip', 'test_rounds_half_up_to_cents']),
-    'api': ('no-validation', ['test_rejects_invalid_input']),
-    'integration': ('ignore-tip', ['test_even_split_with_tip']),
-}
-
-
-def tid(classname, name):
-    return json.dumps(['tipcalc', classname, name], separators=(',', ':'))
+# tipcalc/core.py and names the tests that must catch it.
+TIPCALC = App(
+    'tipcalc', 'sample-app', ('TIP-001', 'TIP-002'),
+    {'unit': ('off-by-a-cent', [('acceptance.core', 'test_even_split_with_tip'),
+                                ('acceptance.core', 'test_rounds_half_up_to_cents'), ('repo', 'tests/test_core.py')]),
+     'api': ('no-validation', [('acceptance.core', 'test_rejects_invalid_input'), ('repo', 'tests/test_core.py')]),
+     'integration': ('ignore-tip', [('acceptance.core', 'test_even_split_with_tip'), ('repo', 'tests/test_core.py')])},
+    ['tipcalc', 'tests'],
+    '# tipcalc\n\nSplit a bill and its tip evenly: `python -m tipcalc TOTAL TIP_PERCENT PEOPLE`.\n'
+    'Built ticket by ticket by Infra Code Factory.\n',
+    tipcalc_smoke)
 
 
 def step(title):
@@ -70,25 +100,24 @@ def factory(repo, *args, show=True, ok=(0,)):
     return p
 
 
-def verification(py):
+def verification(app, py):
     checks = []
-    for kind, (defect, acceptance) in DEFECTS.items():
+    for kind, (defect, must_fail) in app.defects.items():
         cid = 'backend-' + kind
         junit = '.factory-test-output/%s.xml' % cid
         checks.append({
             'id': cid, 'domains': ['backend'], 'kind': kind,
             'argv': [py, str(FACTORY / 'test_report.py'), '--report', '{report}', '--junit', junit,
-                     '--mode', '{test_mode}', '--', py, str(TRUSTED / 'run_suite.py'), junit],
+                     '--mode', '{test_mode}', '--', py, str(app.trusted / 'run_suite.py'), junit],
             'report': cid + '.json', 'min_tests': 1,
             'negative_control': {
-                'argv': [py, str(TRUSTED / 'mutate.py'), defect, '{worktree}'],
-                'expected_failures': [tid('acceptance.core', t) for t in acceptance] +
-                                     [tid('repo', 'tests/test_core.py')]}})
-    return {'path_domains': {'backend': ['tipcalc', 'tests'], 'frontend': ['web'], 'shared': ['shared']},
+                'argv': [py, str(app.trusted / 'mutate.py'), defect, '{worktree}'],
+                'expected_failures': [app.tid(*t) for t in must_fail]}})
+    return {'path_domains': {'backend': app.backend_roots, 'frontend': ['web'], 'shared': ['shared']},
             'required': {}, 'checks': checks}
 
 
-def configure(repo, home, a):
+def configure(app, repo, home, a):
     py = sys.executable
     if a.agents == 'scripted':
         skill = home / 'scripted-skill.md'
@@ -97,7 +126,7 @@ def configure(repo, home, a):
         # The scripted provider: recorded as scripted, never as an AI model, with no model or usage.
         cfg['commands'] = {role: {'argv': [py, str(FACTORY / 'agent_bridge.py'), '--provider', 'scripted',
                                            '--mode', 'reviewer' if role == 'reviewer' else 'builder',
-                                           '--script', str(SAMPLE / 'scripted_agent.py'),
+                                           '--script', str(app.sample / 'scripted_agent.py'),
                                            '--prompt-file', '{prompt_file}', '--result-file', '{result_file}'],
                                   'stdin_prompt': False, 'provider': 'scripted', 'primary_skill': str(skill)}
                            for role in ('backend', 'frontend', 'critical', 'reviewer')}
@@ -112,8 +141,8 @@ def configure(repo, home, a):
             backup.unlink()
         cfg = json.loads((repo / '.infra-factory/config.json').read_text(encoding='utf-8'))
         cfg['timeout_seconds'] = a.timeout
-    cfg['checks'] = [[py, str(TRUSTED / 'run_suite.py'), '--compile']]
-    cfg['verification'] = verification(py)
+    cfg['checks'] = [[py, str(app.trusted / 'run_suite.py'), '--compile']]
+    cfg['verification'] = verification(app, py)
     (repo / '.infra-factory/config.json').write_text(json.dumps(cfg, indent=2) + '\n', encoding='utf-8')
 
 
@@ -159,9 +188,9 @@ def drive(repo, ticket):
     return True
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__.split('\n')[0],
-                                epilog=__doc__.split('\n\n', 1)[1], formatter_class=argparse.RawDescriptionHelpFormatter)
+def pilot(app, doc):
+    p = argparse.ArgumentParser(description=doc.split('\n')[0],
+                                epilog=doc.split('\n\n', 1)[1], formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--agents', choices=['scripted', 'claude', 'codex'], default='scripted')
     p.add_argument('--model', help='model ID for every role (required with real agents)')
     p.add_argument('--effort', default='low')
@@ -174,8 +203,8 @@ def main():
     if sys.version_info < (3, 10):
         p.error('the factory needs Python 3.10 or newer; this is ' + sys.version.split()[0])
 
-    home = Path(tempfile.mkdtemp(prefix='sample-app-pilot-')).resolve()
-    repo = home / 'tipcalc-app'
+    home = Path(tempfile.mkdtemp(prefix=app.name + '-pilot-')).resolve()
+    repo = home / (app.name + '-app')
     passed = False
     try:
         step('1. Create the application repository')
@@ -183,9 +212,7 @@ def main():
         git(repo, 'init', '-q', '-b', 'main')
         git(repo, 'config', 'user.name', 'Sample App Pilot')
         git(repo, 'config', 'user.email', 'pilot@example.invalid')
-        (repo / 'README.md').write_text('# tipcalc\n\nSplit a bill and its tip evenly: '
-                                        '`python -m tipcalc TOTAL TIP_PERCENT PEOPLE`.\n'
-                                        'Built ticket by ticket by Infra Code Factory.\n', encoding='utf-8')
+        (repo / 'README.md').write_text(app.readme, encoding='utf-8')
         (repo / '.gitignore').write_text('__pycache__/\n.factory-test-output/\n', encoding='utf-8')
         git(repo, 'add', '.')
         git(repo, 'commit', '-qm', 'Initial commit')
@@ -193,34 +220,28 @@ def main():
 
         step('2. Configure the factory (%s agents) and commit the configuration' % a.agents)
         factory(repo, 'init', '--apply', show=False)
-        configure(repo, home, a)
+        configure(app, repo, home, a)
         git(repo, 'add', '.')
         git(repo, 'commit', '-qm', 'Configure Infra Code Factory')
         cfg = json.loads((repo / '.infra-factory/config.json').read_text(encoding='utf-8'))
         for check in cfg['verification']['checks']:
-            print('%-20s defect: %-14s must fail: %s' % (check['id'], check['negative_control']['argv'][2],
+            print('%-20s defect: %-16s must fail: %s' % (check['id'], check['negative_control']['argv'][2],
                                                          ', '.join(json.loads(t)[2] for t in
                                                                    check['negative_control']['expected_failures'])))
 
         step('3. Add the tickets')
-        for name in TICKETS:
-            factory(repo, 'add', '--ticket', str(SAMPLE / 'tickets' / (name + '.json')))
-        factory(repo, 'run')  # preview: TIP-002 waits for TIP-001
+        for name in app.tickets:
+            factory(repo, 'add', '--ticket', str(app.sample / 'tickets' / (name + '.json')))
+        factory(repo, 'run')  # preview: later tickets wait for the ones they depend on
 
-        for name in TICKETS:
+        for name in app.tickets:
             if not drive(repo, name):
                 print('\n%s did not reach READY; see the error above and %s' % (name, repo))
                 return 1
 
         step('4. Run the finished app from main')
-        env_py = [sys.executable]
-        app = subprocess.run(env_py + ['-m', 'tipcalc', '100', '15', '4'], cwd=repo,
-                             capture_output=True, text=True)
-        print('$ python -m tipcalc 100 15 4\n' + (app.stdout + app.stderr).strip())
-        bad = subprocess.run(env_py + ['-m', 'tipcalc', '100', '15', '0'], cwd=repo,
-                             capture_output=True, text=True)
-        print('$ python -m tipcalc 100 15 0   (exit %d)\n%s' % (bad.returncode, bad.stderr.strip()))
-        tests = subprocess.run(env_py + ['-m', 'unittest', 'discover', '-s', 'tests', '-v'], cwd=repo,
+        works = app.smoke(repo, sys.executable)
+        tests = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-v'], cwd=repo,
                                capture_output=True, text=True)
         print('$ python -m unittest discover -s tests\n' + tests.stderr.strip()[-1500:])
         print(git(repo, 'log', '--oneline', '--graph', '-8'))
@@ -229,8 +250,7 @@ def main():
         ledger = factory(repo, 'ledger-verify', show=False)
         print('ledger ok:', json.loads(ledger.stdout).get('ok'))
 
-        passed = (app.returncode == 0 and app.stdout.strip() == 'Each person pays 28.75' and
-                  bad.returncode == 2 and tests.returncode == 0 and json.loads(ledger.stdout).get('ok'))
+        passed = works and tests.returncode == 0 and json.loads(ledger.stdout).get('ok')
         print('\nPILOT ' + ('PASSED' if passed else 'FAILED'))
         return 0 if passed else 1
     finally:
@@ -238,6 +258,10 @@ def main():
             shutil.rmtree(home, ignore_errors=True)
         else:
             print('Sandbox kept at ' + str(home))
+
+
+def main():
+    return pilot(TIPCALC, __doc__)
 
 
 if __name__ == '__main__':

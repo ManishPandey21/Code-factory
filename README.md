@@ -54,6 +54,8 @@ takes a tip calculator through two dependent tickets, with operator-owned
 acceptance tests and three deliberate defects, and runs the finished app
 (`python scripts/sample_app_pilot.py --agents scripted`, or `--agents claude` for
 real builders and reviewers).
+For a harder one, [examples/cube-solver](examples/cube-solver/README.md) builds a
+Rubik's cube solver the same way (`python scripts/cube_solver_pilot.py`).
 
 ## Get started on your project
 
@@ -151,7 +153,7 @@ modules, grouped by job:
 | Planning and intake | `planner.py`, `goals.py`, `issue_intake.py`, `egm.py` |
 | Project memory | `project_memory.py`, `memory_mcp.py` |
 | Shared runtime | `core/` (exceptions, configuration and its committed-config gates), `workspace/` (Git commands, worktree paths, locks, path scope, owned processes); `runtime.py` re-exports every name for existing imports |
-| Folders | `src/code_factory/` (all of the above), `control-plane/` (Next.js console), `web/` (built-in dashboard page), `skills/`, `.claude/skills/` and `.agents/skills/` (agent role skills), `scripts/` (checksums and pilots), `examples/` (quickstart and the sample app), `tests/`, `docs/` |
+| Folders | `src/code_factory/` (all of the above), `control-plane/` (Next.js console), `web/` (built-in dashboard page), `skills/`, `.claude/skills/` and `.agents/skills/` (agent role skills), `scripts/` (checksums and pilots), `examples/` (quickstart and the sample apps), `tests/`, `docs/` |
 
 Configuration and environment variables: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
