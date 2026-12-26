@@ -6,6 +6,7 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / 'src' / 'code_factory'   # the moved modules; the names in ROOT only forward to them
 sys.path.insert(0, str(ROOT))
 import ticket_states
 from runtime import FactoryError
@@ -32,7 +33,7 @@ class TableTests(unittest.TestCase):
     def test_state_writes_outside_records_update_are_checked(self):
         # A direct UPDATE of tickets.state must follow a ticket_states.check call within a few lines.
         for name in ('factory.py', 'records.py', 'dispatch.py', 'repair.py', 'goals.py', 'planner.py'):
-            lines = (ROOT / name).read_text(encoding='utf-8').splitlines()
+            lines = (SRC / name).read_text(encoding='utf-8').splitlines()
             for i, line in enumerate(lines):
                 if re.search(r"UPDATE tickets SET state", line):
                     window = '\n'.join(lines[max(0, i - 8):i])

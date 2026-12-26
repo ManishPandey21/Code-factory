@@ -136,8 +136,11 @@ work, with staleness warnings and the `RecallMemory` / `RecordMemory` tools. Man
 
 ## Repository layout
 
-The factory is a set of standard-library modules at the top level, run as
-`python factory.py ...`. Grouped by job:
+The factory is a standard-library package in `src/code_factory/`, run as
+`python factory.py ...`. Each module's former name in the checkout root (`factory.py`,
+`agent_bridge.py`, `records.py`, `api/`, ...) is a short forwarder, so commands, configured
+paths and imports keep working ([ADR 009](docs/decisions/ADR-009-src-package.md)). The
+modules, grouped by job:
 
 | Group | Modules and folders |
 |---|---|
@@ -148,7 +151,7 @@ The factory is a set of standard-library modules at the top level, run as
 | Planning and intake | `planner.py`, `goals.py`, `issue_intake.py`, `egm.py` |
 | Project memory | `project_memory.py`, `memory_mcp.py` |
 | Shared runtime | `core/` (exceptions, configuration and its committed-config gates), `workspace/` (Git commands, worktree paths, locks, path scope, owned processes); `runtime.py` re-exports every name for existing imports |
-| Folders | `control-plane/` (Next.js console), `web/` (built-in dashboard page), `skills/`, `.claude/skills/` and `.agents/skills/` (agent role skills), `scripts/` (checksums and pilots), `examples/` (quickstart and the sample app), `tests/`, `docs/` |
+| Folders | `src/code_factory/` (all of the above), `control-plane/` (Next.js console), `web/` (built-in dashboard page), `skills/`, `.claude/skills/` and `.agents/skills/` (agent role skills), `scripts/` (checksums and pilots), `examples/` (quickstart and the sample app), `tests/`, `docs/` |
 
 Configuration and environment variables: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 

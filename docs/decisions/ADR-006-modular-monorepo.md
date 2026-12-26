@@ -31,7 +31,7 @@ by name.
   `providers/`, against golden tests.
 - Re-exports keep compatibility but mean two import paths exist. A test that patches a
   moved function must patch it where it now lives.
-- The root still holds many modules until the `src/` move.
+- The root held many modules until the `src/` move ([ADR 009](ADR-009-src-package.md)).
 
 ## Alternatives considered
 

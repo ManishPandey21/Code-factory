@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / 'src' / 'code_factory'   # the moved modules; the names in ROOT only forward to them
 sys.path.insert(0, str(ROOT))
 import agent_bridge  # noqa: E402
 import evidence  # noqa: E402
@@ -53,7 +54,7 @@ class ProviderContractTests(unittest.TestCase):
 
     def test_providers_leave_evidence_and_the_served_check_to_the_core(self):
         # The routing evidence file and the served-model check belong to the core; a provider only fills fields.
-        for path in (ROOT / 'providers').glob('*.py'):
+        for path in (SRC / 'providers').glob('*.py'):
             tree = ast.parse(path.read_text(encoding='utf-8'))
             calls = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
             with self.subTest(path.name):
@@ -117,10 +118,13 @@ class PinningTests(unittest.TestCase):
         bridge = str(ROOT / 'agent_bridge.py')
         c = {'commands': {'builder': {'argv': [sys.executable, bridge, '--provider', 'claude']}}, 'checks': []}
         pinned = evidence.toolchain_identity(c)
-        for module in (ROOT / 'providers').glob('*.py'):
+        for module in (SRC / 'providers').glob('*.py'):
             with self.subTest(module.name):
                 self.assertEqual(pinned.get(str(module.resolve())), evidence.sha_file(module))
         self.assertIn(str((ROOT / 'agent_bridge.py').resolve()), pinned)
+        # The root name only forwards: the moved bridge and the forwarder are pinned with it.
+        self.assertIn(str((SRC / 'agent_bridge.py').resolve()), pinned)
+        self.assertIn(str((ROOT / '_moved.py').resolve()), pinned)
         self.assertFalse([p for p in evidence.toolchain_identity({'commands': {}, 'checks': [['true']]})
                           if '/providers/' in p.replace('\\', '/')])
         json.dumps(pinned)
