@@ -16,16 +16,22 @@ validating responses instead of relying on casts.
   endpoint in `lib/schemas.ts`. The checks are built from about a hundred lines of helpers in
   `lib/validate.ts`, so the console takes on no new dependency.
 - A check names every field of its type: the compiler refuses one that leaves a field out or
-  disagrees on a type, so `types.ts` and `schemas.ts` cannot drift apart.
+  uses a check of another type. Enum-like strings and the command maps are cast, so for those the
+  compiler checks only that they are strings.
 - The checks are as tolerant as the console. Extra fields pass, so the factory can add a field
   before the console uses it. Enum-like strings are checked as strings, so a new ticket state
   still renders. A missing field, a wrong type or an object where an array belongs fails.
-- A failure is an `ApiShapeError` naming the endpoint and the field. The status bar shows it,
-  the last good data stays on screen, and the query is not retried at once.
+- What the factory stores as an agent wrote it is checked leniently, so one bad answer cannot
+  hide a whole screen: an INVALID planner proposal keeps only the ticket fields that have the
+  right type (or none), and a failed review's acceptance-test list is dropped if malformed. The
+  Agents view's run verdicts are reported by the API only when they are text.
+- A failure is an `ApiShapeError` naming the endpoint and the field. The status bar shows it for
+  any screen still open, the last good data stays on screen (the ticket and goal panes now keep
+  it after a failed poll too), and the query is not retried at once.
 - `tests/test_console_contract.py` records real responses from a factory run in
-  `control-plane/lib/fixtures/api/`, and fails when the API's fields change. `lib/schemas.test.ts`
-  runs every check against those recordings. Together they tie the checks to what the API
-  actually sends.
+  `control-plane/lib/fixtures/api/`, including INVALID planner proposals, and fails when a
+  field's path or JSON type changes. `lib/schemas.test.ts` runs every check against those
+  recordings. The recordings cover the states that scenario reaches, not every possible state.
 
 ## Consequences
 

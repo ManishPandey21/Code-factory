@@ -27,7 +27,7 @@ describe('StatusBar', () => {
   it('names the endpoint when a response has the wrong shape', async () => {
     serve({ snapshot: { coordinator_locked: false, recorded_at: 1, tickets: 'none' }, agents: AGENTS });
     show();
-    const label = await screen.findByText('Unexpected API response · snapshot · showing last good data');
+    const label = await screen.findByText('Unexpected API response · snapshot');
     expect(label.closest('[title]')?.getAttribute('title')).toBe(
       'Unexpected response from the factory API (snapshot): snapshot.tickets should be an array, got string "none"');
     expect(screen.queryByText(/Factory API unreachable/)).toBeNull();

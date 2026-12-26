@@ -6,7 +6,7 @@ import type {
   GraphResponse, Holder, Invocation, JournalEvent, LedgerEvent, Lens, LensCheck, PlannerRun, Proposal, ProposalNode,
   QueueResponse, RunLog, RunsResponse, Snapshot, TicketDetail, TicketSpec, TicketState, WorktreeStatus, WorktreesResponse,
 } from './types';
-import { any, arr, bool, either, lit, nullable, num, obj, optional, record, str, type Check } from './validate';
+import { any, arr, bool, either, lenient, lit, nullable, num, obj, optional, record, str, type Check } from './validate';
 
 const strs = arr(str());
 const state = str<TicketState>();
@@ -35,9 +35,10 @@ const lensCheck = obj<LensCheck>({ id: str(), counts: nullable(checkCounts), neg
 
 const lens = obj<Lens>({
   verdict: nullable(str()), findings: arr(any()), reviewed_head: nullable(str()), checks: arr(lensCheck),
-  acceptance_tests: nullable(arr(obj<{ acceptance: number; tests: { check: string; test: string }[] }>({
+  // Checked by the controller only for a PASS lens; a failed review keeps what the reviewer wrote.
+  acceptance_tests: lenient(nullable(arr(obj<{ acceptance: number; tests: { check: string; test: string }[] }>({
     acceptance: num(), tests: arr(obj<{ check: string; test: string }>({ check: str(), test: str() })),
-  }))),
+  })))) as Check<Lens['acceptance_tests']>,
 });
 
 const approval = obj<Approval>({
@@ -99,13 +100,17 @@ const derivedRecord: Check<DerivedRecord> = either(
   'a resolved or unknown record reference',
 );
 
+// Every field kept only if it has the right type: an INVALID proposal stores the planner's text.
+const proposedTicket = obj<NonNullable<Proposal['ticket']>>({
+  id: lenient(str()), title: lenient(str()), description: lenient(str()), acceptance: lenient(strs),
+  paths: lenient(strs), depends_on: lenient(strs), role: lenient(str()), spec: lenient(record(any())),
+  goal: lenient(str()), supersedes: lenient(strs),
+});
+
 const proposal = obj<Proposal>({
   id: str(), goal_id: str(), run: num(), state: str(),
-  ticket: nullable(obj<NonNullable<Proposal['ticket']>>({
-    id: str(), title: str(), description: str(), acceptance: strs, paths: strs, depends_on: strs, role: str(),
-    spec: optional(record(any())), goal: optional(str()), supersedes: optional(strs),
-  })),
-  rationale: str(), derived_from: strs, reason: nullable(str()), decided_by: nullable(str()), note: nullable(str()),
+  ticket: (v, p) => (v !== null && typeof v === 'object' && !Array.isArray(v) ? proposedTicket(v, p) : null),
+  rationale: str(), derived_from: arr(any()), reason: nullable(str()), decided_by: nullable(str()), note: nullable(str()),
   created: num(), decided: nullable(num()),
   supersedes: arr(obj<Proposal['supersedes'][number]>({ id: str(), title: nullable(str()), state, error: nullable(str()) })),
   derived: arr(derivedRecord), commands: commands(),

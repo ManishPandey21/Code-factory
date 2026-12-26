@@ -90,18 +90,18 @@
    "kind": "deterministic",
    "last_event": {
     "agent_steps": 3,
-    "at": 1798295354.1575947,
+    "at": 1798296090.2532,
     "event": "stop",
     "inbox": [
      {
-      "command": "factory.py repair --ticket C --head 766406810c982ef1dd426e00d2b26655d8e7ad05 --source review --execute",
-      "detail": "routine findings remained after an automatic repair; read them, then: factory.py repair --ticket C --head 766406810c982ef1dd426e00d2b26655d8e7ad05 --source review --execute",
+      "command": "factory.py repair --ticket C --head ab1af8998a6cd121fb7fd32412ab707dbe84c6a6 --source review --execute",
+      "detail": "routine findings remained after an automatic repair; read them, then: factory.py repair --ticket C --head ab1af8998a6cd121fb7fd32412ab707dbe84c6a6 --source review --execute",
       "need": "diagnose",
       "state": "BLOCKED",
       "ticket": "C"
      },
      {
-      "command": "factory.py approve --ticket A --head cb506e0f89f415b2bab028488a53ad3e2ee54923 --risk-digest 4d5139618e167d91e5da4cf68b431a3203b38314b64f0930a99c65cb0bbce347 --reviewer \"NAME\" --note \"...\"",
+      "command": "factory.py approve --ticket A --head 965c0da9959067f719f45e128d7890867caea1e1 --risk-digest 5ff047dd2b7064b0cb950a79e240cd58f3b59e1375cc67fce950a154abb775c7 --reviewer \"NAME\" --note \"...\"",
       "detail": "Standing approval policy declined: risk level high exceeds policy maximum medium",
       "need": "human risk review",
       "state": "AWAITING_HUMAN",
@@ -109,7 +109,7 @@
      },
      {
       "command": "factory.py publish --ticket B --execute (or rerun autopilot with --publish)",
-      "detail": "verified candidate 995a03eb30d7ebfd49942c6689f9b15dfdf9c917",
+      "detail": "verified candidate 1092e6c12573abc27534180fa2925313cc9f0108",
       "need": "publish or merge",
       "state": "READY",
       "ticket": "B"

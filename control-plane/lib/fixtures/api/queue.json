@@ -3,9 +3,9 @@
   {
    "attempts": 2,
    "category": "Escalated failure",
-   "command": "factory.py repair --ticket C --head 766406810c982ef1dd426e00d2b26655d8e7ad05 --source review --execute",
-   "detail": "routine findings remained after an automatic repair; read them, then: factory.py repair --ticket C --head 766406810c982ef1dd426e00d2b26655d8e7ad05 --source review --execute",
-   "head": "766406810c982ef1dd426e00d2b26655d8e7ad05",
+   "command": "factory.py repair --ticket C --head ab1af8998a6cd121fb7fd32412ab707dbe84c6a6 --source review --execute",
+   "detail": "routine findings remained after an automatic repair; read them, then: factory.py repair --ticket C --head ab1af8998a6cd121fb7fd32412ab707dbe84c6a6 --source review --execute",
+   "head": "ab1af8998a6cd121fb7fd32412ab707dbe84c6a6",
    "key": "C:diagnose",
    "need": "diagnose",
    "priority": "critical",
@@ -14,14 +14,14 @@
    "state": "BLOCKED",
    "ticket": "C",
    "title": "LINT REPAIR ALWAYS",
-   "updated": 1798295350.1573486
+   "updated": 1798296085.3736072
   },
   {
    "attempts": 1,
    "category": "Risk approval",
-   "command": "factory.py approve --ticket A --head cb506e0f89f415b2bab028488a53ad3e2ee54923 --risk-digest 4d5139618e167d91e5da4cf68b431a3203b38314b64f0930a99c65cb0bbce347 --reviewer \"NAME\" --note \"...\"",
+   "command": "factory.py approve --ticket A --head 965c0da9959067f719f45e128d7890867caea1e1 --risk-digest 5ff047dd2b7064b0cb950a79e240cd58f3b59e1375cc67fce950a154abb775c7 --reviewer \"NAME\" --note \"...\"",
    "detail": "Standing approval policy declined: risk level high exceeds policy maximum medium",
-   "head": "cb506e0f89f415b2bab028488a53ad3e2ee54923",
+   "head": "965c0da9959067f719f45e128d7890867caea1e1",
    "key": "A:human risk review",
    "need": "human risk review",
    "priority": "high",
@@ -30,14 +30,14 @@
    "state": "AWAITING_HUMAN",
    "ticket": "A",
    "title": "Implement fixture",
-   "updated": 1798295316.1534722
+   "updated": 1798296050.3900113
   },
   {
    "attempts": 1,
    "category": "Publish or merge",
    "command": "factory.py publish --ticket B --execute (or rerun autopilot with --publish)",
-   "detail": "verified candidate 995a03eb30d7ebfd49942c6689f9b15dfdf9c917",
-   "head": "995a03eb30d7ebfd49942c6689f9b15dfdf9c917",
+   "detail": "verified candidate 1092e6c12573abc27534180fa2925313cc9f0108",
+   "head": "1092e6c12573abc27534180fa2925313cc9f0108",
    "key": "B:publish or merge",
    "need": "publish or merge",
    "priority": "normal",
@@ -46,7 +46,7 @@
    "state": "READY",
    "ticket": "B",
    "title": "Implement fixture",
-   "updated": 1798295319.4782727
+   "updated": 1798296053.3664422
   }
  ],
  "memory": []

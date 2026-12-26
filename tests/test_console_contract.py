@@ -19,6 +19,7 @@ import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # the test modules it borrows from
 from ledger_view import server  # noqa: E402
 import test_control_plane_api  # noqa: E402
 
@@ -46,27 +47,30 @@ def fetch(home, repo, paths):
 
 
 def layout(value, path='$'):
-    """Every field path in a response, with arrays merged: the part of its shape that is stable."""
-    if isinstance(value, dict):
-        out = {path}
-        for key, item in value.items():
-            # Maps keyed by data (ticket ids, lens names, file names) are one wildcard key.
-            out |= layout(item, path + '.' + ('*' if key_is_data(path, key) else key))
+    """Every field path in a response with the JSON types seen there, arrays merged across items.
+
+    Maps keyed by data (ticket ids, lens names, log file names) become one `*` key, and
+    free-form payloads are not entered: their contents are whatever was recorded."""
+    kind = 'null' if value is None else {dict: 'object', list: 'array', str: 'string', bool: 'boolean',
+                                         int: 'number', float: 'number'}[type(value)]
+    out = {(path, kind)}
+    if path in OPAQUE:
         return out
-    if isinstance(value, list):
-        out = {path + '[]'}
+    if isinstance(value, dict):
+        for key, item in value.items():
+            out |= layout(item, path + '.' + ('*' if path in DATA_KEYED else key))
+    elif isinstance(value, list):
         for item in value:
             out |= layout(item, path + '[]')
-        return out
-    return {path}
+    return out
 
 
-DATA_KEYED = ('.lenses', '.tails', '.facets.type', '.facets.actor', '.facets.ticket', '.wip', '.verdicts', '.details',
-              '.commands', '.files', '.spec', '.record', '.goal')
-
-
-def key_is_data(path, key):
-    return path.endswith(DATA_KEYED)
+# Objects whose keys are data, by exact path.
+DATA_KEYED = {'$.commands', '$.proposals[].commands', '$.wip', '$.nodes[].verdicts', '$.runs[].files', '$.logs.tails',
+              '$.review.lenses', '$.facets.actor', '$.facets.ticket', '$.facets.type', '$.controller[].last_event.states'}
+# Free-form payloads, typed as `unknown` or `Record<string, unknown>` in lib/types.ts.
+OPAQUE = {'$.details', '$.events[].details', '$.ticket.spec', '$.proposals[].ticket', '$.proposals[].derived_from',
+          '$.proposals[].derived[].record', '$.review.lenses.*.findings', '$.review.lenses.*.acceptance_tests'}
 
 
 def normalise(value, roots):
@@ -109,7 +113,7 @@ class ConsoleContract(unittest.TestCase):
         committed = json.loads(path.read_text(encoding='utf-8'))
         fresh, kept = layout(value), layout(committed)
         self.assertEqual((sorted(fresh - kept), sorted(kept - fresh)), ([], []),
-                         f'{name}: the API layout differs from {path.name} (new fields, then missing ones). '
+                         f'{name}: the API layout differs from {path.name} (new field types, then missing ones). '
                          'Update lib/types.ts and lib/schemas.ts, then regenerate the fixtures (see this module).')
 
 
@@ -147,6 +151,14 @@ class GoalResponses(ConsoleContract):
                                 "'rounding failed',1)").lastrowid
             refs = [f'asset:{asset}', f'exploration:{tried}', 'ticket:X', 'asset:999']
             con.execute("UPDATE proposals SET derived_from=? WHERE id='G-B'", (json.dumps(refs),))
+            # INVALID proposals keep what the planner wrote: an incomplete ticket, or not an object at all.
+            columns = [r[1] for r in con.execute('PRAGMA table_info(proposals)')]
+            row = dict(zip(columns, con.execute("SELECT * FROM proposals WHERE id='G-B'").fetchone()))
+            for pid, ticket, derived in (('G-X1', {'title': 'half a ticket', 'acceptance': 'not a list'}, [1, None]),
+                                         ('G-X2', 'garbled planner text', [])):
+                con.execute(f"INSERT INTO proposals({','.join(columns)}) VALUES({','.join('?' * len(columns))})",
+                            [{**row, 'id': pid, 'state': 'INVALID', 'ticket_json': json.dumps(ticket),
+                              'derived_from': json.dumps(derived), 'reason': 'invalid ticket'}[c] for c in columns])
         con.close()
         responses = fetch(self.home_dir, self.repo, {
             'goal': 'goal?id=G', 'goal-graph': 'graph', 'goal-agents': 'agents', 'goal-queue': 'queue'})
@@ -154,6 +166,14 @@ class GoalResponses(ConsoleContract):
         for name, value in responses.items():
             with self.subTest(name):
                 self.check(name, normalise(value, roots))
+
+
+class RunSummaries(unittest.TestCase):
+    def test_a_result_file_with_odd_values_reports_only_text(self):
+        from api.runs import _result_summary
+        self.assertEqual(_result_summary('review', {'verdict': 3, 'findings': 5}), (None, 'no verdict'))
+        self.assertEqual(_result_summary('risk', {'level': ['high']}), (None, 'risk None'))
+        self.assertEqual(_result_summary('review', {'verdict': 'PASS', 'findings': []}), ('PASS', 'PASS'))
 
 
 if __name__ == '__main__':

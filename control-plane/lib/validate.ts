@@ -62,6 +62,19 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+/**
+ * Keep a value only if it passes; otherwise leave it out. For data the factory stores as written
+ * by an agent (an INVALID planner proposal), where one bad field must not hide the rest.
+ */
+export const lenient = <T>(check: Check<T>): Check<T | undefined> => (v, p) => {
+  try {
+    return check(v, p);
+  } catch (error) {
+    if (error instanceof Mismatch) return undefined;
+    throw error;
+  }
+};
+
 /** An object with string keys whose values all pass `value`. */
 export const record = <T>(value: Check<T>): Check<Record<string, T>> => (v, p) => {
   if (!isObject(v)) fail(p, 'an object', v);
@@ -80,6 +93,7 @@ export const obj = <T extends object>(shape: Shape<T>): Check<T> => (v, p) => {
   for (const [key, check] of Object.entries(shape) as [string, Check<unknown>][]) {
     const value = check(v[key], `${p}.${key}`);
     if (value !== undefined) out[key] = value;
+    else delete out[key];
   }
   return out as T;
 };

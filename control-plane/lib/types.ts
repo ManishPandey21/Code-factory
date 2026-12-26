@@ -41,10 +41,15 @@ export interface Proposal {
   goal_id: string;
   run: number;
   state: ProposalState;
-  ticket: (TicketSpec & { goal?: string; supersedes?: string[] }) | null;
+  /**
+   * The proposed ticket. An INVALID proposal keeps what the planner wrote, which may lack fields
+   * or not be an object at all: the console keeps only the fields that have the right type, and
+   * shows null when nothing usable is left.
+   */
+  ticket: Partial<TicketSpec & { goal: string; supersedes: string[] }> | null;
   rationale: string;
-  /** Record references: `asset:<n>`, `exploration:<n>` or `ticket:<id>`. */
-  derived_from: string[];
+  /** Record references as the planner wrote them: `asset:<n>`, `exploration:<n>`, `ticket:<id>`, or anything else. */
+  derived_from: unknown[];
   reason: string | null;
   decided_by: string | null;
   note: string | null;

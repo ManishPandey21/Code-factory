@@ -2,7 +2,7 @@
  "events": [
   {
    "actor": "controller",
-   "at": 1798295350.1587305,
+   "at": 1798296085.3752594,
    "details": {
     "action": "exploration",
     "id": 5,
@@ -18,7 +18,7 @@
   },
   {
    "actor": "reviewers:spec,standards",
-   "at": 1798295350.1578856,
+   "at": 1798296085.3742266,
    "details": {
     "checks_json": "<1 KB: expand the event to load>",
     "error": "Review verdict: CHANGES_REQUIRED",
@@ -34,22 +34,22 @@
   },
   {
    "actor": "builder",
-   "at": 1798295338.8337052,
+   "at": 1798296072.7658806,
    "details": {
     "handoff_json": null,
-    "head_sha": "766406810c982ef1dd426e00d2b26655d8e7ad05"
+    "head_sha": "ab1af8998a6cd121fb7fd32412ab707dbe84c6a6"
    },
    "previous": "RUNNING",
    "sequence": 27,
    "state": "REVIEWING",
-   "summary": "candidate 766406810c submitted",
+   "summary": "candidate ab1af8998a submitted",
    "ticket": "C",
    "title": "LINT REPAIR ALWAYS",
    "type": "candidate"
   },
   {
    "actor": "controller",
-   "at": 1798295338.2876894,
+   "at": 1798296072.1742048,
    "details": {
     "action": "context_budget",
     "budget": 24000,
@@ -68,55 +68,55 @@
   },
   {
    "actor": "controller",
-   "at": 1798295338.2676058,
+   "at": 1798296072.1518288,
    "details": {
     "attempts": 2,
-    "base_sha": "c331ba90723ceeb765e842ab2689fab448f5cd46",
-    "branch": "infra-factory/C-1798295338266825429",
+    "base_sha": "9bd7561d3babb9dc4aa2aa6de98d5ba4693150ec",
+    "branch": "infra-factory/C-1798296072151013333",
     "checks_json": null,
-    "config_hash": "92af6f33bc3d3a1c01c79a9d82062408a08e42cd772cd2c3403f9ec5c8b72624",
+    "config_hash": "88182589d743dfe5166dfe900fb705e957af8a895a458224cda0afb8db9ae121",
     "error": null,
     "handoff_json": null,
     "head_sha": null,
     "owner_host": "vm",
-    "owner_pid": 27079,
+    "owner_pid": 10635,
     "pr_url": null,
     "review_json": null,
-    "worktree": "<TMP>/repo.factory-worktrees/C-1798295338266825429"
+    "worktree": "<TMP>/repo.factory-worktrees/C-1798296072151013333"
    },
    "previous": "RUNNING",
    "sequence": 25,
    "state": "RUNNING",
-   "summary": "attempt 2 in infra-factory/C-1798295338266825429",
+   "summary": "attempt 2 in infra-factory/C-1798296072151013333",
    "ticket": "C",
    "title": "LINT REPAIR ALWAYS",
    "type": "dispatch"
   },
   {
    "actor": "controller",
-   "at": 1798295338.2673757,
+   "at": 1798296072.1516373,
    "details": {
     "action": "repair",
     "categories": [
      "imports"
     ],
-    "head": "7d48653ec97e50590ddd50379237cf0f1f80425f",
+    "head": "6aa4a42e37bbac404313619648980f8603a69632",
     "mode": "auto",
-    "receipt": "<TMP>/repo/.git/infra-factory/logs/repair-1798295337653272245.json",
-    "sha256": "6205c79bebce9c935a126b6e4e2a7b97948827054cffdbfca1bd35baf42eb8bd",
+    "receipt": "<TMP>/repo/.git/infra-factory/logs/repair-1798296071533463655.json",
+    "sha256": "3b98badc4bfbeeb28d3211fdff7aadb88c2d9cbb52f458d0833f59ae17d4d285",
     "source": "review"
    },
    "previous": "BLOCKED",
    "sequence": 24,
    "state": "RUNNING",
-   "summary": "repair requested for 7d48653ec9",
+   "summary": "repair requested for 6aa4a42e37",
    "ticket": "C",
    "title": "LINT REPAIR ALWAYS",
    "type": "repair"
   },
   {
    "actor": "controller",
-   "at": 1798295334.1461916,
+   "at": 1798296067.704219,
    "details": {
     "action": "exploration",
     "id": 4,
@@ -132,7 +132,7 @@
   },
   {
    "actor": "reviewers:spec,standards",
-   "at": 1798295334.1450691,
+   "at": 1798296067.7029955,
    "details": {
     "checks_json": "<1 KB: expand the event to load>",
     "error": "Review verdict: CHANGES_REQUIRED",
@@ -148,22 +148,22 @@
   },
   {
    "actor": "builder",
-   "at": 1798295322.1714065,
+   "at": 1798296056.0158753,
    "details": {
     "handoff_json": null,
-    "head_sha": "7d48653ec97e50590ddd50379237cf0f1f80425f"
+    "head_sha": "6aa4a42e37bbac404313619648980f8603a69632"
    },
    "previous": "RUNNING",
    "sequence": 21,
    "state": "REVIEWING",
-   "summary": "candidate 7d48653ec9 submitted",
+   "summary": "candidate 6aa4a42e37 submitted",
    "ticket": "C",
    "title": "LINT REPAIR ALWAYS",
    "type": "candidate"
   },
   {
    "actor": "controller",
-   "at": 1798295321.607616,
+   "at": 1798296055.4589362,
    "details": {
     "action": "context_budget",
     "budget": 24000,
@@ -182,33 +182,33 @@
   },
   {
    "actor": "controller",
-   "at": 1798295321.5929673,
+   "at": 1798296055.4428036,
    "details": {
     "attempts": 1,
-    "base_sha": "c331ba90723ceeb765e842ab2689fab448f5cd46",
-    "branch": "infra-factory/C-1798295321592445011",
+    "base_sha": "9bd7561d3babb9dc4aa2aa6de98d5ba4693150ec",
+    "branch": "infra-factory/C-1798296055442247770",
     "checks_json": null,
-    "config_hash": "92af6f33bc3d3a1c01c79a9d82062408a08e42cd772cd2c3403f9ec5c8b72624",
+    "config_hash": "88182589d743dfe5166dfe900fb705e957af8a895a458224cda0afb8db9ae121",
     "error": null,
     "handoff_json": null,
     "head_sha": null,
     "owner_host": "vm",
-    "owner_pid": 19904,
+    "owner_pid": 3460,
     "pr_url": null,
     "review_json": null,
-    "worktree": "<TMP>/repo.factory-worktrees/C-1798295321592445011"
+    "worktree": "<TMP>/repo.factory-worktrees/C-1798296055442247770"
    },
    "previous": "PENDING",
    "sequence": 19,
    "state": "RUNNING",
-   "summary": "attempt 1 in infra-factory/C-1798295321592445011",
+   "summary": "attempt 1 in infra-factory/C-1798296055442247770",
    "ticket": "C",
    "title": "LINT REPAIR ALWAYS",
    "type": "dispatch"
   },
   {
    "actor": "controller",
-   "at": 1798295319.4802642,
+   "at": 1798296053.368413,
    "details": {
     "action": "exploration",
     "id": 3,
@@ -224,7 +224,7 @@
   },
   {
    "actor": "policy",
-   "at": 1798295319.478861,
+   "at": 1798296053.3670464,
    "details": {
     "error": null,
     "review_json": "<54 KB: expand the event to load>"
@@ -232,14 +232,14 @@
    "previous": "AWAITING_HUMAN",
    "sequence": 17,
    "state": "READY",
-   "summary": "approved 995a03eb30: Risk medium within policy maximum medium. Policy intent: Routine medium changes",
+   "summary": "approved 1092e6c125: Risk medium within policy maximum medium. Policy intent: Routine medium changes",
    "ticket": "B",
    "title": "Implement fixture",
    "type": "approve"
   },
   {
    "actor": "controller",
-   "at": 1798295316.321007,
+   "at": 1798296050.5354824,
    "details": {
     "action": "assets",
     "count": 1
@@ -254,7 +254,7 @@
   },
   {
    "actor": "controller",
-   "at": 1798295316.1553335,
+   "at": 1798296050.391722,
    "details": {
     "action": "exploration",
     "id": 2,
@@ -270,7 +270,7 @@
   },
   {
    "actor": "reviewers:security,spec,standards",
-   "at": 1798295316.154179,
+   "at": 1798296050.3905094,
    "details": {
     "checks_json": "<1 KB: expand the event to load>",
     "error": null,
@@ -286,7 +286,7 @@
   },
   {
    "actor": "controller",
-   "at": 1798295310.6456065,
+   "at": 1798296045.3620112,
    "details": {
     "action": "assets",
     "count": 1
@@ -301,7 +301,7 @@
   },
   {
    "actor": "controller",
-   "at": 1798295310.4955866,
+   "at": 1798296045.2226872,
    "details": {
     "action": "exploration",
     "id": 1,
@@ -317,7 +317,7 @@
   },
   {
    "actor": "reviewers:spec,standards",
-   "at": 1798295310.4943619,
+   "at": 1798296045.2215803,
    "details": {
     "checks_json": "<1 KB: expand the event to load>",
     "error": null,
@@ -333,37 +333,37 @@
   },
   {
    "actor": "builder",
-   "at": 1798295287.4929616,
+   "at": 1798296022.2221737,
    "details": {
     "handoff_json": null,
-    "head_sha": "995a03eb30d7ebfd49942c6689f9b15dfdf9c917"
+    "head_sha": "1092e6c12573abc27534180fa2925313cc9f0108"
    },
    "previous": "RUNNING",
    "sequence": 10,
    "state": "REVIEWING",
-   "summary": "candidate 995a03eb30 submitted",
+   "summary": "candidate 1092e6c125 submitted",
    "ticket": "B",
    "title": "Implement fixture",
    "type": "candidate"
   },
   {
    "actor": "builder",
-   "at": 1798295287.3556366,
+   "at": 1798296022.0837898,
    "details": {
     "handoff_json": null,
-    "head_sha": "cb506e0f89f415b2bab028488a53ad3e2ee54923"
+    "head_sha": "965c0da9959067f719f45e128d7890867caea1e1"
    },
    "previous": "RUNNING",
    "sequence": 9,
    "state": "REVIEWING",
-   "summary": "candidate cb506e0f89 submitted",
+   "summary": "candidate 965c0da995 submitted",
    "ticket": "A",
    "title": "Implement fixture",
    "type": "candidate"
   },
   {
    "actor": "controller",
-   "at": 1798295286.81246,
+   "at": 1798296021.5518267,
    "details": {
     "action": "context_budget",
     "budget": 24000,
@@ -382,33 +382,7 @@
   },
   {
    "actor": "controller",
-   "at": 1798295286.798348,
-   "details": {
-    "attempts": 1,
-    "base_sha": "c331ba90723ceeb765e842ab2689fab448f5cd46",
-    "branch": "infra-factory/B-1798295286797762884",
-    "checks_json": null,
-    "config_hash": "92af6f33bc3d3a1c01c79a9d82062408a08e42cd772cd2c3403f9ec5c8b72624",
-    "error": null,
-    "handoff_json": null,
-    "head_sha": null,
-    "owner_host": "vm",
-    "owner_pid": 3361,
-    "pr_url": null,
-    "review_json": null,
-    "worktree": "<TMP>/repo.factory-worktrees/B-1798295286797762884"
-   },
-   "previous": "PENDING",
-   "sequence": 7,
-   "state": "RUNNING",
-   "summary": "attempt 1 in infra-factory/B-1798295286797762884",
-   "ticket": "B",
-   "title": "Implement fixture",
-   "type": "dispatch"
-  },
-  {
-   "actor": "controller",
-   "at": 1798295286.7725942,
+   "at": 1798296021.5420918,
    "details": {
     "action": "context_budget",
     "budget": 24000,
@@ -418,7 +392,7 @@
     "unpinned_tokens": 0
    },
    "previous": "RUNNING",
-   "sequence": 6,
+   "sequence": 7,
    "state": "RUNNING",
    "summary": "RUNNING → RUNNING",
    "ticket": "A",
@@ -427,33 +401,59 @@
   },
   {
    "actor": "controller",
-   "at": 1798295286.7550938,
+   "at": 1798296021.530498,
    "details": {
     "attempts": 1,
-    "base_sha": "c331ba90723ceeb765e842ab2689fab448f5cd46",
-    "branch": "infra-factory/A-1798295286754527132",
+    "base_sha": "9bd7561d3babb9dc4aa2aa6de98d5ba4693150ec",
+    "branch": "infra-factory/B-1798296021529913281",
     "checks_json": null,
-    "config_hash": "92af6f33bc3d3a1c01c79a9d82062408a08e42cd772cd2c3403f9ec5c8b72624",
+    "config_hash": "88182589d743dfe5166dfe900fb705e957af8a895a458224cda0afb8db9ae121",
     "error": null,
     "handoff_json": null,
     "head_sha": null,
     "owner_host": "vm",
-    "owner_pid": 3361,
+    "owner_pid": 19293,
     "pr_url": null,
     "review_json": null,
-    "worktree": "<TMP>/repo.factory-worktrees/A-1798295286754527132"
+    "worktree": "<TMP>/repo.factory-worktrees/B-1798296021529913281"
+   },
+   "previous": "PENDING",
+   "sequence": 6,
+   "state": "RUNNING",
+   "summary": "attempt 1 in infra-factory/B-1798296021529913281",
+   "ticket": "B",
+   "title": "Implement fixture",
+   "type": "dispatch"
+  },
+  {
+   "actor": "controller",
+   "at": 1798296021.5257702,
+   "details": {
+    "attempts": 1,
+    "base_sha": "9bd7561d3babb9dc4aa2aa6de98d5ba4693150ec",
+    "branch": "infra-factory/A-1798296021525111683",
+    "checks_json": null,
+    "config_hash": "88182589d743dfe5166dfe900fb705e957af8a895a458224cda0afb8db9ae121",
+    "error": null,
+    "handoff_json": null,
+    "head_sha": null,
+    "owner_host": "vm",
+    "owner_pid": 19293,
+    "pr_url": null,
+    "review_json": null,
+    "worktree": "<TMP>/repo.factory-worktrees/A-1798296021525111683"
    },
    "previous": "PENDING",
    "sequence": 5,
    "state": "RUNNING",
-   "summary": "attempt 1 in infra-factory/A-1798295286754527132",
+   "summary": "attempt 1 in infra-factory/A-1798296021525111683",
    "ticket": "A",
    "title": "Implement fixture",
    "type": "dispatch"
   },
   {
    "actor": "coordinator",
-   "at": 1798295284.984831,
+   "at": 1798296019.6905172,
    "details": {
     "action": "add",
     "inherited_attempts": 0,
@@ -469,7 +469,7 @@
   },
   {
    "actor": "coordinator",
-   "at": 1798295284.8606138,
+   "at": 1798296019.5726905,
    "details": {
     "action": "add",
     "inherited_attempts": 0,
@@ -485,7 +485,7 @@
   },
   {
    "actor": "coordinator",
-   "at": 1798295284.7404013,
+   "at": 1798296019.439051,
    "details": {
     "action": "add",
     "inherited_attempts": 0,
@@ -501,7 +501,7 @@
   },
   {
    "actor": "coordinator",
-   "at": 1798295284.6239595,
+   "at": 1798296019.3194861,
    "details": {
     "action": "add",
     "inherited_attempts": 0,
@@ -575,7 +575,7 @@
     "ok": true
    }
   ],
-  "digest": "88320152f345dec1144771a381d34435eb60f03704a12b88a433bd45f62efec8",
+  "digest": "d9be75080bab5adf66646b3b31212c2b8ab69256499a04ec1bcead5d40a87323",
   "digest_through": 29,
   "events": 29,
   "high_water": 29,

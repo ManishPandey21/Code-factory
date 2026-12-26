@@ -50,7 +50,7 @@
    "state": "PENDING",
    "title": "G chain step A HANDOFF",
    "unmet": [],
-   "updated": 1798295283.1478238,
+   "updated": 1798296017.8517904,
    "verdicts": {}
   },
   {
@@ -79,7 +79,7 @@
    "state": "PENDING",
    "title": "Implement fixture",
    "unmet": [],
-   "updated": 1798295280.9403932,
+   "updated": 1798296015.4339287,
    "verdicts": {}
   }
  ],
@@ -90,7 +90,7 @@
  ],
  "proposals": [
   {
-   "created": 1798295283.0407116,
+   "created": 1798296017.7139688,
    "depends_on": [
     "G-A"
    ],

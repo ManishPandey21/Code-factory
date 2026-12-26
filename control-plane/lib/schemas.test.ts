@@ -42,7 +42,27 @@ describe('API response checks', () => {
 
   it.each(Object.entries(CHECKS))('accepts the real %s response', (name, [endpoint, check]) => {
     const data = fixture(name);
-    expect(validate(endpoint, check, data)).toEqual(data);
+    const checked = validate(endpoint, check, data);
+    if (name !== 'goal') expect(checked).toEqual(data);   // the goal's INVALID proposals are cleaned: see below
+  });
+
+  it('keeps only the usable fields of an INVALID proposal', () => {
+    const goal = validate('goal', schema.goalDetail, fixture('goal'));
+    const byId = Object.fromEntries(goal.proposals.map((p) => [p.id, p]));
+    // What the planner wrote stays readable; a field of the wrong type is left out rather than failing the goal.
+    expect(byId['G-X1'].ticket).toEqual({ title: 'half a ticket' });
+    expect(byId['G-X1'].derived_from).toEqual([1, null]);
+    expect(byId['G-X2'].ticket).toBeNull();
+    expect(byId['G-B'].ticket).toEqual((fixture('goal') as { proposals: { id: string; ticket: unknown }[] })
+      .proposals.find((p) => p.id === 'G-B')!.ticket);
+  });
+
+  it('keeps a failed review whose acceptance tests are malformed', () => {
+    const ticket = fixture('ticket-blocked') as { review: { lenses: Record<string, { acceptance_tests: unknown }> } };
+    const lens = Object.keys(ticket.review.lenses)[0];
+    ticket.review.lenses[lens].acceptance_tests = [{ acceptance: 'first', tests: 'none' }];
+    const checked = validate('ticket', schema.ticketDetail, ticket);
+    expect(checked.review.lenses[lens].acceptance_tests).toBeUndefined();
   });
 
   it('names the endpoint and the field that does not fit', () => {

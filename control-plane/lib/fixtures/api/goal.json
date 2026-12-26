@@ -77,8 +77,8 @@
  "proposals": [
   {
    "commands": {},
-   "created": 1798295283.0407116,
-   "decided": 1798295283.1481879,
+   "created": 1798296017.7139688,
+   "decided": 1798296017.8521068,
    "decided_by": "human:ann",
    "derived": [],
    "derived_from": [],
@@ -153,7 +153,7 @@
      "{note}"
     ]
    },
-   "created": 1798295283.0407116,
+   "created": 1798296017.7139688,
    "decided": null,
    "decided_by": null,
    "derived": [
@@ -256,6 +256,61 @@
     },
     "title": "G chain step B HANDOFF"
    }
+  },
+  {
+   "commands": {},
+   "created": 1798296017.7139688,
+   "decided": null,
+   "decided_by": null,
+   "derived": [
+    {
+     "found": false,
+     "id": "1",
+     "kind": null,
+     "record": null,
+     "ref": "1"
+    },
+    {
+     "found": false,
+     "id": "null",
+     "kind": null,
+     "record": null,
+     "ref": "null"
+    }
+   ],
+   "derived_from": [
+    1,
+    null
+   ],
+   "goal_id": "G",
+   "id": "G-X1",
+   "note": null,
+   "rationale": "fixture plan",
+   "reason": "invalid ticket",
+   "run": 1,
+   "state": "INVALID",
+   "supersedes": [],
+   "ticket": {
+    "acceptance": "not a list",
+    "title": "half a ticket"
+   }
+  },
+  {
+   "commands": {},
+   "created": 1798296017.7139688,
+   "decided": null,
+   "decided_by": null,
+   "derived": [],
+   "derived_from": [],
+   "goal_id": "G",
+   "id": "G-X2",
+   "note": null,
+   "rationale": "fixture plan",
+   "reason": "invalid ticket",
+   "run": 1,
+   "state": "INVALID",
+   "supersedes": [],
+   "ticket": "garbled planner text"
   }
  ],
  "state": "OPEN",

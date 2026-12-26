@@ -1,6 +1,6 @@
 'use client';
 
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { notifyManager, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useSyncExternalStore } from 'react';
 import type { AuditFilters, FloorWindow, RunLog } from './types';
 import * as schema from './schemas';
@@ -109,9 +109,11 @@ export function useRunLog(directory: string, prefix: string, kind: RunLog['kind'
 /** The first query whose last response had the wrong shape, or null; the status bar shows it. */
 export function useApiShapeError(): ApiShapeError | null {
   const cache = useQueryClient().getQueryCache();
-  const subscribe = useCallback((notify: () => void) => cache.subscribe(notify), [cache]);
+  const subscribe = useCallback((notify: () => void) => cache.subscribe(notifyManager.batchCalls(notify)), [cache]);
   const current = useCallback(() => {
-    const error = cache.getAll().map((q) => q.state.error).find((e) => e instanceof ApiShapeError);
+    // Only queries a screen still shows: a page left behind keeps its error in the cache.
+    const error = cache.getAll().filter((q) => q.getObserversCount() > 0).map((q) => q.state.error)
+      .find((e) => e instanceof ApiShapeError);
     return (error as ApiShapeError | undefined) ?? null;
   }, [cache]);
   return useSyncExternalStore(subscribe, current, () => null);

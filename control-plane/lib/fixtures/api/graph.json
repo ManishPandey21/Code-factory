@@ -21,7 +21,7 @@
    "depends_on": [],
    "error": null,
    "goal": null,
-   "head": "cb506e0f89f415b2bab028488a53ad3e2ee54923",
+   "head": "965c0da9959067f719f45e128d7890867caea1e1",
    "held": false,
    "hold_reason": null,
    "holder": {
@@ -39,7 +39,7 @@
    "state": "AWAITING_HUMAN",
    "title": "Implement fixture",
    "unmet": [],
-   "updated": 1798295316.1534722,
+   "updated": 1798296050.3900113,
    "verdicts": {
     "security": "PASS",
     "spec": "PASS",
@@ -56,7 +56,7 @@
    "depends_on": [],
    "error": null,
    "goal": null,
-   "head": "995a03eb30d7ebfd49942c6689f9b15dfdf9c917",
+   "head": "1092e6c12573abc27534180fa2925313cc9f0108",
    "held": false,
    "hold_reason": null,
    "holder": {
@@ -74,7 +74,7 @@
    "state": "READY",
    "title": "Implement fixture",
    "unmet": [],
-   "updated": 1798295319.4782727,
+   "updated": 1798296053.3664422,
    "verdicts": {
     "spec": "PASS",
     "standards": "PASS"
@@ -90,7 +90,7 @@
    "depends_on": [],
    "error": "Review verdict: CHANGES_REQUIRED",
    "goal": null,
-   "head": "766406810c982ef1dd426e00d2b26655d8e7ad05",
+   "head": "ab1af8998a6cd121fb7fd32412ab707dbe84c6a6",
    "held": false,
    "hold_reason": null,
    "holder": {
@@ -108,7 +108,7 @@
    "state": "BLOCKED",
    "title": "LINT REPAIR ALWAYS",
    "unmet": [],
-   "updated": 1798295350.1573486,
+   "updated": 1798296085.3736072,
    "verdicts": {
     "spec": "CHANGES_REQUIRED",
     "standards": "CHANGES_REQUIRED"
@@ -144,7 +144,7 @@
    "unmet": [
     "B"
    ],
-   "updated": 1798295284.984603,
+   "updated": 1798296019.690398,
    "verdicts": {}
   }
  ],

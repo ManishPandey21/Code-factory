@@ -27,7 +27,7 @@ export function StatusBar({ title }: { title: string }) {
       <div className="ml-auto flex items-center gap-5" role="status" aria-live="polite">
         {shape ? (
           <span title={shape.message}>
-            <Pulse tone="fail" label={`Unexpected API response · ${shape.endpoint} · showing last good data`} />
+            <Pulse tone="fail" label={`Unexpected API response · ${shape.endpoint}`} />
           </span>
         ) : offline ? (
           <Pulse tone="fail" label="Factory API unreachable · showing last data" />

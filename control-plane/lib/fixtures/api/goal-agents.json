@@ -45,13 +45,15 @@
    "provider": "python",
    "runs": [
     {
-     "at": 1798295282.2892094,
+     "at": 1798296016.8992317,
      "error": null,
      "goal": "G",
      "outcome": "ran",
      "proposals": [
       "G-A",
-      "G-B"
+      "G-B",
+      "G-X1",
+      "G-X2"
      ],
      "run": 1
     }

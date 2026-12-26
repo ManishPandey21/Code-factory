@@ -181,9 +181,9 @@ function ProposalSections({ proposal }: { proposal: Proposal }) {
           <>
             <p className="text-[13px] font-medium text-ink">{t.title}</p>
             <p className="mt-1 text-[13px] leading-relaxed text-ink/90">{t.description}</p>
-            {t.acceptance?.length > 0 && (
+            {(t.acceptance ?? []).length > 0 && (
               <ol className="mt-3 space-y-1.5">
-                {t.acceptance.map((a, i) => (
+                {(t.acceptance ?? []).map((a, i) => (
                   <li key={i} className="flex gap-2 text-[13px] text-muted"><span className="font-mono text-[11px] text-faint">AC{i + 1}</span> {a}</li>
                 ))}
               </ol>
@@ -276,7 +276,8 @@ export function GoalGateDetail({ item, action, setAction }: { item: GateItem; ac
   }, [action, kind, setAction]);
 
   if (isLoading) return <Empty icon={Loader2} title="Loading goal" body="Reading the goal, its proposals and its records." />;
-  if (error || !goal) return <Empty icon={Inbox} title="Could not load goal" body={String(error ?? 'Unknown error')} />;
+  // A failed poll keeps the last good goal on screen; the status bar says why.
+  if (!goal) return <Empty icon={Inbox} title="Could not load goal" body={String(error ?? 'Unknown error')} />;
   const proposal = kind === 'proposal' ? goal.proposals.find((p) => p.id === ident) ?? null : null;
   if (kind === 'proposal' && !proposal) return <Empty icon={Inbox} title="Proposal not found" body={`Goal ${goal.id} has no proposal ${ident}.`} />;
   const commands: Partial<Record<Decision, DecisionCommand>> = proposal ? proposal.commands : goal.commands;

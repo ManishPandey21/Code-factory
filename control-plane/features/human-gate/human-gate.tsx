@@ -34,7 +34,8 @@ function GateDetail({ item, action, setAction }: { item: GateItem; action: GateA
   const onAction = setAction;
   const { data: detail, isLoading, error } = useTicket(item.ticket);
   if (isLoading) return <Empty icon={Loader2} title="Loading evidence" body="Reading the ledger, diff and logs for this candidate." />;
-  if (error || !detail) return <Empty icon={Inbox} title="Could not load ticket" body={String(error ?? 'Unknown error')} />;
+  // A failed poll keeps the last good detail on screen; the status bar says why.
+  if (!detail) return <Empty icon={Inbox} title="Could not load ticket" body={String(error ?? 'Unknown error')} />;
   const c = detail.commands;
   return (
     <div className="flex h-full min-h-0 flex-col">
