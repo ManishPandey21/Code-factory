@@ -426,3 +426,14 @@ export interface Invocation {
 export interface RunsResponse { runs: AgentRun[]; invocations: Invocation[]; not_instrumented: string[]; timing_source: string }
 
 export interface RunLog { directory: string; prefix: string; kind: 'log' | 'prompt' | 'result'; bytes: number; truncated: boolean; modified: number; text: string }
+
+/** A model login saved from Settings. The API never returns the key or token itself. */
+export interface LoginKind { kind: 'oauth_token' | 'api_key'; variable: string; label: string }
+export interface ProviderLogin {
+  provider: 'claude' | 'codex';
+  kinds: LoginKind[];
+  saved: { kind: LoginKind['kind']; variable: string; saved_at: string | null } | null;
+  /** Login variables already set where the factory API runs, by name only. */
+  environment: string[];
+}
+export interface CredentialsResponse { file: string; problem: string | null; providers: ProviderLogin[] }

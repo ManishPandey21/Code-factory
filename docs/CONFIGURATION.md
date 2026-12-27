@@ -32,7 +32,10 @@ that profile.
 | `CLAUDE_CODE_OAUTH_TOKEN` | `agent_bridge.py` (Claude) | Subscription login from `claude setup-token`. On macOS the normal claude.ai login lives in the Keychain and does not reach a fresh profile, so set this. | unset |
 | `CLAUDE_CONFIG_DIR` | `agent_bridge.py` (Claude) | Where to find the Claude login file to copy. | `~/.claude` |
 | `OPENAI_API_KEY` | `agent_bridge.py` (Codex) | API-key login for Codex. | unset |
-| `CODEX_API_KEY` | `agent_bridge.py` (Codex) | Alternative Codex API key. | unset |
+| `CODEX_API_KEY` | `agent_bridge.py` (Codex) | Codex API key; the name `codex exec` reads, and what an OpenAI key saved in Settings becomes. | unset |
+| `CODE_FACTORY_CREDENTIALS` | `credentials.py` | Where model logins saved in the dashboard's Settings live. A saved login is put into a run's environment only when none of the variables above is set ([CONTROL_PLANE.md](CONTROL_PLANE.md#model-logins-settings)). | `~/.config/code-factory/credentials.json` (`$XDG_CONFIG_HOME`; `%APPDATA%\code-factory\` on Windows) |
+| `XDG_CONFIG_HOME` | `credentials.py` | Base folder for the saved-login file on Linux and macOS. | `~/.config` |
+| `APPDATA` | `credentials.py` | Base folder for the saved-login file on Windows. | set by Windows |
 | `CODEX_HOME` | `agent_bridge.py` (Codex) | Where to find the Codex login file to copy. | `~/.codex` |
 | `FACTORY_LOCAL_API_KEY` | `agent_bridge.py` (local) | API key for a local model server started with one (`vllm serve --api-key`). Passed to Codex and the `/v1/models` check, never written to evidence ([LOCAL_MODELS.md](LOCAL_MODELS.md)). | unset |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY` | `agent_bridge.py` | Proxy settings, forwarded so a reviewer behind a corporate proxy can reach its provider. | unset |

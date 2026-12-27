@@ -94,6 +94,8 @@ def toolchain_identity(c):
             # The bridge runs each CLI through its provider module (providers/); pin them with it.
             for module in sorted(code.glob('providers/*.py')):
                 pin(module)
+            if (code / 'credentials.py').is_file():   # decides which saved login, if any, the run gets
+                pin(code / 'credentials.py')
             names = []
             if '--memory-snapshot' in argv:
                 names += ['memory_mcp.py', 'project_memory.py', 'fence.py']   # the memory server it starts
