@@ -93,9 +93,13 @@ class Store(unittest.TestCase):
         self.assertEqual(target.read_text(), '{}')
         self.assertIn('symlink', credentials.status(self.env)['problem'])
 
-    def test_default_location_is_outside_any_repository(self):
-        with mock.patch.object(credentials.os, 'name', 'posix'):
-            self.assertEqual(credentials.path({'XDG_CONFIG_HOME': '/x'}), Path('/x/code-factory/credentials.json'))
+    def test_default_location_is_the_per_user_config_folder(self):
+        # Patching os.name would break pathlib on Windows, so each platform checks its own rule.
+        base = Path(self.tmp.name)
+        env = {'APPDATA': str(base / 'appdata'), 'XDG_CONFIG_HOME': str(base / 'xdg')}
+        expected = base / ('appdata' if os.name == 'nt' else 'xdg') / 'code-factory' / 'credentials.json'
+        self.assertEqual(credentials.path(env), expected)
+        self.assertEqual(credentials.path(dict(env, **self.env)), self.file)
 
 
 class Bridge(unittest.TestCase):
