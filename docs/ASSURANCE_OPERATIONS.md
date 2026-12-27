@@ -244,6 +244,9 @@ python factory.py dashboard --repo /path/to/project --port 8765
 Open `http://127.0.0.1:8765`. The dashboard shows tickets, candidate SHAs, attempts,
 recorded risk/approval, holds and an event stream. The attempt denominator is the current configured limit; `?` means configuration is unavailable. Search by ticket, state or title.
 It polls every two seconds and retains the latest 1,000 events in the browser.
+Links at the top switch to the console's other pages (Factory Floor, Assembly Line, Human Gate,
+Agents & Sandboxes, Ledger & Audit) at `http://127.0.0.1:3100`, so start the console
+([CONTROL_PLANE.md](CONTROL_PLANE.md)) for those links to load. Settings opens the dashboard's own `/settings` page.
 The API returns consistent read-only SQLite snapshots with monotonically ordered
 cursors and up to 500 events per page. Follow the returned cursor/has_more fields
 to avoid skipping events. Ticket inventory is returned in full; very large ledgers
