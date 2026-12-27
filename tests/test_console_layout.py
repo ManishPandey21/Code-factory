@@ -5,7 +5,7 @@ import re
 import unittest
 
 CONSOLE = Path(__file__).resolve().parents[1] / 'control-plane'
-FEATURES = ('agents', 'assembly-line', 'factory-floor', 'human-gate', 'ledger')
+FEATURES = ('agents', 'assembly-line', 'factory-floor', 'human-gate', 'ledger', 'settings')
 # from '…', import '…', import('…'), export … from '…', vi.mock('…')
 IMPORT = re.compile(r"""(?:\bfrom\s+|\bimport\s*\(?\s*|\bvi\.mock\(\s*)['"]([^'"]+)['"]""")
 

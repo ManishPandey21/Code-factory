@@ -1,7 +1,7 @@
 // One runtime check per factory API response, built from lib/validate.ts. Each check names every
 // field of its type in lib/types.ts, so the compiler fails if the two drift apart.
 import type {
-  AgentRoute, AgentRun, AgentsResponse, Approval, AuditEvent, AuditEventDetail, AuditResponse, CheckCounts, ContextBoundary,
+  AgentRoute, AgentRun, CredentialsResponse, LoginKind, ProviderLogin, AgentsResponse, Approval, AuditEvent, AuditEventDetail, AuditResponse, CheckCounts, ContextBoundary,
   DerivedRecord, FloorResponse, GateItem, GoalAsset, GoalDetail, GoalExploration, GraphEdge, GraphGoal, GraphNode,
   GraphResponse, Holder, Invocation, JournalEvent, LedgerEvent, Lens, LensCheck, PlannerRun, Proposal, ProposalNode,
   QueueResponse, RunLog, RunsResponse, Snapshot, TicketDetail, TicketSpec, TicketState, WorktreeStatus, WorktreesResponse,
@@ -255,3 +255,13 @@ export const runsResponse = obj<RunsResponse>({
 export const runLog = obj<RunLog>({
   directory: str(), prefix: str(), kind: str(), bytes: num(), truncated: bool(), modified: num(), text: str(),
 });
+
+const loginKind = obj<LoginKind>({ kind: str(), variable: str(), label: str() });
+
+const providerLogin = obj<ProviderLogin>({
+  provider: str(), kinds: arr(loginKind),
+  saved: nullable(obj<NonNullable<ProviderLogin['saved']>>({ kind: str(), variable: str(), saved_at: nullable(str()) })),
+  environment: strs,
+});
+
+export const credentialsResponse = obj<CredentialsResponse>({ file: str(), problem: nullable(str()), providers: arr(providerLogin) });

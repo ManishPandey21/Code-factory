@@ -1,4 +1,7 @@
-"""Read-only, bounded ledger snapshots and loopback status server."""
+"""Read-only, bounded ledger snapshots and loopback status server.
+
+The one write it takes is POST /api/credentials: saving or clearing a model login (credentials.py).
+It never changes the ledger, a ticket, a file in a repository or a ref."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -9,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from code_factory.ticket_controls import control
 from code_factory.repair import validate_policy as validate_repair_policy
-from code_factory import HOME
+from code_factory import HOME, credentials
 
 
 def configured_attempt_limit(repo):
@@ -86,16 +89,69 @@ def server(home, port=8765, *, repo=None):
             self.end_headers()
             self.wfile.write(payload)
 
-        def do_GET(self):
+        def loopback(self, write=False):
+            """Loopback Host, and no other site behind the request; a write also needs this site's own header.
+
+            The Host check stops DNS rebinding. A cross-site page cannot add X-Factory-Write or send a JSON
+            body without a CORS preflight, which this server never grants, so a write can only come from
+            this page or the console's server-side proxy (which sends no Origin)."""
             allowed = {f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}'}
-            if (self.headers.get('Host') not in allowed or
-                    (self.headers.get('Origin') and self.headers['Origin'] not in {'http://' + x for x in allowed}) or
-                    self.headers.get('Sec-Fetch-Site') == 'cross-site'):
+            ok = (self.headers.get('Host') in allowed and
+                  (not self.headers.get('Origin') or self.headers['Origin'] in {'http://' + x for x in allowed}) and
+                  self.headers.get('Sec-Fetch-Site') != 'cross-site')
+            if ok and write:
+                ok = (self.headers.get('Sec-Fetch-Site') in (None, 'same-origin') and
+                      self.headers.get('X-Factory-Write') == '1' and
+                      (self.headers.get('Content-Type') or '').split(';')[0].strip() == 'application/json')
+            if not ok:
                 self.send(403, b'{"error":"loopback same-origin access required"}')
+            return ok
+
+        def do_POST(self):
+            if not self.loopback(write=True):
+                return
+            if urlsplit(self.path).path != '/api/credentials':
+                self.send(404, b'{"error":"Not found"}')
+                return
+            try:
+                length = int(self.headers.get('Content-Length') or 0)
+            except ValueError:
+                length = -1
+            if not 0 < length <= 16384:
+                self.send(400, b'{"error":"Send a JSON body of at most 16 KB"}')
+                return
+            try:
+                body = json.loads(self.rfile.read(length).decode('utf-8'))
+                if not isinstance(body, dict):
+                    raise ValueError
+            except (ValueError, UnicodeDecodeError):
+                self.send(400, b'{"error":"The body must be a JSON object"}')
+                return
+            try:
+                if body.get('action') == 'save':
+                    data = credentials.save(body.get('provider'), body.get('kind'), body.get('value'))
+                elif body.get('action') == 'clear':
+                    data = credentials.clear(body.get('provider'))
+                else:
+                    raise credentials.CredentialError('action must be "save" or "clear"')
+            except credentials.CredentialError as exc:
+                self.send(400, json.dumps({'error': str(exc)}).encode('utf-8'))
+                return
+            except OSError:
+                self.send(500, b'{"error":"Could not write the saved-login file"}')
+                return
+            self.send(200, json.dumps(data).encode('utf-8'))
+
+        def do_GET(self):
+            if not self.loopback():
                 return
             url = urlsplit(self.path)
-            static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
-            if url.path in static:
+            static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/style.css': ('style.css', 'text/css'),
+                      '/settings': ('settings.html', 'text/html'), '/settings.js': ('settings.js', 'text/javascript'),
+                      '/settings.css': ('settings.css', 'text/css')}
+            if url.path == '/api/credentials':
+                self.send(200, json.dumps(credentials.status()).encode('utf-8'))
+            elif url.path in static:
                 filename, kind = static[url.path]
                 self.send(200, (assets / filename).read_bytes(), kind)
             elif url.path == '/api/snapshot':
@@ -152,7 +208,7 @@ def server(home, port=8765, *, repo=None):
 
 def serve(home, port, *, repo=None):
     httpd = server(home, port, repo=repo)
-    print(f'Factory ledger: http://127.0.0.1:{httpd.server_port} (read only)', flush=True)
+    print(f'Factory ledger: http://127.0.0.1:{httpd.server_port} (read only; model logins can be saved at /settings)', flush=True)
     try:
         httpd.serve_forever(poll_interval=.5)
     finally:
