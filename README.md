@@ -160,6 +160,7 @@ Configuration and environment variables: [docs/CONFIGURATION.md](docs/CONFIGURAT
 - [Decision contract](docs/DESIGN.md)
 - [Seven-skill registry](docs/SKILL_ROUTING.md)
 - [Model and agent allocation](docs/MODELS_AND_AGENTS.md)
+- [Local models (Ollama, vLLM, llama.cpp) as coding agents](docs/LOCAL_MODELS.md)
 - [Context-window management](docs/CONTEXT_WINDOW.md)
 - [Project memory](docs/PROJECT_MEMORY.md)
 - [Karpathy: source-grounded design interpretation](docs/KARPATHY.md)

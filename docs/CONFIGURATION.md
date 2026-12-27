@@ -34,6 +34,7 @@ that profile.
 | `OPENAI_API_KEY` | `agent_bridge.py` (Codex) | API-key login for Codex. | unset |
 | `CODEX_API_KEY` | `agent_bridge.py` (Codex) | Alternative Codex API key. | unset |
 | `CODEX_HOME` | `agent_bridge.py` (Codex) | Where to find the Codex login file to copy. | `~/.codex` |
+| `FACTORY_LOCAL_API_KEY` | `agent_bridge.py` (local) | API key for a local model server started with one (`vllm serve --api-key`). Passed to Codex and the `/v1/models` check, never written to evidence ([LOCAL_MODELS.md](LOCAL_MODELS.md)). | unset |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY` | `agent_bridge.py` | Proxy settings, forwarded so a reviewer behind a corporate proxy can reach its provider. | unset |
 | `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE` | `agent_bridge.py` | Private CA bundles, forwarded for the same reason. | unset |
 

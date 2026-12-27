@@ -16,6 +16,10 @@ flag), model fallback is disabled, a settings ``maxEffortLevel`` below the reque
 instead of being clamped silently, the model that actually served the run must be the requested
 one, and a routing evidence file records what was requested and what happened (never credentials).
 
+``--provider local --model ID --base-url URL`` runs the Codex CLI against a local model server
+(Ollama, vLLM, llama.cpp; see providers/local.py and docs/LOCAL_MODELS.md). ``--base-url`` defaults
+to Ollama's ``http://localhost:11434/v1`` and is refused for every other provider.
+
 ``--provider scripted --script FIXTURE`` runs a deterministic fixture instead of an AI CLI (see
 providers/scripted.py). It takes no model, effort, routing flag or tool grant, and always writes
 routing evidence with ``ai_generated: false`` and model identity and token usage ``not_applicable``.
@@ -37,6 +41,7 @@ from code_factory.providers.claude import (CLAUDE_OVERFLOW, FULL_CLAUDE_ID, MODE
                               claude_memory_status, claude_tool_rules, effort_caps, read_rule, served_models,
                               settings_files, strict_claude_env)
 from code_factory.providers.codex import CODEX_EFFORTS, CODEX_MATCH_BYTES, CODEX_OVERFLOW, codex_memory_config  # noqa: F401 - moved
+from code_factory.providers.local import DEFAULT_BASE_URL, check_base_url
 from code_factory.providers.common import (CODEX_TAIL_BYTES, EFFORTS, MEMORY_SERVER, MEMORY_TOOLS, OVERFLOW_EXIT, SKILL_SERVER,  # noqa: F401
                               SKILL_TOOLS, RoutingError, mcp_servers, memory_server, overflow_path,
                               report_cli_failure, resolve_cli, skill_server, stream_output, write_overflow)
@@ -172,6 +177,10 @@ def sha256_file(path):
 
 def validate_provider_flags(a):
     """An AI provider needs a model; the scripted fixture must not claim one, nor tools it cannot honour."""
+    if a.provider == 'local':
+        a.base_url = check_base_url(a.base_url or DEFAULT_BASE_URL)
+    elif a.base_url is not None:
+        raise ValueError('--base-url is for --provider local only')
     if PROVIDERS[a.provider].is_ai:
         if a.model is None:
             raise ValueError(f'--model is required for --provider {a.provider}')
@@ -288,6 +297,8 @@ def main():
     p.add_argument('--model', help='model id (required for AI providers; refused for scripted)')
     p.add_argument('--script', type=Path,
                    help='scripted only: the fixture script that stands in for the agent (absolute path)')
+    p.add_argument('--base-url',
+                   help=f'local only: the model server\'s OpenAI-compatible endpoint (default {DEFAULT_BASE_URL})')
     p.add_argument('--prompt-file', required=True, type=Path)
     p.add_argument('--result-file', required=True, type=Path)
     p.add_argument('--effort', choices=EFFORTS, help='reasoning effort (required with --strict-routing)')
@@ -328,6 +339,8 @@ def main():
         # A scripted run always leaves evidence that says what it was: no model, no tokens, not AI output.
         evidence.update({'ai_generated': False, 'model': NOT_APPLICABLE, 'token_usage': NOT_APPLICABLE,
                          'script': {'path': str(a.script), 'sha256': sha256_file(a.script)}})
+    if a.provider == 'local':
+        evidence['base_url'] = a.base_url
     if a.memory_snapshot is not None:
         evidence['tool_grants']['memory_tools'] = list(MEMORY_TOOLS)
     if a.skill_catalog is not None:

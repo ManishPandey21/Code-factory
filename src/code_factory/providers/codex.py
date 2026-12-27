@@ -34,6 +34,10 @@ class Codex(Provider):
         found = CODEX_OVERFLOW.search(data) if isinstance(data, str) else None
         return found.group(0)[:200] if found else None
 
+    def codex_args(self, a, env):
+        """Extra ``-c`` overrides this provider needs (the local provider points Codex at its server)."""
+        return []
+
     def execute(self, a, prompt, env, evidence, mcp_folder):
         with tempfile.TemporaryDirectory(prefix='infra-final-') as tmp:
             final = Path(tmp)/'final.txt'
@@ -45,6 +49,7 @@ class Codex(Provider):
             if evidence is not None:
                 args[2:2] = ['-c', f'model_reasoning_effort="{a.effort}"']
                 evidence['effort_controls'] = {'codex_config': f'model_reasoning_effort={a.effort}'}
+            args[2:2] = self.codex_args(a, env)
             returncode, tail = stream_output(args, prompt.encode('utf-8'), env)
             a.cli_exit_code = returncode
             if returncode:

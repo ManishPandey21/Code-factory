@@ -7,6 +7,9 @@ routed by ticket risk/complexity (builder_routine / builder_complex / builder_cr
 tickets may escalate either reviewer lens. Override any role with ``--route ROLE=PROVIDER:MODEL:EFFORT``.
 With ``--provider claude`` the context compactor defaults to ``claude-sonnet-5-5`` at low effort;
 ``--route compactor=claude:claude-opus-5-5:low`` uses Opus 5.5, ``--no-compactor`` leaves it out.
+``--provider local --model qwen3-coder:30b`` runs every role on a local model server (Ollama by
+default; ``--local-base-url`` for vLLM or llama.cpp), through the Codex CLI. Local routes can be
+mixed with the others, e.g. ``--route builder_routine=local:qwen3-coder:30b:medium``.
 
 Each agent also gets its role skill from ``skills/`` (backend/frontend builder and tester for builders,
 QA reviewer for reviewers and the risk assessor). Builders get read-only access to their skill folders
@@ -21,6 +24,7 @@ from pathlib import Path
 import sys
 
 from code_factory import HOME
+from code_factory.providers.local import DEFAULT_BASE_URL, check_base_url
 from code_factory.skill_inventory import builder_skills
 from code_factory.skill_catalog import validate_settings as validate_skill_settings
 from code_factory.agent_skills import (BUILDER_ROLE_SKILLS, GIT_READ_COMMANDS, PLANNER_ROLE_SKILLS, REVIEWER_ROLE_SKILLS,
@@ -34,30 +38,41 @@ OPTIONAL_ROLES = ('planner', 'compactor')  # read-only goal planner and context 
 # The compactor summarises old builder history (docs/CONTEXT_WINDOW.md). With --provider claude it
 # defaults to Sonnet 5.5 at low effort; --route compactor=claude:claude-opus-5-5:low picks Opus 5.5.
 COMPACTOR_DEFAULT = ('claude', 'claude-sonnet-5-5', 'low')
+PROVIDER_CHOICES = ('claude', 'codex', 'local')   # local: the Codex CLI against a local model server
 LEGACY_ALIASES = {'frontend': 'builder_routine', 'backend': 'builder_routine', 'critical': 'builder_critical'}
 
 
 def parse_route(text):
     try:
         role, rest = text.split('=', 1)
-        provider, model, effort = rest.split(':')
+        provider, rest = rest.split(':', 1)
+        model, effort = rest.rsplit(':', 1)   # local model ids may hold a colon (Ollama's qwen3-coder:30b)
     except ValueError:
         raise argparse.ArgumentTypeError('--route takes ROLE=PROVIDER:MODEL:EFFORT') from None
     if role not in ROLES + OPTIONAL_ROLES and role != 'risk_assessor' and not re.fullmatch(r'reviewer_[a-z][a-z0-9_]{0,31}', role):
         raise argparse.ArgumentTypeError(f'unknown role {role!r} (one of {", ".join(ROLES + OPTIONAL_ROLES)})')
-    if provider not in ('claude', 'codex'):
-        raise argparse.ArgumentTypeError('provider must be claude or codex')
-    if not model.strip() or any(ch.isspace() for ch in model) or model.startswith('-'):
+    if provider not in PROVIDER_CHOICES:
+        raise argparse.ArgumentTypeError('provider must be claude, codex or local')
+    if (not model.strip() or any(ch.isspace() or ch in '"\\' for ch in model) or model.startswith('-')
+            or (':' in model and provider != 'local')):
         raise argparse.ArgumentTypeError('model must be a nonempty explicit model ID')
-    if effort not in (CODEX_EFFORTS if provider == 'codex' else EFFORTS):
+    if effort not in (CODEX_EFFORTS if provider in ('codex', 'local') else EFFORTS):
         raise argparse.ArgumentTypeError(f'effort {effort!r} is not supported for {provider}')
     return role, (provider, model, effort)
 
 
-def mapping(bridge, skill, role, provider, model, effort, helpers=None, commands=(), on_demand=()):
+def mapping(bridge, skill, role, provider, model, effort, helpers=None, commands=(), on_demand=(), base_url=None):
     """One agent command. Builders get the primary/helper/role skills, read-only access to those
     skill folders and the granted shell commands; reviewers get the reviewer skill and no shell. The planner
     runs like a reviewer (read-only, no shell, JSON answer) with the planner skill."""
+    d = role_mapping(bridge, skill, role, provider, model, effort, helpers, commands, on_demand)
+    if provider == 'local':
+        # The bridge points Codex at this server; it is pinned in the committed configuration.
+        d['argv'][4:4] = ['--base-url', base_url or DEFAULT_BASE_URL]
+    return d
+
+
+def role_mapping(bridge, skill, role, provider, model, effort, helpers, commands, on_demand):
     if role == 'compactor':
         # No skills, no tool grants: it only reads the history it is given and returns a summary.
         return {'argv': [sys.executable, str(bridge), '--provider', provider, '--mode', 'compactor',
@@ -95,7 +110,10 @@ def main(argv=None):
     p.add_argument('--repo', required=True, type=Path)
     p.add_argument('--tdd-skill', type=Path)
     p.add_argument('--skills-inventory', type=Path, help='verified Matt/Superpowers skill inventory')
-    p.add_argument('--provider', choices=['claude', 'codex'], help='default provider for all roles')
+    p.add_argument('--provider', choices=list(PROVIDER_CHOICES),
+                   help='default provider for all roles (local: a model served by Ollama, vLLM or llama.cpp)')
+    p.add_argument('--local-base-url', metavar='URL',
+                   help=f'endpoint of the local model server for local routes (default {DEFAULT_BASE_URL})')
     p.add_argument('--model', help='explicit model ID available in your account')
     p.add_argument('--effort', choices=EFFORTS, default='medium')
     p.add_argument('--review-policy', type=Path, help='project specialist and independent risk policy JSON')
@@ -134,6 +152,11 @@ def main(argv=None):
     path = a.repo.resolve() / '.infra-factory/config.json'
     c = json.loads(path.read_text(encoding='utf-8'))
     bridge = (HOME / 'agent_bridge.py').resolve()
+    if a.local_base_url is not None:
+        try:
+            a.local_base_url = check_base_url(a.local_base_url)
+        except ValueError as exc:
+            p.error(str(exc).replace('--base-url', '--local-base-url'))
     if bool(a.provider) != bool(a.model):
         p.error('--provider and --model must be supplied together')
     if a.review_policy:
@@ -177,7 +200,7 @@ def main(argv=None):
                                list(GIT_READ_COMMANDS)))
     try:
         commands = {role: mapping(bridge, skill, role, *routes[role], helpers=helpers, commands=shell,
-                                  on_demand=on_demand)
+                                  on_demand=on_demand, base_url=a.local_base_url)
                     for role in roles + tuple(r for r in OPTIONAL_ROLES if r in routes)}
     except (OSError, ValueError) as exc:
         p.error(str(exc))

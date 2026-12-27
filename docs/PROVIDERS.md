@@ -10,6 +10,7 @@ agent CLIs live in `providers/`, one module per CLI, behind one interface
 | `providers/common.py` | The `Provider` interface and its `Outcome`, `RoutingError`, CLI lookup, output streaming, overflow markers, and the memory and skill MCP server commands |
 | `providers/claude.py` | Claude Code (`claude -p`): full-model-id check, effort and settings caps, model-override removal, transcript, served-model report, permission rules |
 | `providers/codex.py` | Codex (`codex exec`): effort check, `-c` config, streamed output, last-message file |
+| `providers/local.py` | A local model (Ollama, vLLM, llama.cpp) through the Codex CLI: endpoint check, `-c` model-provider config, `/v1/models` check under strict routing. See [LOCAL_MODELS.md](LOCAL_MODELS.md) |
 | `providers/scripted.py` | A deterministic fixture script that stands in for an agent. It is not an AI model (see below) |
 
 ## What stays in the bridge core
