@@ -49,6 +49,11 @@ def main():
                 expect(page.locator('#cursor')).to_have_text('Cursor 1', timeout=10000)
                 expect(page.locator('#connection')).to_have_text(re.compile('^Live'))
                 expect(page.locator('#tickets')).to_contain_text('high · Human required')
+                pages = page.locator('nav[aria-label="Pages"] a')
+                expect(pages).to_have_count(7)
+                expect(page.locator('nav[aria-label="Pages"] a[aria-current="page"]')).to_have_text('Live ledger')
+                expect(page.get_by_role('link', name='Human Gate')).to_have_attribute('href', 'http://127.0.0.1:3100/gate')
+                expect(page.get_by_role('link', name='Settings')).to_have_attribute('href', '/settings')
                 expect(page.locator('#tickets')).to_contain_text('1 / 2')
                 expect(page.locator('#tickets img')).to_have_count(0)
                 expect(page.locator('#tickets')).to_contain_text('<img src=x onerror=alert(1)>')
@@ -78,7 +83,7 @@ def main():
             httpd.shutdown()
             httpd.server_close()
             thread.join()
-    print('PASS: live ledger/risk/events, filtering, safe text, desktop/mobile, new hold polling and reconnect without duplicate events')
+    print('PASS: live ledger/page links/risk/events, filtering, safe text, desktop/mobile, new hold polling and reconnect without duplicate events')
 
 
 if __name__ == '__main__':
