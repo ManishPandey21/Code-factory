@@ -5,6 +5,8 @@ ID with `configure.py --provider PROVIDER --model MODEL --effort medium`, then
 use `--route ROLE=PROVIDER:MODEL:EFFORT` for any specialized role. Configuring one
 provider fills all seven worker/reviewer roles; it does not require both CLIs.
 No model availability or quality claim follows from a model string.
+`--provider local` runs any role on a model served by Ollama, vLLM or llama.cpp; see
+[LOCAL_MODELS.md](LOCAL_MODELS.md).
 
 ## Roles
 

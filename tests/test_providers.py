@@ -33,9 +33,10 @@ class ProviderContractTests(unittest.TestCase):
         self.assertEqual([n for n in OLD_NAMES if not hasattr(agent_bridge, n)], [])
 
     def test_registry_keeps_the_cli_choices(self):
-        self.assertEqual(list(PROVIDERS), ['claude', 'codex', 'scripted'])
+        self.assertEqual(list(PROVIDERS), ['claude', 'codex', 'local', 'scripted'])
         self.assertEqual(agent_bridge.AUTH_KEYS, {'claude': frozenset({'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'}),
                                                   'codex': frozenset({'OPENAI_API_KEY', 'CODEX_API_KEY'}),
+                                                  'local': frozenset({'FACTORY_LOCAL_API_KEY'}),
                                                   'scripted': frozenset()})
 
     def test_every_provider_implements_the_interface(self):
@@ -46,7 +47,8 @@ class ProviderContractTests(unittest.TestCase):
                 if not p.is_ai:   # the scripted fixture: no login, no model checks (tests/test_scripted_provider.py)
                     self.assertFalse(p.auth_keys or p.credential_name or p.reports_served_models)
                     continue
-                for attr in ('label', 'config_env', 'config_default', 'credential_name'):
+                # A local model server needs no login file (tests/test_local_provider.py).
+                for attr in ('label', 'config_env', 'config_default') + (('credential_name',) if name != 'local' else ()):
                     self.assertTrue(getattr(p, attr), attr)
                 self.assertTrue(p.auth_keys)
                 for method in ('execute', 'overflow', 'check_request'):
